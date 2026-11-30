@@ -2,7 +2,13 @@ import { java } from '@codemirror/lang-java'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { EditorSelection, EditorState, type SelectionRange } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
-import { planJavaVariableRename } from './variable-rename'
+import {
+  JAVA_TYPE_BODIES,
+  javaReceiverTypes,
+  planJavaVariableRename,
+  type JavaReceiverClass,
+  type JavaReceiverTypes,
+} from './variable-rename'
 
 export { planJavaVariableRename } from './variable-rename'
 
@@ -85,12 +91,12 @@ function simpleTypeName(source: string, node: JavaSyntaxNode | null): string | n
   return names?.at(-1) ?? null
 }
 
-function ownerForClassBody(
+function ownerForTypeBody(
   source: string,
   node: JavaSyntaxNode,
   parent: JavaSyntaxNode | null,
 ): JavaOwner {
-  if (parent?.name === 'ClassDeclaration') {
+  if (parent && ['ClassDeclaration', 'InterfaceDeclaration', 'EnumDeclaration'].includes(parent.name)) {
     const definition = directChild(parent, 'Definition')
     return {
       from: node.from,
@@ -149,7 +155,7 @@ function useNameNode(node: JavaSyntaxNode, kind: 'MethodName' | 'MethodReference
   return [...children].reverse().find((child) => child.name === 'Identifier') ?? null
 }
 
-function analyzeJavaSource(state: EditorState): JavaSourceAnalysis {
+function analyzeJavaSource(state: EditorState, bodies: readonly string[]): JavaSourceAnalysis {
   const source = state.doc.toString()
   const methods: JavaMethodInfo[] = []
   const invocations: JavaMethodUse[] = []
@@ -161,8 +167,8 @@ function analyzeJavaSource(state: EditorState): JavaSourceAnalysis {
     owner: JavaOwner | null,
     parent: JavaSyntaxNode | null,
   ): void => {
-    const nextOwner = node.name === 'ClassBody'
-      ? ownerForClassBody(source, node, parent)
+    const nextOwner = bodies.includes(node.name)
+      ? ownerForTypeBody(source, node, parent)
       : owner
     if (node.name === 'MethodDeclaration') {
       const name = methodNameNode(node)
@@ -328,10 +334,32 @@ function referenceResolution(
   return { kind: 'unknown', staticOnly: false }
 }
 
+/**
+ * The same-file class of a use's explicit receiver; 'implicit' for an
+ * unqualified or `this` use, and null when the receiver cannot be resolved.
+ */
+function typedReceiver(
+  types: JavaReceiverTypes,
+  use: JavaMethodUse,
+  reference: boolean,
+): JavaReceiverClass | 'implicit' | null {
+  const children = directChildren(use.node)
+  const end = reference ? children.length - 1 : children.findIndex((child) => child.name === 'MethodName')
+  if (end < 0) return null
+  const receivers = children.slice(0, end).filter((child) => !['.', '::', 'TypeArguments'].includes(child.name))
+  if (receivers.length === 0 || (receivers.length === 1 && receivers[0]?.name === 'this')) return 'implicit'
+  return receivers.length === 1 && receivers[0] ? types.receiverClass(receivers[0]) : null
+}
+
+function classOwner(receiver: JavaReceiverClass): JavaOwner {
+  return { from: receiver.body.from, to: receiver.body.to, className: null }
+}
+
 function selectedMethod(
   source: string,
   analysis: JavaSourceAnalysis,
   position: number,
+  types: JavaReceiverTypes | null,
 ): { method: JavaMethodInfo, selected: JavaMethodUse | null } | JavaMethodRenameFailure {
   const declaration = methodAtPosition(analysis.methods, position)
   if (declaration) return { method: declaration, selected: null }
@@ -340,12 +368,19 @@ function selectedMethod(
   const reference = invocation ? null : useAtPosition(analysis.references, position)
   const use = invocation ?? reference
   if (!use) return { reason: CURSOR_ERROR }
-  const receiver = reference
-    ? referenceResolution(source, use.node, use.owner)
-    : receiverResolution(source, use.node, use.owner)
-  if (receiver.kind === 'unknown') return { reason: UNSUPPORTED_RECEIVER }
   const argumentCount = reference ? null : methodArgumentCount(use.node)
-  const candidates = methodCandidates(analysis, use.name, use.owner, argumentCount, receiver.staticOnly)
+  const typed = types ? typedReceiver(types, use, Boolean(reference)) : 'implicit'
+  if (typed === null) return { reason: UNSUPPORTED_RECEIVER }
+  let candidates: JavaMethodInfo[]
+  if (typed === 'implicit') {
+    const receiver = reference
+      ? referenceResolution(source, use.node, use.owner)
+      : receiverResolution(source, use.node, use.owner)
+    if (receiver.kind === 'unknown') return { reason: UNSUPPORTED_RECEIVER }
+    candidates = methodCandidates(analysis, use.name, use.owner, argumentCount, receiver.staticOnly)
+  } else {
+    candidates = methodCandidates(analysis, use.name, classOwner(typed), argumentCount, typed.static)
+  }
   if (candidates.length !== 1) {
     return { reason: candidates.length > 1 ? AMBIGUOUS_CALL : UNSUPPORTED_RECEIVER }
   }
@@ -354,23 +389,75 @@ function selectedMethod(
   return { method, selected: use }
 }
 
+/**
+ * Whether the target's name is declared or used in a type related to its
+ * owner by same-file inheritance. Such a name may be an override or an
+ * inherited call, so the rename cannot leave it behind or rename it alone.
+ */
+function inheritedName(
+  analysis: JavaSourceAnalysis,
+  target: JavaMethodInfo,
+  related: readonly JavaSyntaxNode[],
+): boolean {
+  const owner = target.owner
+  if (related.length === 0) return false
+  // The innermost of the owner and its related bodies decides where a
+  // position belongs, so a related class nested in the owner still counts.
+  const inRelated = (position: number): boolean => {
+    let innermost: { from: number, to: number } | null = owner && owner.from <= position && position < owner.to ? owner : null
+    let relatedBody = false
+    for (const body of related) {
+      if (body.from <= position && position < body.to
+        && (!innermost || body.to - body.from < innermost.to - innermost.from)) {
+        innermost = body
+        relatedBody = true
+      }
+    }
+    return relatedBody
+  }
+  return [...analysis.methods, ...analysis.invocations, ...analysis.references]
+    .some((item) => item.name === target.name && item.from !== target.from && inRelated(item.from))
+}
+
 function relatedReferences(
   source: string,
   analysis: JavaSourceAnalysis,
   target: JavaMethodInfo,
+  types: JavaReceiverTypes | null,
 ): JavaMethodRenameResult {
   const ranges: JavaMethodRenameRange[] = [{ from: target.from, to: target.to }]
   const uses = [...analysis.invocations, ...analysis.references]
+  if (types && inheritedName(analysis, target, types.relatedBodies(target.owner?.from ?? null))) {
+    return { reason: UNSUPPORTED_RECEIVER }
+  }
   for (const use of uses) {
     if (use.name !== target.name) continue
+    const typed = types ? typedReceiver(types, use, analysis.references.includes(use)) : 'implicit'
+    if (typed === null) return { reason: UNSUPPORTED_RECEIVER }
+    if (typed !== 'implicit') {
+      if (!sameOwner(classOwner(typed), target.owner)) {
+        // Another same-file class owns a different method unless inheritance
+        // between same-file types could make it this one or an override.
+        if (typed.inheritance || types?.inheritance(target.owner?.from ?? null)) {
+          return { reason: UNSUPPORTED_RECEIVER }
+        }
+        continue
+      }
+      const argumentCount = analysis.references.includes(use) ? null : methodArgumentCount(use.node)
+      const candidates = methodCandidates(analysis, use.name, target.owner, argumentCount, typed.static)
+      if (candidates.length === 0) return { reason: UNSUPPORTED_RECEIVER }
+      if (candidates.length > 1) return { reason: AMBIGUOUS_CALL }
+      if (candidates[0]?.from === target.from) ranges.push({ from: use.from, to: use.to })
+      continue
+    }
     if (!sameOwner(use.owner, target.owner)) {
       const reference = analysis.references.includes(use)
       const receiver = reference
         ? referenceResolution(source, use.node, use.owner)
         : receiverResolution(source, use.node, use.owner)
       // A fully-qualified reference to the target class is safe to resolve
-      // across sibling classes. The AST does not retain enough type data to
-      // identify arbitrary variables, so those remain conservative failures.
+      // across sibling classes. Occurrence highlighting does not resolve
+      // variable receivers, so those remain conservative failures.
       if (receiver.receiverName === target.owner?.className) {
         const objectCreation = directChildren(use.node).some((child) => child.name === 'ObjectCreationExpression')
         const staticOnly = !objectCreation
@@ -427,10 +514,31 @@ function relatedReferences(
   return { name: target.name, ranges }
 }
 
+function planMethodReferences(
+  sourceOrState: string | EditorState,
+  position: number,
+  occurrences: boolean,
+): JavaMethodRenameResult {
+  const state = analysisState(sourceOrState)
+  if (!state) return { reason: 'Could not parse the Java source safely.' }
+  const source = state.doc.toString()
+  // Rename treats every type body as a member owner; highlighting keeps its
+  // class-body-only rule.
+  const analysis = analyzeJavaSource(state, occurrences ? ['ClassBody'] : JAVA_TYPE_BODIES)
+  const types = occurrences ? null : javaReceiverTypes(source, syntaxTree(state).topNode)
+  const selection = selectedMethod(source, analysis, position, types)
+  if ('reason' in selection) return selection
+  if (types?.recordConflict(selection.method.name)) return { reason: UNSUPPORTED_RECEIVER }
+  return relatedReferences(source, analysis, selection.method, types)
+}
+
 /**
  * Build a linked-edit selection for a method declaration and its resolvable
- * same-owner references. CodeMirror's Java tree supplies argument boundaries,
- * receiver shape, overload arity, and anonymous-class ownership, so unresolved
+ * same-file references. CodeMirror's Java tree supplies argument boundaries,
+ * receiver shape, overload arity, and anonymous-class ownership. A receiver
+ * links when its class is exact: `this`, `new X()`, a class name, or a
+ * variable or field chain declared with a plain same-file class type; a
+ * receiver of another unrelated same-file class is left alone. Unresolved
  * references fail the whole operation instead of being silently skipped.
  */
 export function planJavaMethodRename(source: string, position: number): JavaMethodRenameResult
@@ -439,13 +547,12 @@ export function planJavaMethodRename(
   sourceOrState: string | EditorState,
   position: number,
 ): JavaMethodRenameResult {
-  const state = analysisState(sourceOrState)
-  if (!state) return { reason: 'Could not parse the Java source safely.' }
-  const source = state.doc.toString()
-  const analysis = analyzeJavaSource(state)
-  const selection = selectedMethod(source, analysis, position)
-  if ('reason' in selection) return selection
-  return relatedReferences(source, analysis, selection.method)
+  return planMethodReferences(sourceOrState, position, false)
+}
+
+/** Resolve unqualified, `this` and class-name method uses for passive occurrence highlighting. */
+export function planJavaMethodOccurrences(sourceOrState: string | EditorState, position: number): JavaMethodRenameResult {
+  return planMethodReferences(sourceOrState, position, true)
 }
 
 /** Select the declaration and safe same-file call sites for linked editing. */

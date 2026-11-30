@@ -218,6 +218,167 @@ class Other {
     })
   })
 
+  it('starts a static rename from a class-name call in a sibling class', () => {
+    const source = `class Solution {
+    static int helper() { return 1; }
+}
+class Other {
+    int solve() { return Solution.helper(); }
+}`
+    const call = source.lastIndexOf('helper')
+
+    expect(planJavaMethodRename(source, call + 2)).toEqual({
+      name: 'helper',
+      ranges: [
+        { from: source.indexOf('helper()'), to: source.indexOf('helper()') + 'helper'.length },
+        { from: call, to: call + 'helper'.length },
+      ],
+    })
+  })
+
+  it('links calls through receivers typed as the same-file class', () => {
+    const source = `class Cashier {
+    int getBill() { return 1; }
+    boolean same(Cashier o) { return o.getBill() == getBill(); }
+}
+class Main {
+    Cashier field = new Cashier();
+    int run() {
+        Cashier cashier = new Cashier();
+        var c = new Cashier();
+        java.util.function.IntSupplier supplier = cashier::getBill;
+        return cashier.getBill() + c.getBill() + new Cashier().getBill() + this.field.getBill() + supplier.getAsInt();
+    }
+}`
+    const uses = [
+      'getBill() {',
+      'o.getBill',
+      '== getBill',
+      'cashier::getBill',
+      'cashier.getBill',
+      'c.getBill',
+      'new Cashier().getBill',
+      'this.field.getBill',
+    ].map((marker) => {
+      const from = source.indexOf(marker) + marker.indexOf('getBill')
+      return { from, to: from + 'getBill'.length }
+    }).sort((left, right) => left.from - right.from)
+
+    for (const marker of ['getBill() {', 'cashier.getBill', 'c.getBill', 'new Cashier().getBill', 'o.getBill', 'cashier::getBill']) {
+      const position = source.indexOf(marker) + marker.indexOf('getBill') + 2
+      expect(planJavaMethodRename(source, position)).toEqual({ name: 'getBill', ranges: uses })
+    }
+  })
+
+  it('leaves a same-named method of an unrelated same-file class alone', () => {
+    const source = `class Cashier {
+    int getBill() { return 1; }
+}
+class Other {
+    int getBill() { return 2; }
+}
+class Main {
+    int run(Cashier cashier, Other other) { return cashier.getBill() + other.getBill(); }
+}`
+    const declaration = source.indexOf('getBill')
+    const call = source.indexOf('cashier.getBill') + 'cashier.'.length
+
+    expect(planJavaMethodRename(source, declaration + 2)).toEqual({
+      name: 'getBill',
+      ranges: [
+        { from: declaration, to: declaration + 'getBill'.length },
+        { from: call, to: call + 'getBill'.length },
+      ],
+    })
+    const other = source.indexOf('other.getBill') + 'other.'.length
+    expect(planJavaMethodRename(source, other + 2)).toEqual({
+      name: 'getBill',
+      ranges: [
+        { from: source.indexOf('getBill', declaration + 1), to: source.indexOf('getBill', declaration + 1) + 'getBill'.length },
+        { from: other, to: other + 'getBill'.length },
+      ],
+    })
+  })
+
+  it('rejects receivers typed as library types, call results or same-file subclasses', () => {
+    for (const receiver of ['object', 'list.get(0)', 'make()', 'child', '((Cashier) object)']) {
+      const source = `class Cashier {
+    int getBill() { return 1; }
+}
+class Child extends Cashier { }
+class Main {
+    Cashier make() { return new Cashier(); }
+    int run(Object object, java.util.List<Cashier> list, Child child) { return ${receiver}.getBill(); }
+}`
+      expect(planJavaMethodRename(source, source.indexOf('getBill') + 2)).toEqual({
+        reason: 'Could not resolve every method call safely.',
+      })
+      expect(planJavaMethodRename(source, source.lastIndexOf('getBill') + 2)).toEqual({
+        reason: 'Could not resolve every method call safely.',
+      })
+    }
+  })
+
+  it('rejects a method rename that a record declaration could affect', () => {
+    const source = `class Solution {
+    record Point(int x, int y) {}
+    int x() { return 1; }
+    int f(Point p) { return p.x() + x(); }
+}`
+    for (const position of [source.indexOf('int x()') + 5, source.lastIndexOf('x()') + 1, source.indexOf('p.x') + 3]) {
+      expect(planJavaMethodRename(source, position)).toEqual({
+        reason: 'Could not resolve every method call safely.',
+      })
+    }
+  })
+
+  it('renames a method unrelated to a record declared in the same file', () => {
+    const source = `record P(int x) {} class S { int g(){ return 1; } int f(){ return g(); } }`
+    const declaration = source.indexOf('g()')
+    const call = source.lastIndexOf('g()')
+
+    expect(planJavaMethodRename(source, declaration)).toEqual({
+      name: 'g',
+      ranges: [
+        { from: declaration, to: declaration + 1 },
+        { from: call, to: call + 1 },
+      ],
+    })
+  })
+
+  it('rejects a method rename that same-file inheritance could leave behind', () => {
+    const unsafe = { reason: 'Could not resolve every method call safely.' }
+    const cases: [string, string[]][] = [
+      [`class A { int m(){return 1;} } class B extends A { int f(){ return m(); } }`, ['m(){', 'm();']],
+      [`class A { int m(){return 1;} } class B extends A { int f(){ return this.m(); } }`, ['m(){', 'm();']],
+      [`class A { int m(){return 1;} } class B extends A { int f(){ return super.m(); } }`, ['m(){', 'm();']],
+      [`class A { int m(){return 1;} } class B extends A { int m(){ return 2; } int f(){ return m(); } }`, ['m(){r', 'm(){ ', 'm();']],
+      [`class A { int m(){return 1;} } class C extends A { } class B extends C { int m(){ return 2; } }`, ['m(){r', 'm(){ ']],
+      [`interface I { int bill(); } class C implements I { public int bill(){ return 1; } }`, ['bill();', 'bill(){']],
+      [`class A { int m(){ return 1; } A g(){ return new A(){ int m(){ return 2; } }; } }`, ['m(){ return 1', 'm(){ return 2']],
+      [`enum E { X { int m(){ return 2; } }; int m(){ return 1; } }`, ['m(){ return 1', 'm(){ return 2']],
+    ]
+    for (const [source, markers] of cases) {
+      for (const marker of markers) {
+        expect(planJavaMethodRename(source, source.indexOf(marker))).toEqual(unsafe)
+      }
+    }
+  })
+
+  it('keeps an enum method apart from a same-named method of the enclosing class', () => {
+    const source = `class S { enum E { A; int size(){ return 1; } int f(){ return size(); } } int size(){ return 2; } int g(){ return size(); } }`
+    const outer = source.indexOf('size(){ return 2')
+    const outerCall = source.lastIndexOf('size()')
+
+    expect(planJavaMethodRename(source, outer)).toEqual({
+      name: 'size',
+      ranges: [
+        { from: outer, to: outer + 'size'.length },
+        { from: outerCall, to: outerCall + 'size'.length },
+      ],
+    })
+  })
+
   it('rejects an unresolved receiver in another class instead of partially renaming', () => {
     const source = `class Solution {
     static int helper() { return 1; }
