@@ -452,7 +452,9 @@ export class LeetcoderApp {
           const problem = this.state.dailyProblem
           void this.createFileForToday().then(() => {
             const created = problem ? findTodayProblemFile(this.state.files, problem) : null
-            if (created) this.showDescriptionForOpenedFile(created.path)
+            if (!created) return
+            this.showDescriptionForOpenedFile(created.path)
+            void this.fillCreatedFileTests(created.path)
           })
         },
       },
@@ -1193,6 +1195,30 @@ export class LeetcoderApp {
       return
     }
     this.showSidebarTab('description')
+  }
+
+  /**
+   * Fill a newly created file's bare `test()` as the Fill test button would,
+   * but only when an API key is saved: without one, nothing is shown.
+   */
+  private async fillCreatedFileTests(path: string): Promise<void> {
+    if (!this.canFillCreatedFileTests(path)) return
+    const configured = await this.backend.aiStatus().then((status) => status.configured, () => false)
+    // The status read is async, so the file, problem, or app may have moved on.
+    if (configured && this.canFillCreatedFileTests(path)) await this.aiController.generate()
+  }
+
+  private canFillCreatedFileTests(path: string): boolean {
+    return !this.destroyed
+      && !this.state.busy
+      && this.state.selectedPath === path
+      && this.aiController.requestPath === null
+      && aiButtonMode(
+        path,
+        this.state.dailyProblem,
+        this.editor.aiTestStub(),
+        this.editor.aiCaseTestAvailable(),
+      ) === 'examples'
   }
 
   /** The search field lives on the sidebar's Problems tab, so that opens first. */
