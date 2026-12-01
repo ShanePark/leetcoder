@@ -125,6 +125,7 @@ describe('backend client', () => {
       url: 'https://leetcode.com/problems/two-sum/',
       content: '<p>Find two numbers.</p>',
       javaSnippet: 'class Solution {}',
+      stats: null,
     })
   })
 
@@ -152,5 +153,28 @@ describe('backend client', () => {
     await expect(fetchDaily({ content: null })).resolves.toMatchObject({ content: null })
     await expect(fetchDaily({})).resolves.toMatchObject({ content: null })
     await expect(fetchDaily({ content: '  \n\t ' })).resolves.toMatchObject({ content: null })
+  })
+
+  it('keeps complete problem stats and drops missing or invalid ones', async () => {
+    const fetchStats = async (stats: unknown) => {
+      const invoke: Invoke = async () => ({
+        date: '2026-08-24',
+        frontendId: '1201',
+        title: 'Ugly Number III',
+        titleSlug: 'ugly-number-iii',
+        difficulty: 'Medium',
+        url: 'https://leetcode.com/problems/ugly-number-iii/',
+        ...(stats === undefined ? {} : { stats }),
+      })
+      return (await createBackendClient(invoke).fetchDailyProblem()).stats
+    }
+
+    const stats = { totalAccepted: '50,925', totalSubmission: '153.3K', acRate: '33.2%' }
+    await expect(fetchStats(stats)).resolves.toEqual(stats)
+    await expect(fetchStats(undefined)).resolves.toBeNull()
+    await expect(fetchStats(null)).resolves.toBeNull()
+    await expect(fetchStats('{"acRate": "33.2%"}')).resolves.toBeNull()
+    await expect(fetchStats({ ...stats, acRate: ' ' })).resolves.toBeNull()
+    await expect(fetchStats({ ...stats, totalSubmission: 153300 })).resolves.toBeNull()
   })
 })

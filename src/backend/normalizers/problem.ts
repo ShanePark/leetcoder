@@ -1,4 +1,10 @@
-import type { DailyProblem, ProjectValidation, UpdateBuild, UpdateStatus } from '../contracts'
+import type {
+  DailyProblem,
+  ProblemStats,
+  ProjectValidation,
+  UpdateBuild,
+  UpdateStatus,
+} from '../contracts'
 import { isRecord, stringValue } from './common'
 
 export function normalizeValidation(value: unknown): ProjectValidation {
@@ -68,5 +74,24 @@ export function normalizeDailyProblem(value: unknown): DailyProblem {
     javaSnippet: stringValue(value.javaSnippet) ?? stringValue(value.java_snippet),
     // Trim only to test emptiness; the description HTML itself is kept intact.
     content: content !== undefined && content.trim().length > 0 ? content : null,
+    stats: normalizeProblemStats(value.stats),
   }
+}
+
+/** Stats only decorate the description, so an incomplete value drops them. */
+function normalizeProblemStats(value: unknown): ProblemStats | null {
+  if (!isRecord(value)) {
+    return null
+  }
+  const totalAccepted = nonBlank(value.totalAccepted ?? value.total_accepted)
+  const totalSubmission = nonBlank(value.totalSubmission ?? value.total_submission)
+  const acRate = nonBlank(value.acRate ?? value.ac_rate)
+  return totalAccepted && totalSubmission && acRate
+    ? { totalAccepted, totalSubmission, acRate }
+    : null
+}
+
+function nonBlank(value: unknown): string | undefined {
+  const text = stringValue(value)?.trim()
+  return text ? text : undefined
 }

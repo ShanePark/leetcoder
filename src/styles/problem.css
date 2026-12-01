@@ -240,6 +240,53 @@
   padding-top: 4px;
 }
 
+.daily-description-header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 720px;
+  padding: 8px 0 12px;
+}
+
+.daily-description-title {
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.daily-description-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  max-width: 720px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.daily-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.daily-stat-label,
+.daily-stat-separator {
+  color: var(--text-faint);
+}
+
+.daily-stat-value {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .daily-description-body {
   max-width: 720px;
   padding-top: 4px;

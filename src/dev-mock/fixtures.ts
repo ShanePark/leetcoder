@@ -20,6 +20,7 @@ Explanation: digit sum = 18, digit product = 81.
   <li>The check uses base-10 digits.</li>
 </ul>
 `,
+  stats: { totalAccepted: '50,925', totalSubmission: '153.3K', acRate: '33.2%' },
 }
 
 export const MANUAL_PROBLEM: DailyProblem = {

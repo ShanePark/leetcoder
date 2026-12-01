@@ -44,6 +44,7 @@ function problem(frontendId: string, date = utcDateKey()): DailyProblem {
     url: `https://leetcode.com/problems/problem-${frontendId}/`,
     javaSnippet: null,
     content: null,
+    stats: null,
   }
 }
 

@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use crate::models::DailyProblem;
+use crate::models::{DailyProblem, ProblemStats};
 
 pub(crate) fn parse_daily_problem(body: &str) -> Result<DailyProblem, String> {
     let response: Value = serde_json::from_str(body)
@@ -108,7 +108,47 @@ fn parse_question_metadata(
         url,
         java_snippet: java_code_snippet,
         content,
+        stats: parse_stats(question.get("stats")),
     })
+}
+
+/// LeetCode sends `stats` as a JSON-encoded string. The stats only decorate the
+/// description, so anything unexpected drops them instead of failing the problem.
+pub(super) fn parse_stats(value: Option<&Value>) -> Option<ProblemStats> {
+    let stats: Value = serde_json::from_str(value?.as_str()?).ok()?;
+    let text = |field: &str| {
+        stats
+            .get(field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let raw = |field: &str| {
+        stats
+            .get(field)
+            .and_then(Value::as_u64)
+            .map(group_thousands)
+    };
+    // Like LeetCode, show the exact accepted count beside the abbreviated
+    // submission count ("50,925 / 153.3K").
+    Some(ProblemStats {
+        total_accepted: raw("totalAcceptedRaw").or_else(|| text("totalAccepted"))?,
+        total_submission: text("totalSubmission").or_else(|| raw("totalSubmissionRaw"))?,
+        ac_rate: text("acRate")?,
+    })
+}
+
+fn group_thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
 
 pub(super) fn normalize_frontend_id(value: &str) -> Result<String, String> {

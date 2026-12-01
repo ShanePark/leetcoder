@@ -56,6 +56,7 @@ export type {
   ProblemDiagnostic,
   ProblemFileContent,
   ProblemFileEntry,
+  ProblemStats,
   ProjectSearchMatch,
   ProjectSearchResult,
   PsLibraryMetadata,

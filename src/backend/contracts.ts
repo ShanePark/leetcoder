@@ -10,6 +10,14 @@ export interface DailyProblem {
   url: string
   javaSnippet?: string | null
   content?: string | null
+  stats?: ProblemStats | null
+}
+
+/** Submission totals ready to display, e.g. "50,925", "153.3K", and "33.2%". */
+export interface ProblemStats {
+  totalAccepted: string
+  totalSubmission: string
+  acRate: string
 }
 
 /** Build metadata used by the self-update control in the desktop shell. */
