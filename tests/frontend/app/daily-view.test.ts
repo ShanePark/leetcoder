@@ -415,19 +415,23 @@ describe('createDailyProblemView', () => {
     const content = '<p>Given an array.</p>'
     renderer(model({ problem: { ...problem, content } }))
 
-    const body = description.children[0] as FakeElement
-    expect(body.classList.contains('daily-description-body')).toBe(true)
+    const body = description.querySelector('.daily-description-body')!
+    expect(body.parentElement).toBe(description)
     expect(sanitizeProblemHtml).toHaveBeenCalledTimes(1)
     // The panel's visibility belongs to the tab strip, not this renderer.
     expect(description.hidden).toBe(false)
 
+    const heading = description.children[0]
     renderer(model({ problem: { ...problem, content }, existingFileOpen: true }))
-    expect(description.children[0]).toBe(body)
+    // Unrelated state leaves the description DOM, and so its scroll position, alone.
+    expect(description.children[0]).toBe(heading)
+    expect(description.querySelector('.daily-description-body')).toBe(body)
     expect(sanitizeProblemHtml).toHaveBeenCalledTimes(1)
 
     renderer(model({ problem: null, existingFile: null, dailyLoading: true }))
     renderer(model({ problem: { ...problem, content } }))
-    expect(description.children[0]).toBe(body)
+    expect(description.querySelector('.daily-description-body')).toBe(body)
+    expect(body.parentElement).toBe(description)
     expect(sanitizeProblemHtml).toHaveBeenCalledTimes(1)
   })
 
@@ -449,7 +453,59 @@ describe('createDailyProblemView', () => {
     expect(emptyText()).toBe('No problem loaded')
     renderer(model({ problem: { ...problem, content: '   ' } }))
     expect(emptyText()).toBe('No description available')
-    expect(description.children).toHaveLength(1)
+    expect(description.querySelectorAll('.daily-description-empty')).toHaveLength(1)
+    expect(description.querySelector('.daily-description-title')?.textContent).toBe('1. Two Sum')
+  })
+
+  it('heads the description with the numbered title and difficulty and ends it with the stats', () => {
+    const header = new FakeElement()
+    const description = new FakeElement()
+    const renderer = createDailyProblemView({ header, description }, callbacks())
+    const stats = { totalAccepted: '50,925', totalSubmission: '153.3K', acRate: '33.2%' }
+    renderer(model({
+      problem: {
+        ...problem,
+        frontendId: '1201',
+        title: 'Ugly Number III',
+        difficulty: 'Medium',
+        content: '<p>Text</p>',
+        stats,
+      },
+    }))
+
+    const classes = description.children.map((child) => (child as FakeElement).className)
+    expect(classes).toEqual([
+      'daily-description-header',
+      'daily-description-body',
+      'daily-description-stats',
+    ])
+    expect(description.querySelector('.daily-description-title')?.textContent).toBe('1201. Ugly Number III')
+    const badge = description.querySelector('.daily-description-header')!.querySelector('.difficulty')!
+    expect(badge.className).toBe('difficulty difficulty-medium')
+    expect(badge.textContent).toBe('Medium')
+    const statText = (className: string): string[] =>
+      description.querySelectorAll(className).map((element) => element.textContent)
+    expect(statText('.daily-stat-label')).toEqual(['Accepted', 'Acceptance Rate'])
+    expect(statText('.daily-stat-value')).toEqual(['50,925 / 153.3K', '33.2%'])
+  })
+
+  it('hides the stats line without stats and redraws when stats arrive', () => {
+    const header = new FakeElement()
+    const description = new FakeElement()
+    const renderer = createDailyProblemView({ header, description }, callbacks())
+    const content = '<p>Text</p>'
+
+    renderer(model({ problem: { ...problem, content, stats: null } }))
+    expect(description.querySelector('.daily-description-stats')).toBeNull()
+    renderer(model({ problem: { ...problem, content } }))
+    expect(description.querySelector('.daily-description-stats')).toBeNull()
+
+    const stats = { totalAccepted: '1', totalSubmission: '2', acRate: '50.0%' }
+    renderer(model({ problem: { ...problem, content, stats } }))
+    expect(description.querySelector('.daily-description-stats')).not.toBeNull()
+
+    renderer(model({ problem: { ...problem, content, stats: { ...stats, acRate: '51.0%' } } }))
+    expect(description.querySelectorAll('.daily-stat-value')[1]?.textContent).toBe('51.0%')
   })
 
   it('places the LeetCode link beside the today status and leaves only the primary action at the end', () => {

@@ -70,6 +70,16 @@ pub struct DailyProblem {
     pub url: String,
     pub java_snippet: Option<String>,
     pub content: Option<String>,
+    pub stats: Option<ProblemStats>,
+}
+
+/// Submission totals ready to display, e.g. "50,925", "153.3K", and "33.2%".
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemStats {
+    pub total_accepted: String,
+    pub total_submission: String,
+    pub ac_rate: String,
 }
 
 /// A source file path relative to the selected repository root.

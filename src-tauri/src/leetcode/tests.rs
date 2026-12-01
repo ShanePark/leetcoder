@@ -1,7 +1,8 @@
 use super::client::{attempt_request, build_leetcode_client, leetcode_client, validate_title_slug};
-use super::parsing::normalize_frontend_id;
+use super::parsing::{normalize_frontend_id, parse_stats};
 use super::request_log::{self, format_line, utc_timestamp, RequestAttempt, RequestOutcome};
 use super::*;
+use crate::models::ProblemStats;
 use serde_json::Value;
 use std::hint::black_box;
 use std::io::{Read, Write};
@@ -298,6 +299,83 @@ fn rejects_a_manual_detail_with_an_unusable_number() {
     assert!(parse_problem_detail(body)
         .unwrap_err()
         .contains("only digits"));
+}
+
+#[test]
+fn parses_encoded_stats_with_an_exact_accepted_count() {
+    let body = r#"{
+          "data": {"question": {
+            "questionFrontendId": "1201",
+            "title": "Ugly Number III",
+            "titleSlug": "ugly-number-iii",
+            "difficulty": "Medium",
+            "stats": "{\"totalAccepted\": \"50.9K\", \"totalSubmission\": \"153.3K\", \"totalAcceptedRaw\": 50925, \"totalSubmissionRaw\": 153300, \"acRate\": \"33.2%\"}"
+          }}
+        }"#;
+    assert_eq!(
+        parse_problem_detail(body).unwrap().stats,
+        Some(ProblemStats {
+            total_accepted: "50,925".to_string(),
+            total_submission: "153.3K".to_string(),
+            ac_rate: "33.2%".to_string(),
+        })
+    );
+}
+
+#[test]
+fn stats_fall_back_between_display_and_raw_counts() {
+    let stats = |encoded: &str| parse_stats(Some(&Value::String(encoded.to_string())));
+    assert_eq!(
+        stats(r#"{"totalAccepted": "50.9K", "totalSubmissionRaw": 1234567, "acRate": "4.1%"}"#),
+        Some(ProblemStats {
+            total_accepted: "50.9K".to_string(),
+            total_submission: "1,234,567".to_string(),
+            ac_rate: "4.1%".to_string(),
+        })
+    );
+    assert_eq!(
+        stats(r#"{"totalAcceptedRaw": 999, "totalSubmission": "1K", "acRate": "99.9%"}"#)
+            .unwrap()
+            .total_accepted,
+        "999"
+    );
+}
+
+#[test]
+fn missing_or_malformed_stats_are_none_without_failing_the_problem() {
+    let template = |stats: &str| {
+        format!(
+            r#"{{
+                  "data": {{
+                    "activeDailyCodingChallengeQuestion": {{
+                      "date": "2026-08-22",
+                      "question": {{
+                        "questionFrontendId": "1",
+                        "title": "One",
+                        "titleSlug": "one",
+                        "difficulty": "Easy"
+                        {stats}
+                      }}
+                    }}
+                  }}
+                }}"#
+        )
+    };
+    for stats in [
+        "",
+        r#", "stats": null"#,
+        r#", "stats": 42"#,
+        r#", "stats": {"acRate": "33.2%"}"#,
+        r#", "stats": "not json""#,
+        r#", "stats": "[1, 2]""#,
+        r#", "stats": "{\"totalAccepted\": \"1K\", \"totalSubmission\": \"2K\"}""#,
+        r#", "stats": "{\"totalSubmission\": \"2K\", \"acRate\": \"50%\"}""#,
+        r#", "stats": "{\"totalAccepted\": \" \", \"totalSubmission\": \"2K\", \"acRate\": \"50%\"}""#,
+    ] {
+        let problem = parse_daily_problem(&template(stats))
+            .unwrap_or_else(|error| panic!("stats {stats:?} failed the parse: {error}"));
+        assert!(problem.stats.is_none(), "stats {stats:?} should be None");
+    }
 }
 
 #[test]

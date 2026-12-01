@@ -1,104 +1,66 @@
 ## Implementation
 
-- Read the relevant code, tests, and local instructions before editing.
-- Before implementation, ask clarifying questions about any remaining material ambiguity that affects scope, behavior, interfaces, or acceptance criteria. Do not proceed on material assumptions.
-- Make the smallest, simplest change that fully satisfies the request.
-- Do not invent requirements, broaden scope, or add speculative abstractions or dependencies.
-- Follow existing conventions and preserve unrelated behavior and work.
-- Write clear code. Comment only non-obvious rationale, invariants, or constraints.
-- Keep commit messages, code comments, documentation, and user-facing copy focused on behavior and function; avoid unnecessary references to specific products or brands. Preserve required API identifiers and license attributions.
-- Keyboard shortcuts follow the policy in `## Keyboard Shortcuts` below.
-
-## Keyboard Shortcuts
-
-The goal is one set of muscle memory across a MacBook and a Linux machine. On a
-Mac keyboard the modifier next to the space bar is `Cmd`; on a Linux keyboard
-the key in that same place is `Alt`. So a shortcut is defined by the *physical
-key* the thumb lands on, and `Cmd` on macOS pairs with `Alt` on Linux — not
-with `Ctrl`.
-
-- Declare every shortcut in `src/shortcuts.ts`. It is the single source of
-  truth: the keymap, the in-app list, and every button, tooltip, and gutter
-  hint read from it. Never hardcode a shortcut label anywhere else — call
-  `shortcutLabel(id, macPlatform)`.
-- Bind each shortcut as both `Mod-<key>` and `Alt-<key>`. `Mod` is `Cmd` on
-  macOS and `Ctrl` elsewhere, so this registers the Mac chord, its Linux twin,
-  and the `Ctrl` form that other editors train.
-- `Alt-` is the form Linux advertises and `Mod-` is the form macOS advertises.
-  `platformBindings` orders them; the `Ctrl` twin stays bound but is never the
-  primary label. Save shows as `Alt+S` on Linux and `⌘S` on macOS; JavaDoc as
-  `Alt+Shift+J` and `⇧⌘J`.
-- Exceptions are shortcuts that are the same chord on both platforms already —
-  `Ctrl-Space`, and platform-independent chords the user asked for verbatim
-  such as `Mod-Alt-l` for reformat. These get no `Alt-` twin.
-- macOS turns `Option`+letter into a typed glyph, so CodeMirror's key names do
-  not match those bindings. Every `Alt-` shortcut also needs a matcher in
-  `src/editor.ts` that works from `event.code`, registered in
-  `altShortcutCommands`.
-- Non-macOS labels print modifiers in the order `Ctrl`, `Alt`, `Shift`; macOS
-  labels use the stacked glyphs in the order the binding is written.
+- Read the relevant code, tests, and instructions before editing, and resolve questions from the repository first. Ask the user when a remaining ambiguity materially affects scope, behavior, interfaces, or acceptance criteria; otherwise proceed and state your assumptions.
+- Do what was asked at its intended scope; do not silently narrow or widen it. Fix the cause, not the symptom; if the cause lies outside the request, say so and ask first. Mention other improvements instead of making them.
+- Make the smallest, simplest change that fully does it: no unrelated changes, speculative abstractions, or unnecessary dependencies. Follow the repository's conventions, tooling, and commands.
+- Comment only non-obvious invariants, constraints, or choices that look like mistakes; the reasons for a change go in the commit message.
+- Check unfamiliar APIs against installed code or version-matched official documentation. Reproduce bugs before fixing them when practical, add or update focused tests for changed behavior, and keep affected documentation accurate.
+- Keep commit messages, comments, documentation, and user-facing copy about behavior; avoid unnecessary product or brand names, but keep required API identifiers and license attributions.
 
 ## Delegation and Parallel Work
 
-- The main agent's primary role is orchestration: planning, decomposition, delegation, coordination, review, user communication, and handling additional work—not hands-on execution.
-- Delegate repository exploration, implementation, testing, and verification to subagents by default. Do not occupy the main agent with substantial work that can be delegated.
-- Maximize safe parallelism across independent workstreams.
-- The main agent may directly handle only brief, local tasks that do not benefit from delegation, as well as integration, conflict resolution, or work that requires its broader context.
-- Give each delegated task a single owner with explicit scope, deliverables, dependencies, and verification criteria.
-- Parallelize only independent work. Concurrent writes must not overlap in files, mutable state, or contracts.
-- Shared files and cross-cutting contracts must have a single owner.
-- The main agent remains accountable for integration, review of the final diff and verification results, and the accuracy of the completion report.
+- Keep the main agent free to respond at any time. Delegate long work (exploration, implementation, verification) to background subagents and run long commands in the background; do short work, or work that needs context a brief cannot carry, directly.
+- Run independent work in parallel, including new requests as they arrive. Give each shared file, mutable resource, or contract one owner (see `## Architecture and work ownership`), and sequence work that would collide.
+- Isolate large parallel work in a Git worktree cut from HEAD when concurrent changes would break each other's builds or checks. Keep small work, and work that builds on or overlaps uncommitted changes, in the current tree.
+- Brief each task to stand alone: scope, context, constraints, deliverables, how to verify, and what evidence to return. Send follow-ups to the agent that did the work; stop and re-brief it if the direction changes.
+- Use the main agent's model for implementation, design, and judgment-heavy work; the default subagent model suits search and routine checks.
+- Only the main agent drives shared desktop or browser sessions; subagents may run isolated headless browser tests.
+- Treat subagent reports as claims: check the actual diff and check output. As a subagent, do not delegate further or merge into the user's branch, and return questions and decisions meant for the user to your caller.
 
-## Completion
+## Verification and Completion
 
-- Run verification proportional to the change, starting with focused checks and expanding based on risk and blast radius.
-- Never weaken or bypass tests or checks to make a change pass.
-- Do not claim completion without relevant verification. State exactly what was not verified and why.
-- Distinguish failures caused by the current change from pre-existing failures.
-- Report what changed, the checks run and their results, unverified areas, and remaining risks or assumptions.
+- Run only the checks the change can affect, focused first and widening with risk; where none cover it, exercise the change directly. Skip Rust checks when no Rust changed.
+- When the work is finished, the integrator runs `npm run typecheck`, `npm test`, `npm run build`, and, if Rust changed, the Rust format/test/check commands, once each and one at a time. Do not repeat them after each step.
+- Review the final diff against the request for correctness, regressions, and unnecessary changes; fix confirmed in-scope issues and re-run the affected checks.
+- Never weaken or bypass checks. Change what a test asserts only when the request changes that behavior, and say so.
+- Do not claim completion without relevant verification. Report what changed, the checks and their results, what was not verified and why, and remaining risks. Never present unrun checks as passed or call failures pre-existing without evidence.
 
-## Git
+## Git and Workspace Safety
 
-- Do not perform version-control operations that change local or remote repository state unless explicitly requested.
-- Before any requested version-control write, inspect the working tree and relevant diffs.
-- Commit only changes made for the current task.
-- Treat pre-existing changes as user-owned. Never discard, overwrite, stage, or commit unrelated work.
+- Check the working tree and relevant diffs before starting and before Git writes. Preserve pre-existing and concurrent work; do not discard, overwrite, or stash unrelated changes unless asked.
+- Do Git writes (staging, committing, branching, pushing, merging) only when the user asks; read-only inspection is fine. The exception is a worktree the main agent created on its own, not one the user asked for or the session started in: commit there freely, then merge the reviewed work into the branch it was cut from, re-run the affected checks, and remove the worktree and its branch. If the merge is refused or conflicts, abort it, keep the worktree, and report.
+- Stage and commit only task-owned changes, by hunk in files with unrelated edits.
+- Follow the repository's commit format. Use the body for what the diff cannot show (why, what was decided, what was ruled out), recording only reasons that actually came up; skip it when the subject says it all.
+- Ask before deleting data, deploying, or publishing. Clean up temporary files and processes you created without disturbing existing sessions or services.
+
+## Visual Work
+
+- When the user is choosing a design, layout, or UI/UX, show each option (an image or a file they can open) beside the current state when one exists. Vary only what is being decided, with the same data, viewport, and state; label each option and give trade-offs and a recommendation.
+- Match fidelity to the stakes: quick mockups for direction, working implementations with screenshots when the choice depends on real content, states, or interaction. Keep variants apart until the user chooses, then merge the chosen one and remove the rest with their worktrees and branches.
+- Verify UI changes by viewing the rendered result in the browser preview (`npm run dev`, then open `http://localhost:1420/?mock`), whose dev mock sends no LeetCode requests.
 
 ## LeetCode requests
 
-Requests to leetcode.com leave from the owner's network, and a block breaks the app's problem lookup and can put the owner's account at risk.
+Requests to leetcode.com leave from the owner's network; a block breaks the app's problem lookup and can put the owner's account at risk.
 
-- This covers every route: scripts, tests, `curl`, web fetches, browsers, and app flows. Relaunching the app, including `npm run rebuild`, sends the daily problem request.
-- The app appends each request and its result to `leetcode-requests.log` in its log directory (`~/.local/share/com.shane.leetcoder/logs/` on Linux, `~/Library/Logs/com.shane.leetcoder/` on macOS). Read it instead of sending a request to check the status.
+- This covers every route: scripts, tests, `curl`, web fetches, browsers, and app flows. Relaunching the app, including `npm run rebuild`, sends the daily problem request. Automated tests and checks must not contact LeetCode.
+- To check the status, read `leetcode-requests.log` in the app's log directory (`~/.local/share/com.shane.leetcoder/logs/` on Linux, `~/Library/Logs/com.shane.leetcoder/` on macOS) instead of sending a request.
 - Before any real request, weigh whether it is needed and whether its volume or pattern could look automated or excessive. Say what will be sent, how many requests, and why cached data, fixtures, or the dev mock will not do. If in doubt, ask the owner first.
-- Send requests one at a time, at least 10 seconds apart. Cache every result and never request the same thing twice.
-- A run of more than 5 requests needs the owner's approval first. Never crawl or fetch problem data in bulk.
-- Automated tests and checks must not contact LeetCode.
+- Send requests one at a time, at least 10 seconds apart. Cache every result and never request the same thing twice. A run of more than 5 requests needs the owner's approval first; never crawl or fetch problem data in bulk.
 - On a 403, a 429, or a bot challenge, stop at once. Do not retry, recheck the status, or try another endpoint or client. Report it and let the owner decide. Never bypass a bot check.
 
-## Desktop verification and installation
+## Build and desktop install
 
-- Frontend-only checks (`npm run build`) do not update the desktop application launched from the Dock.
-- After completing any source change that affects desktop behavior, run the relevant automated checks and then run `npm run rebuild` before reporting the work complete.
-- `npm run rebuild` performs the platform-specific Tauri production build, atomically installs the new binary used by the macOS Dock or Ubuntu application launcher, and restarts leetcoder.
-- If the rebuild command is unavailable or fails, do not claim that the Dock application was updated. Report the blocker and the build log location instead.
-- Preserve unrelated working-tree changes while building and installing.
-
-## Rust/Tauri build artifacts
-
-- The default Rust development profile keeps line tables for this crate and omits debug information from dependencies. Use the opt-in `debugging` profile (`cargo build --profile debugging`, or the equivalent Tauri command) when full debug information is required.
-- Agent-run `cargo check`, `cargo test`, `cargo build`, and disposable Tauri verification must use a task-specific temporary `CARGO_TARGET_DIR` and `CARGO_INCREMENTAL=0`, so checks do not accumulate in `src-tauri/target`. An empty target directory rebuilds every dependency, so reuse one directory across the whole task, including between subagents, and remove it when the task ends, not after each command.
-- Agent-run builds must leave the machine usable. Run cargo as `CARGO_BUILD_JOBS=4 nice -n 10 cargo ...`. Run the rebuild as `CARGO_BUILD_JOBS=4 npm run rebuild`, without `nice`, because the relaunched app would inherit it.
-- Run one heavy command at a time across all agents: cargo, `npm test`, Gradle, and evals. Check `uptime` first and wait if the load already exceeds the core count.
-- Run only the checks a change can affect, and skip Rust checks when no Rust changed. Do not repeat the full suite after each step of a larger piece of work.
-- Keep the persistent `src-tauri/target` directory for interactive development only. Do not run `cargo clean` after every command; clean persistent artifacts deliberately when they are stale or no longer needed.
-- Production rebuilds that must install the desktop app are an intentional exception: run `npm run rebuild` with its persistent target path because the rebuild script installs the bundle from `src-tauri/target/release/bundle`. Preserve that path for the required rebuild/install workflow.
+- After a source change that affects desktop behavior, run the relevant checks and then `CARGO_BUILD_JOBS=4 npm run rebuild` before reporting it complete; `npm run build` alone does not update the installed app. Run it without `nice`, which the relaunched app would inherit, and without `CARGO_TARGET_DIR`, from the main checkout after merging any worktree: it installs from `src-tauri/target/release/bundle`. If it is unavailable or fails, do not claim the app was updated; report the blocker and the build log location.
+- Run agent cargo commands (`check`, `test`, `build`, disposable Tauri builds) as `CARGO_BUILD_JOBS=4 nice -n 10 cargo ...` with `CARGO_INCREMENTAL=0` and a task-specific temporary `CARGO_TARGET_DIR`. Reuse that one directory across the whole task, including subagents and worktrees, and remove it when the task ends.
+- Leave `src-tauri/target` to interactive development and the rebuild; do not `cargo clean` it after every command, only deliberately when its artifacts are stale.
+- Run one heavy command at a time across all agents (cargo, `npm test`, Gradle, evals). Check `uptime` first and wait if the load exceeds the core count.
+- The dev profile keeps line tables for this crate only; use `--profile debugging` for full debug information.
 
 ## Architecture and work ownership
 
-- Use [docs/architecture.md](docs/architecture.md) as the source of truth for current module responsibilities, dependency direction, public facades, and parallel ownership.
-- Before editing, claim a concrete path set, its dependencies, and focused checks. Do not assign two agents the same source path or existing test file.
-- Shared contracts and wiring have one owner at a time: `src/backend/contracts.ts`, `src/app/types.ts`, `src-tauri/src/models.rs`, Tauri command registration, public barrels, and the ordered `src/styles.css` imports. Agents may read these files in parallel; contract changes are integrated sequentially with their consumers and tests.
-- Prefer parallel work on independent leaf modules and their owned tests. Keep `src/app.ts`, `src/editor.ts`, `src/backend.ts`, native command wiring, and native facade modules as integration boundaries unless the assigned owner is explicitly changing that boundary.
-- Preserve frontend public facades, native command names, serialized DTO shapes, event names, and the shortcut policy while moving implementation code. Shortcut definitions remain owned by `src/shortcuts.ts` with matching editor event handling.
-- After leaf checks, the integrator runs `npm run typecheck`, `npm test`, `npm run build`, and the Rust format/test/check commands once, when the work is finished, one at a time. Source changes also require `npm run rebuild` before reporting desktop behavior as verified.
+- [docs/architecture.md](docs/architecture.md) is the source of truth for module responsibilities, dependency direction, public facades, and parallel ownership.
+- Before editing, claim a concrete path set, its dependencies, and focused checks. Never assign two agents the same source path or existing test file.
+- Shared contracts and wiring have one owner at a time: `src/backend/contracts.ts`, `src/app/types.ts`, `src-tauri/src/models.rs`, Tauri command registration, public barrels, and the ordered `src/styles.css` imports. Any agent may read them; integrate contract changes sequentially with their consumers and tests.
+- Prefer parallel work on independent leaf modules and their tests. Treat `src/app.ts`, `src/editor.ts`, `src/backend.ts`, native command wiring, and native facade modules as integration boundaries unless the owner is changing that boundary.
+- When moving code, preserve frontend public facades, native command names, serialized DTO shapes, and event names.

@@ -1,4 +1,4 @@
-import type { DailyProblem, ProblemFileEntry } from '../backend'
+import type { DailyProblem, ProblemFileEntry, ProblemStats } from '../backend'
 import { iconFor } from '../icons'
 import { sanitizeProblemHtml } from '../sanitize'
 
@@ -44,6 +44,9 @@ interface DailyProblemRenderSnapshot {
   readonly problemUrl: string
   readonly problemSnippet: string
   readonly problemContent: string | null
+  readonly problemAccepted: string
+  readonly problemSubmission: string
+  readonly problemAcRate: string
   readonly existingFilePath: string
   readonly existingFileName: string
   readonly existingFilePackage: ProblemFileEntry['packageSegment'] | ''
@@ -70,6 +73,8 @@ export function createDailyProblemView(
 ): DailyProblemViewRenderer {
   let sanitizedDescriptionSource: string | null = null
   let sanitizedDescriptionElement: HTMLElement | null = null
+  // Rebuilding the description only when it changes keeps its scroll position.
+  let renderedDescriptionKey: string | null = null
   let currentCallbacks = callbacks
   let currentExistingFile: ProblemFileEntry | null = null
   let renderedSnapshot: DailyProblemRenderSnapshot | null = null
@@ -140,9 +145,7 @@ export function createDailyProblemView(
     title.textContent = problem.title
     title.title = problem.title
 
-    const difficulty = document.createElement('span')
-    difficulty.className = `difficulty difficulty-${problem.difficulty.toLowerCase()}`
-    difficulty.textContent = problem.difficulty
+    const difficulty = renderDifficulty(problem)
 
     const today = model.viewingToday
       ? document.createElement('span')
@@ -207,14 +210,27 @@ export function createDailyProblemView(
 
     // Rendered while the tab is hidden too, so switching tabs only toggles
     // visibility; the sanitized DOM is reused until the content changes.
-    if (problem.content && problem.content.trim().length > 0) {
-      renderDailyDescription(elements.description, problem.content ?? '')
-    } else {
-      renderDescriptionEmpty(elements.description, 'No description available')
+    renderDailyDescription(elements.description, problem)
+  }
+
+  function renderDailyDescription(container: HTMLElement, problem: DailyProblem): void {
+    const content = problem.content && problem.content.trim().length > 0 ? problem.content : null
+    const stats = problem.stats ?? null
+    const key = JSON.stringify([problem.frontendId, problem.title, problem.difficulty, content, stats])
+    if (renderedDescriptionKey === key) {
+      return
+    }
+    renderedDescriptionKey = key
+
+    container.innerHTML = ''
+    container.append(renderDescriptionHeader(problem))
+    container.append(content ? sanitizedDescription(content) : descriptionEmpty('No description available'))
+    if (stats) {
+      container.append(renderDescriptionStats(stats))
     }
   }
 
-  function renderDailyDescription(container: HTMLElement, content: string): void {
+  function sanitizedDescription(content: string): HTMLElement {
     if (sanitizedDescriptionSource !== content || !sanitizedDescriptionElement) {
       const body = document.createElement('div')
       body.className = 'daily-description-body'
@@ -222,19 +238,66 @@ export function createDailyProblemView(
       sanitizedDescriptionSource = content
       sanitizedDescriptionElement = body
     }
-    if (sanitizedDescriptionElement.parentElement !== container) {
-      container.innerHTML = ''
-      container.append(sanitizedDescriptionElement)
-    }
+    return sanitizedDescriptionElement
   }
 
   function renderDescriptionEmpty(container: HTMLElement, message: string): void {
+    renderedDescriptionKey = null
     container.innerHTML = ''
-    const empty = document.createElement('p')
-    empty.className = 'muted-copy daily-description-empty'
-    empty.textContent = message
-    container.append(empty)
+    container.append(descriptionEmpty(message))
   }
+}
+
+function descriptionEmpty(message: string): HTMLElement {
+  const empty = document.createElement('p')
+  empty.className = 'muted-copy daily-description-empty'
+  empty.textContent = message
+  return empty
+}
+
+function renderDifficulty(problem: DailyProblem): HTMLElement {
+  const difficulty = document.createElement('span')
+  difficulty.className = `difficulty difficulty-${problem.difficulty.toLowerCase()}`
+  difficulty.textContent = problem.difficulty
+  return difficulty
+}
+
+function renderDescriptionHeader(problem: DailyProblem): HTMLElement {
+  const header = document.createElement('header')
+  header.className = 'daily-description-header'
+  const title = document.createElement('h2')
+  title.className = 'daily-description-title'
+  title.textContent = `${problem.frontendId}. ${problem.title}`
+  header.append(title, renderDifficulty(problem))
+  return header
+}
+
+function renderDescriptionStats(stats: ProblemStats): HTMLElement {
+  const line = document.createElement('p')
+  line.className = 'daily-description-stats'
+  const separator = document.createElement('span')
+  separator.className = 'daily-stat-separator'
+  separator.setAttribute('aria-hidden', 'true')
+  separator.textContent = '·'
+  line.append(
+    renderStat('Accepted', `${stats.totalAccepted} / ${stats.totalSubmission}`),
+    separator,
+    renderStat('Acceptance Rate', stats.acRate),
+  )
+  return line
+}
+
+function renderStat(label: string, value: string): HTMLElement {
+  const stat = document.createElement('span')
+  stat.className = 'daily-stat'
+  const labelElement = document.createElement('span')
+  labelElement.className = 'daily-stat-label'
+  labelElement.textContent = label
+  const valueElement = document.createElement('span')
+  valueElement.className = 'daily-stat-value'
+  valueElement.textContent = value
+  stat.append(labelElement, valueElement)
+  return stat
 }
 
 function dailyProblemRenderSnapshot(model: DailyProblemViewModel): DailyProblemRenderSnapshot {
@@ -247,6 +310,9 @@ function dailyProblemRenderSnapshot(model: DailyProblemViewModel): DailyProblemR
     problemUrl: problem?.url ?? '',
     problemSnippet: problem?.javaSnippet ?? '',
     problemContent: problem?.content ?? null,
+    problemAccepted: problem?.stats?.totalAccepted ?? '',
+    problemSubmission: problem?.stats?.totalSubmission ?? '',
+    problemAcRate: problem?.stats?.acRate ?? '',
     existingFilePath: existingFile?.path ?? '',
     existingFileName: existingFile?.name ?? '',
     existingFilePackage: existingFile?.packageSegment ?? '',
@@ -274,6 +340,9 @@ function sameDailyProblemSnapshot(
     && previous.problemUrl === next.problemUrl
     && previous.problemSnippet === next.problemSnippet
     && previous.problemContent === next.problemContent
+    && previous.problemAccepted === next.problemAccepted
+    && previous.problemSubmission === next.problemSubmission
+    && previous.problemAcRate === next.problemAcRate
     && previous.existingFilePath === next.existingFilePath
     && previous.existingFileName === next.existingFileName
     && previous.existingFilePackage === next.existingFilePackage

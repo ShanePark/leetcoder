@@ -450,6 +450,25 @@ export class GitController {
     this.setActiveFile(path)
   }
 
+  /** Select every row, keeping the diff on the active file. */
+  selectAllRows(): void {
+    if (!this.isAlive() || this.hooks.getContext().appBusy || this.state.busy || this.state.files.length === 0) {
+      return
+    }
+    this.state.rowSelectedPaths = this.state.files.map((file) => file.path)
+    this.hooks.renderPanel()
+  }
+
+  /** Drop a multi-row selection back to the active row, the one whose diff is shown. */
+  clearRowSelection(): void {
+    if (!this.isAlive() || this.hooks.getContext().appBusy || this.state.busy || !this.state.activePath) {
+      return
+    }
+    this.state.rowSelectedPaths = [this.state.activePath]
+    this.state.rowSelectionAnchor = this.state.activePath
+    this.hooks.renderPanel()
+  }
+
   /** A context menu acts on the selection, so a click outside it selects only that row. */
   selectRowForContextMenu(path: string): void {
     if (!this.state.rowSelectedPaths.includes(path)) {

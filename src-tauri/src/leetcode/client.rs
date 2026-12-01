@@ -22,6 +22,7 @@ query dailyProblem {
       titleSlug
       difficulty
       content
+      stats
       codeSnippets {
         lang
         langSlug
@@ -40,6 +41,7 @@ query questionData($titleSlug: String!) {
     titleSlug
     difficulty
     content
+    stats
     codeSnippets {
       lang
       langSlug

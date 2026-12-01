@@ -33,6 +33,18 @@ export function selectedGitFiles(
   return files.filter((file) => selectedPaths.has(file.path))
 }
 
+/** The row holding focus before a rebuild, or `{ path: null }` for the list itself. */
+function focusedGitRow(list: HTMLElement): { path: string | null, checkbox: boolean } | null {
+  const active = list.ownerDocument.activeElement
+  if (!(active instanceof HTMLElement) || !list.contains(active)) {
+    return null
+  }
+  return {
+    path: active.closest<HTMLElement>('.git-file-row')?.dataset.path ?? null,
+    checkbox: active.classList.contains('git-file-checkbox'),
+  }
+}
+
 export function renderGitPanel(
   root: HTMLElement,
   model: GitPanelViewModel,
@@ -67,6 +79,10 @@ export function renderGitPanel(
   const selectedPaths = new Set(git.selectedPaths)
   const rowSelectedPaths = new Set(git.rowSelectedPaths)
   const list = requiredElement<HTMLElement>(root, '#git-file-list')
+  // Rebuilding the rows would drop focus to the page, where the list's own
+  // keys (select all, clear) no longer reach it, so focus moves to the new row.
+  const focus = focusedGitRow(list)
+  let refocus: HTMLButtonElement | HTMLInputElement | null = null
   list.innerHTML = ''
   if (git.loading && git.files.length === 0) {
     const loading = document.createElement('div')
@@ -82,6 +98,7 @@ export function renderGitPanel(
     for (const file of git.files) {
       const row = document.createElement('div')
       row.className = 'git-file-row'
+      row.dataset.path = file.path
       row.classList.toggle('is-active', file.path === git.activePath)
       row.classList.toggle('is-selected', selectedPaths.has(file.path))
       row.classList.toggle('is-row-selected', rowSelectedPaths.has(file.path))
@@ -103,10 +120,14 @@ export function renderGitPanel(
       fileButton.addEventListener('mousedown', (event) => {
         if (event.shiftKey) event.preventDefault()
       })
-      fileButton.addEventListener('click', (event) => callbacks.onSelectFile(file.path, {
-        toggle: event.ctrlKey || event.metaKey,
-        range: event.shiftKey,
-      }))
+      fileButton.addEventListener('click', (event) => {
+        // Not every engine focuses a clicked button; the list keys need it.
+        fileButton.focus()
+        callbacks.onSelectFile(file.path, {
+          toggle: event.ctrlKey || event.metaKey,
+          range: event.shiftKey,
+        })
+      })
       const statusBadge = document.createElement('span')
       statusBadge.className = `git-file-status git-file-status-${normalizeGitStatusLabel(file.status)}`
       statusBadge.textContent = gitStatusGlyph(file.status)
@@ -141,12 +162,19 @@ export function renderGitPanel(
       }
       fileButton.append(stats)
       row.append(checkbox, fileButton)
+      if (focus?.path === file.path) {
+        refocus = focus.checkbox ? checkbox : fileButton
+      }
       row.addEventListener('contextmenu', (event) => {
         event.preventDefault()
         callbacks.onContextMenu(file, event.clientX, event.clientY)
       })
       list.append(row)
     }
+  }
+  if (focus) {
+    const target = refocus && !refocus.disabled ? refocus : list
+    target.focus()
   }
 
   const activeFile = git.files.find((file) => file.path === git.activePath)

@@ -4,6 +4,8 @@ import {
   SHORTCUT_SECTIONS,
   formatShortcut,
   isFileSearchShortcut,
+  isGitClearRowSelectionShortcut,
+  isGitSelectAllRowsShortcut,
   isProjectSearchShortcut,
   isProposalAcceptShortcut,
   isSettingsShortcut,
@@ -343,7 +345,14 @@ describe('workspace shortcut table', () => {
     ]))
     expect(sections.get('Tool windows'))
       .toEqual(['show-problems-tab', 'show-description-tab', 'show-tests-panel', 'show-git-panel'])
-    expect(sections.get('Git')).toEqual(['git-commit', 'git-commit-push', 'git-confirm-commit', 'git-cancel-commit'])
+    expect(sections.get('Git')).toEqual([
+      'git-commit',
+      'git-commit-push',
+      'git-select-all-rows',
+      'git-clear-row-selection',
+      'git-confirm-commit',
+      'git-cancel-commit',
+    ])
   })
 
   it('labels the commit dialog keys the same on both platforms', () => {
@@ -416,5 +425,40 @@ describe('workspace shortcut matching', () => {
     expect(workspaceShortcutAction({ ...none, key: '3', code: 'Digit3', altKey: true }, false)).toBeNull()
     // The physical-code fallback is only for Alt chords.
     expect(workspaceShortcutAction({ ...none, key: '&', code: 'Digit1', metaKey: true }, true)).toBeNull()
+  })
+})
+
+describe('Git file list shortcut matching', () => {
+  const base: ShortcutKeyEvent = {
+    key: 'a',
+    code: 'KeyA',
+    shiftKey: false,
+    altKey: false,
+    metaKey: false,
+    ctrlKey: false,
+  }
+
+  it('selects every row with Ctrl+A or Alt+A off macOS and Cmd+A or Option+A on it', () => {
+    expect(isGitSelectAllRowsShortcut({ ...base, ctrlKey: true }, false)).toBe(true)
+    expect(isGitSelectAllRowsShortcut({ ...base, altKey: true }, false)).toBe(true)
+    expect(isGitSelectAllRowsShortcut({ ...base, metaKey: true }, true)).toBe(true)
+    expect(isGitSelectAllRowsShortcut({ ...base, key: 'å', altKey: true }, true)).toBe(true)
+    expect(shortcutLabel('git-select-all-rows', false)).toBe('Alt+A')
+    expect(shortcutLabel('git-select-all-rows', true)).toBe('⌘A')
+  })
+
+  it('rejects a bare A, Shift, and the other platform\'s Mod', () => {
+    expect(isGitSelectAllRowsShortcut(base, false)).toBe(false)
+    expect(isGitSelectAllRowsShortcut({ ...base, ctrlKey: true, shiftKey: true }, false)).toBe(false)
+    expect(isGitSelectAllRowsShortcut({ ...base, metaKey: true }, false)).toBe(false)
+    expect(isGitSelectAllRowsShortcut({ ...base, ctrlKey: true }, true)).toBe(false)
+  })
+
+  it('clears the row selection with a bare Escape only', () => {
+    const escape = { ...base, key: 'Escape', code: 'Escape' }
+    expect(isGitClearRowSelectionShortcut(escape)).toBe(true)
+    expect(isGitClearRowSelectionShortcut({ ...escape, shiftKey: true })).toBe(false)
+    expect(isGitClearRowSelectionShortcut({ ...base, ctrlKey: true })).toBe(false)
+    expect(shortcutLabel('git-clear-row-selection', false)).toBe('Esc')
   })
 })

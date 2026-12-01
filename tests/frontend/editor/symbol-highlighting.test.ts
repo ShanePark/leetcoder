@@ -71,8 +71,9 @@ describe('Java cursor symbol highlighting', () => {
     }
     const parameter = source.indexOf('int value)') + 4
     expect(marked(stateAt(source, parameter + 1))).toEqual([parameter, source.indexOf('= value') + 2])
-    expect(planJavaVariableRename(source, declaration + 1)).toHaveProperty('reason')
-    expect(planJavaVariableRename(source, firstThis + 1)).toHaveProperty('reason')
+    const fieldRanges = [declaration, firstThis, unqualified, lastThis].map((from) => ({ from, to: from + 'value'.length }))
+    expect(planJavaVariableRename(source, declaration + 1)).toEqual({ name: 'value', ranges: fieldRanges })
+    expect(planJavaVariableRename(source, firstThis + 1)).toEqual({ name: 'value', ranges: fieldRanges })
   })
 
   it('does not guess inherited fields or qualified receivers inside nested and anonymous classes', () => {

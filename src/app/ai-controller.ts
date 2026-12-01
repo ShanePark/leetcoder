@@ -303,8 +303,11 @@ export function aiProblemNumber(path: string | null): string | null {
   return match ? normalizeProblemNumber(match[1]) : null
 }
 
-/** Whether the open file's problem is loaded with its description, so a click could send a request. */
-function problemReady(path: string | null, problem: DailyProblem | null): boolean {
+/**
+ * Whether the open file's problem is loaded with its description, so an AI click
+ * could send a request and the Description tab has something to show.
+ */
+export function openFileProblemLoaded(path: string | null, problem: DailyProblem | null): boolean {
   const problemNumber = aiProblemNumber(path)
   return problemNumber !== null
     && problem !== null
@@ -325,7 +328,7 @@ export function aiButtonMode(
   stub: AiTestStub,
   canAddCase: boolean,
 ): AiButtonMode | null {
-  if (!problemReady(path, problem)) return null
+  if (!openFileProblemLoaded(path, problem)) return null
   if (stub === 'bare') return 'examples'
   return canAddCase ? 'case' : null
 }
@@ -453,7 +456,7 @@ export function aiReviewButtonPresentation(
     }
   }
   const copy = REVIEW_COPY[mode]
-  const hidden = !problemReady(path, problem)
+  const hidden = !openFileProblemLoaded(path, problem)
   return {
     icon: copy.icon,
     busy: false,

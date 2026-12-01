@@ -53,6 +53,7 @@ import {
 import type { AiPendingStatus } from '../../../src/editor'
 import { planAiCaseTestInsertion, planAiTestInsertion } from '../../../src/editor/ai-tests'
 import { AiEditDiffDialog } from '../../../src/app/ai-edit-diff-dialog'
+import { createDailyProblemView } from '../../../src/app/daily-view'
 
 const javaSource = (body: string): string => `package shane.leetcode.problems.easy;
 
@@ -447,6 +448,112 @@ describe('AI test generation button', () => {
     // The filled test() turns the button into the add-case action.
     expect(button().dataset.icon).toBe('circlePlus')
     expect(button().dataset.text).toBe('Add case')
+  })
+
+  describe('after the header creates a file', () => {
+    interface HeaderInternals {
+      documentController: { openFile: (entry: ProblemFileEntry) => Promise<void> }
+      fileOperationsController: { createFileForToday: () => Promise<void> }
+    }
+
+    const internals = (): HeaderInternals => app as unknown as HeaderInternals
+
+    function headerCallbacks(): { onCreateFile: () => void; onOpenFile: (entry: ProblemFileEntry) => void } {
+      const [, callbacks] = vi.mocked(createDailyProblemView).mock.calls.at(-1)!
+      return callbacks
+    }
+
+    /** Start the app and let Create file open `file`, or open nothing when `opens` is false. */
+    async function openCreator(backend: BackendClient, opens = true): Promise<void> {
+      await openApp(backend)
+      vi.spyOn(internals().fileOperationsController, 'createFileForToday').mockImplementation(
+        () => opens ? internals().documentController.openFile(file) : Promise.resolve(),
+      )
+    }
+
+    async function flush(): Promise<void> {
+      for (let index = 0; index < 5; index += 1) await Promise.resolve()
+    }
+
+    it('fills the new file\'s test() when a key is saved', async () => {
+      const backend = configuredBackend()
+      await openCreator(backend)
+
+      headerCallbacks().onCreateFile()
+
+      await vi.waitFor(() => {
+        expect(lastToast()).toMatchObject({ message: 'Filled test() in Q1TwoSum.java.', tone: 'success' })
+      })
+      expect(backend.aiGenerateTests).toHaveBeenCalledOnce()
+      expect(editor().source).toContain(`        ${statements[0]}\n    }`)
+      expect(testMocks.settingsSections).toEqual([])
+    })
+
+    it('only creates the file, with no request, message, or settings, when no key is saved', async () => {
+      const backend = configuredBackend()
+      vi.mocked(backend.aiStatus).mockResolvedValue({ configured: false, provider })
+      await openCreator(backend)
+
+      headerCallbacks().onCreateFile()
+
+      await vi.waitFor(() => expect(backend.aiStatus).toHaveBeenCalledOnce())
+      await flush()
+      expect(appState().selectedPath).toBe(file.path)
+      expect(backend.aiGenerateTests).not.toHaveBeenCalled()
+      expect(testMocks.settingsSections).toEqual([])
+      expect(testMocks.aiPendingUpdates).toEqual([])
+      expect(lastToast()).toBeUndefined()
+      expect(editor().source).toBe(stubSource)
+
+      // The button still opens the settings by hand.
+      await clickAndSettle()
+      expect(testMocks.settingsSections).toEqual(['llm'])
+    })
+
+    it('skips silently when the key status cannot be read', async () => {
+      const backend = configuredBackend()
+      vi.mocked(backend.aiStatus).mockRejectedValue(new Error('keyring locked'))
+      await openCreator(backend)
+
+      headerCallbacks().onCreateFile()
+
+      await vi.waitFor(() => expect(backend.aiStatus).toHaveBeenCalledOnce())
+      await flush()
+      expect(backend.aiGenerateTests).not.toHaveBeenCalled()
+      expect(testMocks.settingsSections).toEqual([])
+      expect(lastToast()).toBeUndefined()
+    })
+
+    it.each([
+      ['nothing was opened', stubSource, false],
+      ['test() already has code', filledSource, true],
+    ])('reads no key status when %s', async (_case, source, opens) => {
+      const backend = configuredBackend(source)
+      await openCreator(backend, opens)
+
+      headerCallbacks().onCreateFile()
+
+      await vi.waitFor(() => {
+        expect(internals().fileOperationsController.createFileForToday).toHaveBeenCalledOnce()
+      })
+      await flush()
+      expect(appState().selectedPath).toBe(opens ? file.path : null)
+      expect(backend.aiStatus).not.toHaveBeenCalled()
+      expect(backend.aiGenerateTests).not.toHaveBeenCalled()
+    })
+
+    it('does not fill after the header opens an existing file', async () => {
+      const backend = configuredBackend()
+      await openApp(backend)
+
+      headerCallbacks().onOpenFile(file)
+
+      await vi.waitFor(() => expect(appState().selectedPath).toBe(file.path))
+      await flush()
+      expect(backend.aiStatus).not.toHaveBeenCalled()
+      expect(backend.aiGenerateTests).not.toHaveBeenCalled()
+      expect(editor().source).toBe(stubSource)
+    })
   })
 
   describe('while another file is open', () => {

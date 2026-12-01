@@ -56,7 +56,7 @@ describe('sidebar tabs', () => {
       aiRequestPath: () => null,
     })
 
-    controls.renderSidebarTabs('description', false)
+    controls.renderSidebarTabs('description', false, true)
     expect(element('#sidebar-description-tab').getAttribute('aria-selected')).toBe('true')
     expect(element('#sidebar-description-tab').tabIndex).toBe(0)
     expect(element('#sidebar-problems-tab').getAttribute('aria-selected')).toBe('false')
@@ -64,12 +64,18 @@ describe('sidebar tabs', () => {
     expect(element('#sidebar-description-panel').hidden).toBe(false)
     expect(element('#sidebar-problems-panel').hidden).toBe(true)
 
-    controls.renderSidebarTabs('problems', false)
+    controls.renderSidebarTabs('problems', false, true)
     expect(element('#sidebar-problems-tab').getAttribute('aria-selected')).toBe('true')
     expect(element('#sidebar-problems-tab').tabIndex).toBe(0)
     expect(element('#sidebar-description-tab').tabIndex).toBe(-1)
     expect(element('#sidebar-problems-panel').hidden).toBe(false)
     expect(element('#sidebar-description-panel').hidden).toBe(true)
+    expect(element('#sidebar-description-tab').disabled).toBe(false)
+
+    controls.renderSidebarTabs('problems', false, false)
+    expect(element('#sidebar-description-tab').disabled).toBe(true)
+    expect(element('#sidebar-description-tab').title).toContain('description')
+    expect(element('#sidebar-problems-tab').disabled).toBeFalsy()
   })
 
   it('presses the header toggle only while the Problems tab is on screen', () => {
@@ -84,11 +90,11 @@ describe('sidebar tabs', () => {
     })
     const pressed = (): string | null => element('#sidebar-toggle').getAttribute('aria-pressed')
 
-    controls.renderSidebarTabs('problems', false)
+    controls.renderSidebarTabs('problems', false, true)
     expect(pressed()).toBe('true')
-    controls.renderSidebarTabs('description', false)
+    controls.renderSidebarTabs('description', false, true)
     expect(pressed()).toBe('false')
-    controls.renderSidebarTabs('problems', true)
+    controls.renderSidebarTabs('problems', true, true)
     expect(pressed()).toBe('false')
   })
 })

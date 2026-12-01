@@ -3,6 +3,11 @@
 A desktop editor for solving Java problems in the `ps` repository: browse problems,
 edit solutions, run JUnit tests, and review and commit changes.
 
+leetcoder is an unofficial personal tool. It is not affiliated with, endorsed by, or
+sponsored by LeetCode, and LeetCode is a trademark of its owner. Problem descriptions
+are fetched when you open a problem, for your own use, and none are included in this
+repository.
+
 <p align="center">
   <img src="artifacts/leetcoder-editor.png" width="960" alt="leetcoder showing the daily problem's solution with its JUnit tests in the editor and five passing tests in the Tests tab" />
 </p>

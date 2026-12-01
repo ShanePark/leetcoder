@@ -16,6 +16,8 @@ import { iconFor } from './icons'
 import { createProblemWithRetry } from './problem-generator'
 import {
   isFileSearchShortcut,
+  isGitClearRowSelectionShortcut,
+  isGitSelectAllRowsShortcut,
   isProjectSearchShortcut,
   isSettingsShortcut,
   advertisedModifierKey,
@@ -76,6 +78,7 @@ import {
   aiFillMayTakeFocus,
   aiReviewTestRunSelection,
   createAiController,
+  openFileProblemLoaded,
   psSignatures,
   type AiController,
   type StoredAiReview,
@@ -452,7 +455,9 @@ export class LeetcoderApp {
           const problem = this.state.dailyProblem
           void this.createFileForToday().then(() => {
             const created = problem ? findTodayProblemFile(this.state.files, problem) : null
-            if (created) this.showDescriptionForOpenedFile(created.path)
+            if (!created) return
+            this.showDescriptionForOpenedFile(created.path)
+            void this.fillCreatedFileTests(created.path)
           })
         },
       },
@@ -577,8 +582,10 @@ export class LeetcoderApp {
       updateFileTabState: () => this.updateFileTabState(),
       updateFileExplorerState: () => {
         this.fileExplorer.updateFileExplorerState()
-        // The daily card's primary button depends on which file is selected.
+        // The daily card's primary button and the Description tab depend on which
+        // file is selected.
         this.renderDailyProblem()
+        this.renderSidebarTabs()
       },
       updateEditorVisibility: () => this.controlsView.updateEditorVisibility(),
       renderResult: () => this.renderResult(),
@@ -1017,6 +1024,16 @@ export class LeetcoderApp {
         this.selectBottomPanelTab(BOTTOM_PANEL_TABS[target], true)
       })
     })
+    this.listen(this.element<HTMLElement>('#git-file-list'), 'keydown', (event) => {
+      // Without this the browser selects every text node on the page.
+      if (isGitSelectAllRowsShortcut(event, currentIsMacPlatform())) {
+        event.preventDefault()
+        this.gitController.selectAllRows()
+      } else if (isGitClearRowSelectionShortcut(event)) {
+        event.preventDefault()
+        this.gitController.clearRowSelection()
+      }
+    })
     this.listen(this.element<HTMLInputElement>('#git-select-all-checkbox'), 'change', (event) => {
       if ((event.target as HTMLInputElement).checked) this.gitController.selectAllFiles()
       else this.gitController.selectNoFiles()
@@ -1172,15 +1189,16 @@ export class LeetcoderApp {
     const active = this.root.ownerDocument.activeElement
     const focusIn = (selector: string): boolean => active instanceof Node
       && this.element<HTMLElement>(selector).contains(active)
-    if (this.paneLayout.sidebarCollapsed || this.sidebarTab !== tab) {
+    const visibleTab = this.visibleSidebarTab()
+    if (this.paneLayout.sidebarCollapsed || visibleTab !== tab) {
       // Hiding the focused control would drop focus to the document body.
-      const focusInHiddenPanel = focusIn(`#sidebar-${this.sidebarTab}-panel`)
+      const focusInHiddenPanel = focusIn(`#sidebar-${visibleTab}-panel`)
       this.showSidebarTab(tab, focusInHiddenPanel)
       return
     }
     const focusInSidebar = focusIn('.sidebar')
     this.paneLayout.setSidebarCollapsed(true)
-    this.controlsView.renderSidebarTabs(this.sidebarTab, true)
+    this.renderSidebarTabs()
     if (focusInSidebar) {
       if (this.state.selectedPath) this.editor.focus()
       else this.element<HTMLButtonElement>('#sidebar-toggle').focus()
@@ -1195,6 +1213,30 @@ export class LeetcoderApp {
     this.showSidebarTab('description')
   }
 
+  /**
+   * Fill a newly created file's bare `test()` as the Fill test button would,
+   * but only when an API key is saved: without one, nothing is shown.
+   */
+  private async fillCreatedFileTests(path: string): Promise<void> {
+    if (!this.canFillCreatedFileTests(path)) return
+    const configured = await this.backend.aiStatus().then((status) => status.configured, () => false)
+    // The status read is async, so the file, problem, or app may have moved on.
+    if (configured && this.canFillCreatedFileTests(path)) await this.aiController.generate()
+  }
+
+  private canFillCreatedFileTests(path: string): boolean {
+    return !this.destroyed
+      && !this.state.busy
+      && this.state.selectedPath === path
+      && this.aiController.requestPath === null
+      && aiButtonMode(
+        path,
+        this.state.dailyProblem,
+        this.editor.aiTestStub(),
+        this.editor.aiCaseTestAvailable(),
+      ) === 'examples'
+  }
+
   /** The search field lives on the sidebar's Problems tab, so that opens first. */
   private focusFileSearch(): void {
     this.showSidebarTab('problems')
@@ -1202,6 +1244,9 @@ export class LeetcoderApp {
   }
 
   private showSidebarTab(tab: SidebarTab, focus = false): void {
+    if (tab === 'description' && !this.descriptionAvailable()) {
+      return
+    }
     if (this.paneLayout.sidebarCollapsed) {
       this.paneLayout.setSidebarCollapsed(false)
     }
@@ -1209,14 +1254,38 @@ export class LeetcoderApp {
   }
 
   private selectSidebarTab(tab: SidebarTab, focus = false): void {
+    if (tab === 'description' && !this.descriptionAvailable()) {
+      return
+    }
     if (tab !== this.sidebarTab) {
       this.sidebarTab = tab
       this.storage?.setItem(SIDEBAR_TAB_KEY, tab)
     }
-    this.controlsView.renderSidebarTabs(tab, this.paneLayout.sidebarCollapsed)
+    this.renderSidebarTabs()
     if (focus) {
       this.element<HTMLButtonElement>(`#sidebar-${tab}-tab`).focus()
     }
+  }
+
+  /** The Description tab shows only the open file's problem, so it is disabled without one. */
+  private descriptionAvailable(): boolean {
+    return openFileProblemLoaded(this.state.selectedPath, this.state.dailyProblem)
+  }
+
+  /**
+   * The tab on screen. A chosen Description tab gives way to Problems while it is
+   * disabled and comes back once the open file's problem is loaded.
+   */
+  private visibleSidebarTab(): SidebarTab {
+    return this.sidebarTab === 'description' && !this.descriptionAvailable() ? 'problems' : this.sidebarTab
+  }
+
+  private renderSidebarTabs(): void {
+    this.controlsView.renderSidebarTabs(
+      this.visibleSidebarTab(),
+      this.paneLayout.sidebarCollapsed,
+      this.descriptionAvailable(),
+    )
   }
 
   /**
@@ -1374,7 +1443,7 @@ export class LeetcoderApp {
     this.renderFileTabs()
     this.renderFileHeading()
     this.renderResult()
-    this.controlsView.renderSidebarTabs(this.sidebarTab, this.paneLayout.sidebarCollapsed)
+    this.renderSidebarTabs()
     this.controlsView.renderBottomPanelTabs()
     this.renderGitPanel()
     this.fileDialogs.renderContextMenu()

@@ -1,6 +1,6 @@
 import { StateField, type EditorState } from '@codemirror/state'
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
-import { planJavaMethodRename, type JavaMethodRenameRange } from './rename'
+import { planJavaMethodOccurrences, type JavaMethodRenameRange } from './rename'
 import { planJavaVariableOccurrences } from './variable-rename'
 
 interface SymbolHighlights {
@@ -16,7 +16,7 @@ function highlightsFor(state: EditorState): SymbolHighlights {
   if (state.selection.ranges.length !== 1 || !selection.empty) return emptyHighlights
   const variable = planJavaVariableOccurrences(state, selection.head)
   const result = 'reason' in variable
-    ? planJavaMethodRename(state.doc.toString(), selection.head)
+    ? planJavaMethodOccurrences(state.doc.toString(), selection.head)
     : variable
   if ('reason' in result) return emptyHighlights
   // Parser recovery can represent a missing declaration name as an empty range.

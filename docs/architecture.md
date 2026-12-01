@@ -124,7 +124,7 @@ completion state remains in `src/completions/library.ts`.
   frontend contracts/client and native consumers/tests together.
 - Define every shortcut in `src/shortcuts.ts`; UI labels use
   `shortcutLabel(id, macPlatform)`. Keep keymap and `event.code` Alt matchers
-  in `editor.ts` aligned with the [keyboard policy](../AGENTS.md#keyboard-shortcuts).
+  in `editor.ts` aligned with the policy in the `src/shortcuts.ts` header.
   Mac Cmd pairs with Linux Alt; Ctrl twins remain bound, with the documented
   platform-independent exceptions and modifier display ordering.
 - Preserve ordered imports in `src/styles.css` and the DOM class contract.

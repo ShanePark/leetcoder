@@ -11,6 +11,15 @@
  * platform-independent exceptions.
  *
  * Both forms are listed here so the in-app list matches what is registered.
+ * The keymap, the in-app list, and every button, tooltip, and gutter hint read
+ * from this file; never hardcode a label elsewhere, call
+ * `shortcutLabel(id, macPlatform)`. Save shows as `Alt+S` on Linux and `⌘S` on
+ * macOS; JavaDoc as `Alt+Shift+J` and `⇧⌘J`. Non-macOS labels order modifiers
+ * `Ctrl`, `Alt`, `Shift`; macOS labels use the glyphs in binding order.
+ *
+ * macOS turns `Option`+letter into a typed glyph, so CodeMirror's key names do
+ * not match `Alt-` bindings there. Every `Alt-` shortcut also needs an
+ * `event.code` matcher registered in `altShortcutCommands` in `editor.ts`.
  */
 
 export interface ShortcutEntry {
@@ -127,6 +136,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     entries: [
       { id: 'git-commit', bindings: ['Mod-k', 'Alt-k'], description: 'Commit, or focus the commit message' },
       { id: 'git-commit-push', bindings: ['Mod-Alt-k'], description: 'Commit and push, or focus the commit message' },
+      { id: 'git-select-all-rows', bindings: ['Mod-a', 'Alt-a'], description: 'Select every changed file in the list' },
+      { id: 'git-clear-row-selection', bindings: ['Escape'], description: 'Select only the file whose diff is shown' },
       { id: 'git-confirm-commit', bindings: ['Enter'], description: 'Confirm the commit dialog' },
       // The native dialog cancels on Escape; this entry only supplies its label.
       { id: 'git-cancel-commit', bindings: ['Escape'], description: 'Cancel the commit dialog' },
@@ -282,6 +293,18 @@ export function isCommitConfirmShortcut(event: ShortcutKeyEvent): boolean {
 /** Match the key that accepts the change in the open proposed-change dialog. */
 export function isProposalAcceptShortcut(event: ShortcutKeyEvent): boolean {
   return shortcutBindings('ai-accept-change')
+    .some((binding) => matchesShortcutBinding(event, binding))
+}
+
+/** Match the shortcut that selects every row while the changed-file list has focus. */
+export function isGitSelectAllRowsShortcut(event: ShortcutKeyEvent, macPlatform: boolean): boolean {
+  return shortcutBindings('git-select-all-rows')
+    .some((binding) => matchesPlatformBinding(event, binding, macPlatform))
+}
+
+/** Match the key that drops the changed-file list's multi-row selection. */
+export function isGitClearRowSelectionShortcut(event: ShortcutKeyEvent): boolean {
+  return shortcutBindings('git-clear-row-selection')
     .some((binding) => matchesShortcutBinding(event, binding))
 }
 
