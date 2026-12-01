@@ -35,7 +35,7 @@ export const MANUAL_PROBLEM: DailyProblem = {
 
     }
 }`,
-  content: '<p>Given an array of integers <code>nums</code> and an integer <code>target</code>, return indices of the two numbers such that they add up to <code>target</code>.</p>',
+  content: '<p>Find two different positions in <code>nums</code> whose values sum to <code>target</code>, and return those positions.</p>',
 }
 
 export const AI_MODELS: readonly AiModel[] = [

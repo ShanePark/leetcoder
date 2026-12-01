@@ -11,12 +11,13 @@ interface AppInternals {
   state: {
     bottomPanelTab: 'tests' | 'git'
     selectedPath: string | null
-    dailyProblem: typeof dailyProblem | null
+    dailyProblem: (Omit<typeof dailyProblem, 'content'> & { content: string | null }) | null
     git: { commitMessage: string }
   }
   documentController: {
     openFile: (file: ProblemFileEntry) => Promise<void>
   }
+  renderAll: () => void
   fileOperationsController: {
     createFileForToday: () => Promise<void>
   }
@@ -310,6 +311,15 @@ describe('LeetcoderApp workspace shortcuts', () => {
       }
     }
 
+    const describedProblem = { ...dailyProblem, content: '<p>Find two numbers.</p>' }
+
+    /** Open Two Sum with its description loaded, which enables the Description tab. */
+    function loadOpenFileProblem(app: LeetcoderApp): void {
+      internals(app).state.dailyProblem = describedProblem
+      internals(app).state.selectedPath = file.path
+      internals(app).renderAll()
+    }
+
     function descriptionSelected(): boolean {
       const selected = element('#sidebar-description-tab').attributes.get('aria-selected') === 'true'
       expect(element('#sidebar-problems-tab').attributes.get('aria-selected')).toBe(String(!selected))
@@ -326,6 +336,7 @@ describe('LeetcoderApp workspace shortcuts', () => {
       })
       await app.start()
       try {
+        loadOpenFileProblem(app)
         const layout = testMocks.paneLayouts.at(-1)!
         const toggle = element('#sidebar-toggle')
         expect(descriptionSelected()).toBe(false)
@@ -367,6 +378,7 @@ describe('LeetcoderApp workspace shortcuts', () => {
     it('runs the tab shortcuts from the editor and the header toggle like Alt+1', async () => {
       const app = await startApp(dom, createBackend().backend)
       try {
+        loadOpenFileProblem(app)
         const layout = testMocks.paneLayouts.at(-1)!
         const editor = testMocks.editorInstances.at(-1)!
         const toggle = element('#sidebar-toggle')
@@ -398,6 +410,7 @@ describe('LeetcoderApp workspace shortcuts', () => {
     it('keeps focus in the sidebar when a tab shortcut hides the focused panel', async () => {
       const app = await startApp(dom, createBackend().backend)
       try {
+        loadOpenFileProblem(app)
         element('#sidebar-problems-panel').focus()
         dom.window.dispatch('keydown', altDigit(2))
         expect(descriptionSelected()).toBe(true)
@@ -411,6 +424,7 @@ describe('LeetcoderApp workspace shortcuts', () => {
       const app = await startApp(dom, createBackend().backend)
       try {
         const layout = testMocks.paneLayouts.at(-1)!
+        internals(app).state.dailyProblem = describedProblem
         internals(app).state.selectedPath = null
         dom.window.dispatch('keydown', altDigit(1))
         expect(layout.sidebarCollapsed).toBe(true)
@@ -434,7 +448,7 @@ describe('LeetcoderApp workspace shortcuts', () => {
       try {
         const layout = testMocks.paneLayouts.at(-1)!
         const create = vi.spyOn(internals(app).fileOperationsController, 'createFileForToday')
-        internals(app).state.dailyProblem = dailyProblem
+        internals(app).state.dailyProblem = describedProblem
         internals(app).state.selectedPath = null
         dom.window.dispatch('keydown', altDigit(1))
 
@@ -465,6 +479,9 @@ describe('LeetcoderApp workspace shortcuts', () => {
       })
       await app.start()
       try {
+        // The chosen tab waits for a description to show.
+        expect(descriptionSelected()).toBe(false)
+        loadOpenFileProblem(app)
         expect(descriptionSelected()).toBe(true)
 
         element('#sidebar-problems-tab').dispatch('click')
@@ -485,9 +502,66 @@ describe('LeetcoderApp workspace shortcuts', () => {
       }
     })
 
+    it('disables the Description tab unless the open file\'s problem is loaded with a description', async () => {
+      const storage = rememberedStorage()
+      const app = new LeetcoderApp(dom.root as unknown as HTMLElement, {
+        backend: createBackend().backend,
+        storage: storage as unknown as Storage,
+      })
+      await app.start()
+      try {
+        const layout = testMocks.paneLayouts.at(-1)!
+        const tab = element('#sidebar-description-tab')
+        const show = (): void => {
+          internals(app).renderAll()
+        }
+
+        // No open file: neither the shortcut nor a click shows it.
+        internals(app).state.dailyProblem = describedProblem
+        internals(app).state.selectedPath = null
+        show()
+        expect(tab.disabled).toBe(true)
+        dom.window.dispatch('keydown', altDigit(2))
+        tab.dispatch('click')
+        expect(layout.sidebarCollapsed).toBe(false)
+        expect(descriptionSelected()).toBe(false)
+        expect(storage.getItem('leetcoder.sidebar-tab')).toBeNull()
+
+        loadOpenFileProblem(app)
+        expect(tab.disabled).toBe(false)
+        tab.dispatch('click')
+        expect(descriptionSelected()).toBe(true)
+
+        // Another problem's file, or a file that is not a problem, gives way to Problems.
+        for (const path of ['src/main/java/easy/Q2AddTwoNumbers.java', 'notes/scratchpad.md']) {
+          internals(app).state.selectedPath = path
+          show()
+          expect(tab.disabled).toBe(true)
+          expect(descriptionSelected()).toBe(false)
+        }
+
+        // A loaded problem without a description has nothing to show either.
+        internals(app).state.selectedPath = file.path
+        internals(app).state.dailyProblem = dailyProblem
+        show()
+        expect(tab.disabled).toBe(true)
+        expect(descriptionSelected()).toBe(false)
+
+        // The choice is kept, so the tab returns with the description.
+        internals(app).state.dailyProblem = describedProblem
+        show()
+        expect(tab.disabled).toBe(false)
+        expect(descriptionSelected()).toBe(true)
+        expect(storage.getItem('leetcoder.sidebar-tab')).toBe('description')
+      } finally {
+        await app.destroy()
+      }
+    })
+
     it('returns to the Problems tab before focusing the file search', async () => {
       const app = await startApp(dom, createBackend().backend)
       try {
+        loadOpenFileProblem(app)
         element('#sidebar-description-tab').dispatch('click')
         expect(descriptionSelected()).toBe(true)
 

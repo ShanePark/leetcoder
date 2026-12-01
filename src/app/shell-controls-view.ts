@@ -66,10 +66,14 @@ export class ShellControlsView {
    * screen, because pressing it then hides the sidebar; from the Description
    * tab or a hidden sidebar it shows Problems instead.
    */
-  renderSidebarTabs(activeTab: SidebarTab, sidebarCollapsed: boolean): void {
+  renderSidebarTabs(activeTab: SidebarTab, sidebarCollapsed: boolean, descriptionAvailable: boolean): void {
     for (const tab of SIDEBAR_TABS) {
       const selected = activeTab === tab
       const button = this.element<HTMLButtonElement>(`#sidebar-${tab}-tab`)
+      if (tab === 'description') {
+        button.disabled = !descriptionAvailable
+        button.title = descriptionAvailable ? '' : 'Open the loaded problem’s file to see its description'
+      }
       button.classList.toggle('is-active', selected)
       button.setAttribute('aria-selected', String(selected))
       button.tabIndex = selected ? 0 : -1

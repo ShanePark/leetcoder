@@ -87,8 +87,12 @@
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
-.sidebar-tab:hover:not(.is-active) {
+.sidebar-tab:hover:not(.is-active, :disabled) {
   color: var(--text);
+}
+
+.sidebar-tab:disabled {
+  opacity: 0.45;
 }
 
 .sidebar-tab.is-active {

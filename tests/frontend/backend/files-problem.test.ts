@@ -147,8 +147,8 @@ describe('backend client', () => {
     }
 
     // The description HTML is passed through untrimmed.
-    await expect(fetchDaily({ content: ' <p>Given an array of integers…</p>\n' })).resolves.toMatchObject({
-      content: ' <p>Given an array of integers…</p>\n',
+    await expect(fetchDaily({ content: ' <p>Find two positions…</p>\n' })).resolves.toMatchObject({
+      content: ' <p>Find two positions…</p>\n',
     })
     await expect(fetchDaily({ content: null })).resolves.toMatchObject({ content: null })
     await expect(fetchDaily({})).resolves.toMatchObject({ content: null })

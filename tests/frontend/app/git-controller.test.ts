@@ -499,6 +499,40 @@ describe('GitController row selection', () => {
     expect(controller.state.activePath).toBe('Q4.java')
   })
 
+  it('selects every row and keeps the diff on the active row', () => {
+    const { controller } = rowHarness()
+    controller.selectRow('Q2.java', plain)
+    controller.selectAllRows()
+    expect(controller.state.rowSelectedPaths).toEqual(['Q1.java', 'Q2.java', 'Q3.java', 'Q4.java'])
+    expect(controller.state.activePath).toBe('Q2.java')
+    expect(controller.state.selectedPaths).toEqual(['Q1.java', 'Q2.java', 'Q3.java', 'Q4.java'])
+  })
+
+  it('clears a multi-row selection back to the active row and anchors there', () => {
+    const { controller } = rowHarness()
+    controller.selectRow('Q1.java', plain)
+    controller.selectRow('Q3.java', range)
+    controller.clearRowSelection()
+    expect(controller.state.rowSelectedPaths).toEqual(['Q3.java'])
+    expect(controller.state.activePath).toBe('Q3.java')
+    expect(controller.state.rowSelectionAnchor).toBe('Q3.java')
+    controller.selectRow('Q4.java', range)
+    expect(controller.state.rowSelectedPaths).toEqual(['Q3.java', 'Q4.java'])
+  })
+
+  it('leaves the row selection alone while Git is busy', () => {
+    const { controller } = rowHarness()
+    controller.selectRow('Q1.java', plain)
+    controller.state.busy = true
+    controller.selectAllRows()
+    expect(controller.state.rowSelectedPaths).toEqual(['Q1.java'])
+    controller.state.busy = false
+    controller.selectAllRows()
+    controller.state.busy = true
+    controller.clearRowSelection()
+    expect(controller.state.rowSelectedPaths).toEqual(['Q1.java', 'Q2.java', 'Q3.java', 'Q4.java'])
+  })
+
   it('ignores row clicks while Git is busy', () => {
     const { controller } = rowHarness()
     controller.selectRow('Q1.java', plain)

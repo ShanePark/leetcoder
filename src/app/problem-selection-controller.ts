@@ -11,6 +11,16 @@ import type { AppState } from './types'
 const DAILY_RETRY_BASE_MS = 60_000
 const DAILY_RETRY_MAX_MS = 30 * 60_000
 const DAILY_PROBLEM_CACHE_KEY = 'leetcoder.daily-problem'
+/**
+ * How the native client words a refusal (see `a_refused_response_*` in
+ * src-tauri/src/leetcode/tests.rs): a 403, a 429, or any status with a bot check.
+ */
+const BLOCKED_RESPONSE = /^LeetCode returned HTTP (?:403|429)\b|\(bot check\)$/
+const BLOCKED_NOTE = 'Automatic retries are paused until you retry.'
+
+function isBlockedResponse(message: string): boolean {
+  return BLOCKED_RESPONSE.test(message)
+}
 
 type ProblemSelectionState = Pick<
   AppState,
@@ -48,6 +58,11 @@ export class ProblemSelectionController {
   private latestDailyProblem: { problem: DailyProblem; dateKey: string } | null = null
   private dailyRetryStreak = 0
   private nextDailyRetryAt = 0
+  /**
+   * Set when LeetCode refused the last request. Nothing is sent on a timer or a window
+   * return while it is set, so only a user action can send the next request.
+   */
+  private blocked = false
   private disposed = false
 
   constructor(private readonly hooks: ProblemSelectionControllerHooks) {}
@@ -77,6 +92,7 @@ export class ProblemSelectionController {
       if (!this.isCurrentRequest(requestId)) {
         return
       }
+      this.blocked = false
       const problemDateKey = normalizeDailyProblemDateKey(problem.date)
       const currentDateKey = utcDateKey()
       if (!problemDateKey) {
@@ -114,10 +130,10 @@ export class ProblemSelectionController {
       if (!this.isCurrentRequest(requestId)) {
         return
       }
-      const message = errorMessage(error)
+      const message = this.noteBlockedResponse(errorMessage(error))
       this.hooks.state.dailyRetryPending = true
       this.hooks.state.dailyError = message
-      if (notifyOnError) {
+      if (notifyOnError || this.blocked) {
         this.hooks.setMessage(`Could not load today’s problem: ${message}`, 'error')
       }
     } finally {
@@ -165,6 +181,7 @@ export class ProblemSelectionController {
       if (!this.isCurrentRequest(requestId)) {
         return
       }
+      this.blocked = false
       this.hooks.state.dailyProblem = problem
       this.hooks.state.problemSelection = 'manual'
       this.hooks.state.dailyProblemDateKey = null
@@ -176,7 +193,7 @@ export class ProblemSelectionController {
         return
       }
       // The displayed problem stays intact when a lookup fails, and so does the pasted text.
-      const message = errorMessage(error)
+      const message = this.noteBlockedResponse(errorMessage(error))
       this.hooks.state.dailyRetryPending = false
       this.hooks.state.dailyError = message
       this.hooks.setMessage(`Could not load ${slug}: ${message}`, 'error')
@@ -222,7 +239,7 @@ export class ProblemSelectionController {
   }
 
   refreshDailyProblemIfStale(): void {
-    if (!this.isActive()) {
+    if (!this.isActive() || this.blocked) {
       return
     }
     const currentDateKey = utcDateKey()
@@ -279,6 +296,12 @@ export class ProblemSelectionController {
     return delayMs
   }
 
+  /** Record whether LeetCode refused the request, and say so in its message. */
+  private noteBlockedResponse(message: string): string {
+    this.blocked = isBlockedResponse(message)
+    return this.blocked ? `${message}. ${BLOCKED_NOTE}` : message
+  }
+
   private readCachedDailyProblem(): DailyProblem | null {
     try {
       const cached = this.hooks.storage?.getItem(DAILY_PROBLEM_CACHE_KEY)
@@ -304,6 +327,7 @@ export class ProblemSelectionController {
     this.clearScheduledRefresh()
     if (
       !this.isActive()
+      || this.blocked
       || this.hooks.state.dailyLoading
       || this.hooks.state.problemSelection !== 'daily'
       || !this.hooks.isWindowVisible()

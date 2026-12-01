@@ -667,6 +667,85 @@ describe('ProblemSelectionController', () => {
       controller.dispose()
     })
 
+    it.each([
+      'LeetCode returned HTTP 403 Forbidden (bot check)',
+      'LeetCode returned HTTP 403 Forbidden',
+      'LeetCode returned HTTP 429 Too Many Requests',
+      'LeetCode returned HTTP 503 Service Unavailable (bot check)',
+    ])('sends nothing on its own after the refusal "%s" until the user retries', async (refusal) => {
+      const { controller, state, fetchDailyProblem, messages } = harness()
+      fetchDailyProblem.mockRejectedValueOnce(new Error(refusal))
+
+      await controller.loadDailyProblem()
+      expect(state.dailyError).toBe(`${refusal}. Automatic retries are paused until you retry.`)
+      expect(messages).toEqual([{
+        message: `Could not load today’s problem: ${refusal}. Automatic retries are paused until you retry.`,
+        tone: 'error',
+      }])
+
+      await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE)
+      controller.refreshDailyProblemIfStale()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchDailyProblem).toHaveBeenCalledTimes(1)
+
+      fetchDailyProblem.mockResolvedValueOnce(problem('1', utcDateKey()))
+      controller.retry()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchDailyProblem).toHaveBeenCalledTimes(2)
+      expect(state.dailyProblem?.frontendId).toBe('1')
+      expect(state.dailyError).toBeNull()
+      controller.dispose()
+    })
+
+    it('keeps backing off after other failures, including other statuses', async () => {
+      const { controller, state, fetchDailyProblem, messages } = harness()
+      fetchDailyProblem.mockRejectedValue(new Error('LeetCode returned HTTP 503 Service Unavailable'))
+
+      await controller.loadDailyProblem()
+      expect(state.dailyError).toBe('LeetCode returned HTTP 503 Service Unavailable')
+      expect(messages).toEqual([])
+      await vi.advanceTimersByTimeAsync(MINUTE)
+      expect(fetchDailyProblem).toHaveBeenCalledTimes(2)
+      controller.dispose()
+    })
+
+    it('resumes backing off when a user retry after a refusal fails another way', async () => {
+      const { controller, fetchDailyProblem } = harness()
+      fetchDailyProblem
+        .mockRejectedValueOnce(new Error('LeetCode returned HTTP 429 Too Many Requests'))
+        .mockRejectedValue(new Error('Unable to reach LeetCode: timed out'))
+
+      await controller.loadDailyProblem()
+      controller.retry()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchDailyProblem).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(2 * MINUTE)
+      expect(fetchDailyProblem).toHaveBeenCalledTimes(3)
+      controller.dispose()
+    })
+
+    it('stops refreshing the daily problem after a refused manual lookup', async () => {
+      const { controller, state, fetchDailyProblem, fetchProblemBySlug, messages } = harness()
+      fetchDailyProblem.mockResolvedValue(problem('2', '2026-09-10'))
+      fetchProblemBySlug.mockRejectedValueOnce(new Error('LeetCode returned HTTP 403 Forbidden (bot check)'))
+      await controller.loadDailyProblem()
+
+      await controller.loadProblemFromUrl('https://leetcode.com/problems/problem-7/')
+      expect(state.dailyError).toBe(
+        'LeetCode returned HTTP 403 Forbidden (bot check). Automatic retries are paused until you retry.',
+      )
+      expect(messages.at(-1)?.message).toContain('Automatic retries are paused')
+
+      controller.selectToday()
+      await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE)
+      controller.refreshDailyProblemIfStale()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchDailyProblem).toHaveBeenCalledTimes(1)
+      expect(fetchProblemBySlug).toHaveBeenCalledTimes(1)
+      controller.dispose()
+    })
+
     it('sends a user-driven retry immediately and counts its failure toward the streak', async () => {
       const { controller, fetchDailyProblem } = harness()
       fetchDailyProblem.mockRejectedValue(new Error('refused'))

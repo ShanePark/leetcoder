@@ -135,7 +135,7 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
           </div>
           <div id="git-status" class="git-status" role="status" aria-live="polite" hidden></div>
           <div class="git-workspace">
-            <div id="git-file-list" class="git-file-list" aria-label="Changed files"></div>
+            <div id="git-file-list" class="git-file-list" tabindex="-1" aria-label="Changed files"></div>
             <div
               id="git-splitter"
               class="git-splitter"
