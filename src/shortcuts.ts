@@ -11,6 +11,15 @@
  * platform-independent exceptions.
  *
  * Both forms are listed here so the in-app list matches what is registered.
+ * The keymap, the in-app list, and every button, tooltip, and gutter hint read
+ * from this file; never hardcode a label elsewhere, call
+ * `shortcutLabel(id, macPlatform)`. Save shows as `Alt+S` on Linux and `⌘S` on
+ * macOS; JavaDoc as `Alt+Shift+J` and `⇧⌘J`. Non-macOS labels order modifiers
+ * `Ctrl`, `Alt`, `Shift`; macOS labels use the glyphs in binding order.
+ *
+ * macOS turns `Option`+letter into a typed glyph, so CodeMirror's key names do
+ * not match `Alt-` bindings there. Every `Alt-` shortcut also needs an
+ * `event.code` matcher registered in `altShortcutCommands` in `editor.ts`.
  */
 
 export interface ShortcutEntry {
