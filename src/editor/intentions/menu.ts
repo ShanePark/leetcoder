@@ -12,6 +12,7 @@ import {
   type TooltipView,
 } from '@codemirror/view'
 import { javaIntentionsAt } from './planner'
+import { javaTemplateExtension, setJavaTemplate } from './template'
 import type { JavaIntentionsMenuState, JavaMethodCreationPlan } from './types'
 
 /** Apply a planned create-method edit if its source snapshot is still current. */
@@ -20,9 +21,15 @@ export function applyJavaMethodCreation(view: EditorViewType, plan: JavaMethodCr
     view.dispatch({ effects: closeJavaIntentions.of(null) })
     return true
   }
+  const first = plan.fields?.[0]
   view.dispatch({
     changes: [plan.change, ...(plan.callChanges ?? [])],
-    selection: { anchor: plan.selection.from, head: plan.selection.to },
+    selection: first
+      ? { anchor: first.from, head: first.to }
+      : { anchor: plan.selection.from, head: plan.selection.to },
+    effects: first
+      ? setJavaTemplate.of({ fields: plan.fields!, final: plan.selection, active: 0 })
+      : [],
     scrollIntoView: true,
     userEvent: 'input.createMethod',
   })
@@ -162,6 +169,7 @@ export function dismissJavaIntentions(view: EditorView): boolean {
 /** CodeMirror wiring for the menu's Enter and Escape behavior. */
 export const javaIntentionsExtension: Extension = [
   javaIntentionsState,
+  javaTemplateExtension,
   javaIntentionsTheme,
   Prec.highest(keymap.of([
     { key: 'Enter', run: applySelectedJavaIntention },

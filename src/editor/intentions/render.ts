@@ -38,18 +38,27 @@ export function methodText(
   parameters: readonly JavaMethodParameter[],
   memberIndent: string,
   unit: string,
-): { text: string; selectionOffset: number; selectionLength: number } {
+): { text: string; selectionOffset: number; selectionLength: number; parameterNameOffsets: number[] } {
   const lineBreak = lineBreakFor(source)
   const bodyIndent = memberIndent + unit
-  const signature = `${modifiers}${returnType} ${name}(${parameters.map((parameter) => `${parameter.type} ${parameter.name}`).join(', ')})`
+  let signature = `${memberIndent}${modifiers}${returnType} ${name}(`
+  const parameterNameOffsets: number[] = []
+  for (const [index, parameter] of parameters.entries()) {
+    signature += `${index > 0 ? ', ' : ''}${parameter.type} `
+    parameterNameOffsets.push(signature.length)
+    signature += parameter.name
+  }
+  signature += ')'
   const defaultValue = defaultReturnValue(returnType)
   if (defaultValue === null) {
-    const text = `${memberIndent}${signature} {${lineBreak}${memberIndent}}`
-    return { text, selectionOffset: text.length - 1, selectionLength: 0 }
+    // Leave an indented blank line in the body for the cursor.
+    const body = `${signature} {${lineBreak}${bodyIndent}`
+    const text = `${body}${lineBreak}${memberIndent}}`
+    return { text, selectionOffset: body.length, selectionLength: 0, parameterNameOffsets }
   }
-  const text = `${memberIndent}${signature} {${lineBreak}${bodyIndent}return ${defaultValue};${lineBreak}${memberIndent}}`
+  const text = `${signature} {${lineBreak}${bodyIndent}return ${defaultValue};${lineBreak}${memberIndent}}`
   const selectionOffset = text.indexOf(defaultValue, text.indexOf('return '))
-  return { text, selectionOffset, selectionLength: defaultValue.length }
+  return { text, selectionOffset, selectionLength: defaultValue.length, parameterNameOffsets }
 }
 
 export function insertionAfterMethod(

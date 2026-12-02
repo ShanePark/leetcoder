@@ -49,7 +49,7 @@ function planForInvocation(
   const usedNames = new Set<string>()
   for (const argument of invocation.arguments) {
     const type = expressionType(source, argument, declarations, methods, invocation)
-    const name = safeParameterName(expressionName(source, argument), usedNames)
+    const name = safeParameterName(expressionName(source, argument, type), usedNames)
     usedNames.add(name)
     parameters.push({ type, name })
   }
@@ -72,7 +72,8 @@ function planForInvocation(
   // locate the generated text in the actual change before applying its local
   // selection offset.
   const generatedOffset = change.insert.indexOf(generated.text)
-  const selectionFrom = change.from + Math.max(0, generatedOffset) + generated.selectionOffset
+  const generatedFrom = change.from + Math.max(0, generatedOffset)
+  const selectionFrom = generatedFrom + generated.selectionOffset
   return {
     name: invocation.name,
     returnType,
@@ -82,6 +83,10 @@ function planForInvocation(
     source,
     change,
     selection: { from: selectionFrom, to: selectionFrom + generated.selectionLength },
+    fields: generated.parameterNameOffsets.map((offset, index) => ({
+      from: generatedFrom + offset,
+      to: generatedFrom + offset + parameters[index]!.name.length,
+    })),
   }
 }
 
