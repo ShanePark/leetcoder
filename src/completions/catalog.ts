@@ -2,7 +2,7 @@ import { insertCompletionText, pickedCompletion, snippet, type Completion } from
 import type { EditorView } from '@codemirror/view'
 import { applyJavaType, JAVA_TYPE_IMPORTS } from './imports'
 import { JAVA_KEYWORDS, JAVA_TYPES } from './model'
-import { javaPrintCompletion, javaTestCompletion } from './templates'
+import { javaPrintCompletion, javaTestCompletion, linkedSnippet } from './templates'
 
 export interface MethodSpec {
   name: string
@@ -278,9 +278,9 @@ export function methodCompletion(spec: MethodSpec, type: Completion['type'] = 'm
     return { label, type, detail: spec.detail, apply: `${spec.name}()` }
   }
   const body = `${spec.name}(${parameters.map((parameter) => `\${${parameter}}`).join(', ')})`
-  return { label, type, detail: spec.detail, apply: snippet(body) }
+  return { label, type, detail: spec.detail, apply: linkedSnippet(body) }
 }
 
 function snippetCompletion(label: string, detail: string | undefined, body: string): Completion {
-  return { label, type: 'snippet', detail, apply: snippet(body) }
+  return { label, type: 'snippet', detail, apply: linkedSnippet(body) }
 }

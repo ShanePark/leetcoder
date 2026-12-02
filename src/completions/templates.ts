@@ -5,6 +5,7 @@ import {
   hasNextSnippetField,
   hasPrevSnippetField,
   nextSnippetField,
+  pickedCompletion,
   selectedCompletion,
   snippet,
   closeCompletion,
@@ -12,6 +13,7 @@ import {
 } from '@codemirror/autocomplete'
 import {
   Annotation,
+  EditorSelection,
   EditorState,
   MapMode,
   StateEffect,
@@ -59,6 +61,54 @@ function javaPrintVariable(source: string, position: number): string {
       return rightKind - leftKind || right.declaredAt - left.declaredAt
     })
   return symbols[0]?.name ?? 'value'
+}
+
+const SNIPPET_FIELD = /[#$]\{(?:(\d+)(?::([^{}]*))?|([^{}]*))\}/g
+
+/**
+ * Like `snippet`, but when several cursors edit a linked field, such as the
+ * label and expression of `soutv`, the same text goes in at every cursor and
+ * the first placeholder is selected in each. A plain snippet only applies at
+ * the main cursor, which splits the linked copies apart.
+ */
+export function linkedSnippet(
+  template: string,
+): (view: EditorView, completion: Completion | null, from: number, to: number) => void {
+  const single = snippet(template)
+  let text = ''
+  let placeholder: { from: number; to: number } | null = null
+  let last = 0
+  for (const match of template.matchAll(SNIPPET_FIELD)) {
+    const name = match[2] ?? match[3] ?? ''
+    text += template.slice(last, match.index)
+    if (!placeholder && match[1] !== '0') placeholder = { from: text.length, to: text.length + name.length }
+    text += name
+    last = match.index + match[0].length
+  }
+  text += template.slice(last)
+  const selected = placeholder ?? { from: text.length, to: text.length }
+  return (view, completion, from, to) => {
+    const { state } = view
+    if (state.selection.ranges.length < 2 || /[\r\n]/.test(text)) {
+      single(view, completion, from, to)
+      return
+    }
+    const main = state.selection.main
+    const typed = state.sliceDoc(from, main.from)
+    const trailing = to - main.to
+    view.dispatch(state.update(state.changeByRange((range) => {
+      const start = range.from - typed.length
+      if (state.sliceDoc(start, range.from) !== typed) return { range }
+      return {
+        changes: { from: start, to: range.to + trailing, insert: text },
+        range: EditorSelection.range(start + selected.from, start + selected.to),
+      }
+    }), {
+      scrollIntoView: true,
+      annotations: completion ? [pickedCompletion.of(completion)] : [],
+      userEvent: 'input.complete',
+    }))
+  }
 }
 
 function javaPrintTemplateBody(
@@ -530,7 +580,10 @@ export function finishJavaTemplate(view: EditorView): boolean {
       && !isJavaIterCompletion(selectedBeforeAccept)) {
       nextSnippetField(view)
       nextSnippetField(view)
-    } else if (hadActiveSnippetBeforeAccept && !iterSessionBeforeAccept) {
+    } else if (hadActiveSnippetBeforeAccept && !iterSessionBeforeAccept
+      && view.state.selection.ranges.every((range) => range.empty)) {
+      // A selected range is the accepted completion's own placeholder, such
+      // as the argument of `toString(${array})`; stay there to fill it in.
       finishActiveJavaTemplate(view)
     }
     return true

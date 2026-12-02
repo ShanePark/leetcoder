@@ -1,6 +1,8 @@
 import { javaLanguage } from '@codemirror/lang-java'
 import type { JavaRefactorChange, JavaSyntaxNode } from './types'
 import { children, descendants, nearestAncestor, TYPE_NODES, EXPRESSION_NODES } from './syntax'
+import { collectDeclarations, collectMethods } from './declarations'
+import { inferJavaExpressionType } from './expression-types'
 
 export interface JavaFieldInliningPlan {
   changes: JavaRefactorChange[]
@@ -290,7 +292,8 @@ export function planJavaFieldInlining(source: string, selectionFrom: number, sel
     && !['LineComment', 'BlockComment', 'Dimension'].includes(node.name))
   // Other declared types can only inline a class instance creation.
   const movesConstruction = !arrayType && !/^(?:byte|short|int|long|float|double|char|boolean|String|java\.lang\.String)$/.test(type)
-  if ((movesConstruction && initializer?.name !== 'ObjectCreationExpression') || (arrayType && target.field)) return { reason: CONSTANT_ERROR }
+  if ((movesConstruction && !['ObjectCreationExpression', 'MethodInvocation'].includes(initializer?.name ?? ''))
+    || (arrayType && target.field)) return { reason: CONSTANT_ERROR }
   if (!initializer || !children(variable).some((node) => node.name === 'AssignOp')) return { reason: 'The variable has no initializer.' }
   const sourceTypeNames = new Set(definitions.filter((definition) => [
     'ClassDeclaration', 'InterfaceDeclaration', 'EnumDeclaration', 'RecordDeclaration',
@@ -575,6 +578,19 @@ export function planJavaFieldInlining(source: string, selectionFrom: number, sel
       || readsEffectResult()) return false
     return movesToNextStatement(allowedBeforeConstruction)
   }
+  // A call may run any code, so it moves like a construction: used once in the
+  // next statement, after nothing but local reads, and with the declared type
+  // so the use resolves the same members.
+  const canMoveCall = (): boolean => {
+    if (target.field || children(declaration).filter((part) => part.name === 'VariableDeclarator').length !== 1
+      || descendants(initializer).some((part) => ['AssignmentExpression', 'UpdateExpression'].includes(part.name))) return false
+    if (type !== 'var') {
+      const methods = collectMethods(source, root)
+      const inferred = inferJavaExpressionType(source, initializer, collectDeclarations(source, root, methods), methods)
+      if (inferred?.replace(/\s+/g, '') !== type) return false
+    }
+    return movesToNextStatement(allowedBeforeConstruction)
+  }
   const immutableRead = (node: Node): boolean => {
     if (['LineComment', 'BlockComment'].includes(node.name)) return true
     if (node.name === 'Identifier') {
@@ -593,9 +609,30 @@ export function planJavaFieldInlining(source: string, selectionFrom: number, sel
         && Boolean(binding && binding !== 'ambiguous' && !binding.field && arrayBinding(binding)
           && reliable(binding.definition) && !writesTo(binding))
     }
-    if (node.name === 'MethodInvocation') return pureCallArguments(node)?.every(immutableRead) ?? false
+    if (node.name === 'MethodInvocation') {
+      const receiver = children(node)[0]
+      const binding = receiver?.name === 'Identifier' ? resolve(receiver) : null
+      // String contents never change, but a reassigned variable would read another String.
+      if (binding && (binding === 'ambiguous' || writtenWhileUsed(binding))) return false
+      return pureCallArguments(node)?.every(immutableRead) ?? false
+    }
     if (unsafeDivision(node)) return false
     return CONSTANT_NODES.has(node.name) && children(node).every(immutableRead)
+  }
+  // A write between the declaration and its last use, or after it in a loop that returns to a use.
+  const writtenWhileUsed = (binding: Binding): boolean => {
+    const uses = targetReferences()
+    const lastUse = Math.max(declaration.to, ...uses.map((use) => use.from))
+    const loops = new Set(['ForStatement', 'EnhancedForStatement', 'WhileStatement', 'DoStatement'])
+    return writesTo(binding, (reference) => {
+      if (reference.from < declaration.to) return true
+      if (reference.from < lastUse) return false
+      for (let loop = nearestAncestor(reference, loops); loop; loop = nearestAncestor(loop.parent, loops)) {
+        const holdsDeclaration = loop.from <= declaration.from && declaration.to <= loop.to
+        if (!holdsDeclaration && uses.some((use) => loop!.from <= use.from && use.to <= loop!.to)) return false
+      }
+      return true
+    })
   }
   const arrayBinding = (binding: Binding): boolean => Boolean(binding.type?.trim().endsWith('[]'))
     || Boolean(source.slice(binding.definition.to, binding.definition.parent?.to).match(/^\s*\[/))
@@ -615,20 +652,9 @@ export function planJavaFieldInlining(source: string, selectionFrom: number, sel
       const binding = resolve(reference)
       return binding && binding !== 'ambiguous' && writesTo(binding)
     })) return false
-    const mayThrow = descendants(initializer).some((part) => part.name === 'FieldAccess'
-      || (part.name === 'MethodInvocation' && !['Math', 'java.lang.Math'].includes(source.slice(part.from, part.getChild('MethodName')?.from ?? part.from).replace(/\s|\.$/g, ''))))
-    if (!mayThrow || references.length === 0) return true
-    // The first use must repeat the failing read before anything observable can run.
-    const first = references.reduce((earliest, reference) => reference.from < earliest.from ? reference : earliest)
-    let statement = first
-    while (statement.parent && !sameNode(statement.parent, declaration.parent!)) statement = statement.parent
-    const siblings = children(declaration.parent!).filter((part) => !['LineComment', 'BlockComment'].includes(part.name))
-    const between = siblings.slice(siblings.findIndex((part) => part.from === declaration.from) + 1, siblings.findIndex((part) => part.from === statement.from))
-    const laterDeclarators = children(declaration).filter((part) => part.name === 'VariableDeclarator' && part.from > variable.from
-      && (!sameNode(statement, declaration) || part.to <= first.from))
-    if (!between.every((part) => part.name === 'LocalVariableDeclaration' && quietDeclaration(part))
-      || !laterDeclarators.every(quietDeclarator)) return false
-    return runsWithStatement(first, statement, true) && onlyReadsBeforeUse(first, statement, allowedBeforeMovedRead)
+    // A failing read such as `s.charAt(i)` may now throw later, after statements
+    // that used to run first; the value read is the same either way.
+    return true
   }
   const canMoveArrayInitializer = (): boolean => {
     if (!arrayType || children(declaration).filter((part) => part.name === 'VariableDeclarator').length !== 1) return false
@@ -713,7 +739,7 @@ export function planJavaFieldInlining(source: string, selectionFrom: number, sel
   }
   const lengthReceiver = stableStringLengthReceiver()
   const stableInitializer = !movesConstruction && (Boolean(lengthReceiver) || stableExpression(initializer, new Set([target.definition.from])))
-  if (!stableInitializer && (dependencySyntaxError || !(movesConstruction ? canMoveConstruction() : arrayType ? canMoveArrayInitializer() : canMoveToAdjacentArgument() || canMoveReadToNextStatement() || canRepeatImmutableRead()))) return dependencySyntaxError ? syntaxFailure : { reason: CONSTANT_ERROR }
+  if (!stableInitializer && (dependencySyntaxError || !(movesConstruction ? (initializer.name === 'MethodInvocation' ? canMoveCall() : canMoveConstruction()) : arrayType ? canMoveArrayInitializer() : canMoveToAdjacentArgument() || canMoveReadToNextStatement() || canRepeatImmutableRead()))) return dependencySyntaxError ? syntaxFailure : { reason: CONSTANT_ERROR }
   const initializerConstant = !lengthReceiver && stableInitializer && compileConstant(initializer)
   if (!initializerConstant && ['String', 'java.lang.String'].includes(type)) return { reason: 'A runtime String initializer cannot be duplicated safely.' }
   for (const reference of descendants(initializer).filter(identifierReference)) {

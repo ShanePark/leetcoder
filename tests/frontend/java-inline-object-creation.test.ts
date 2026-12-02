@@ -141,3 +141,69 @@ describe('Inline a class instance creation into the next statement', () => {
     })
   })
 })
+
+describe('Inline a call result into the next statement', () => {
+  const make = 'Node make(int k) { return new Node(k, \'a\'); }'
+
+  it('inlines a map read used once as a receiver', () => {
+    const source = `import java.util.*;
+class Solution {
+  String f(String s, int[] union) {
+    Map<Integer, PriorityQueue<Character>> map = new HashMap<>();
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < s.length(); i++) {
+      PriorityQueue<Character> pq = map.get(union[i]);
+      sb.append(pq.poll());
+    }
+    return sb.toString();
+  }
+}`
+    expect(apply(source, source.indexOf('pq ='))).toBe(source
+      .replace('      PriorityQueue<Character> pq = map.get(union[i]);\n', '')
+      .replace('sb.append(pq.poll());', 'sb.append(map.get(union[i]).poll());'))
+  })
+
+  it('keeps the call order and result in compiled Java', (context) => {
+    const program = `import java.util.*;
+class Solution {
+  static String solve(String s, int[] union) {
+    Map<Integer, PriorityQueue<Character>> map = new HashMap<>();
+    for (int i = 0; i < s.length(); i++) map.computeIfAbsent(union[i], k -> new PriorityQueue<>()).offer(s.charAt(i));
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < s.length(); i++) {
+      PriorityQueue<Character> pq = map.get(union[i]);
+      sb.append(pq.poll());
+    }
+    return sb.toString();
+  }
+  public static void main(String[] args) { System.out.print(solve("dcab", new int[] { 0, 1, 0, 1 })); }
+}`
+    const expected = run(program)
+    if (expected === null) context.skip()
+    const output = apply(program, program.indexOf('pq ='))
+    expect(output).toContain('sb.append(map.get(union[i]).poll());')
+    expect(run(output)).toBe(expected)
+  }, 20_000)
+
+  it.each([
+    ['a same-class method', wrap('Node node = make(i); list.add(node);', make), 'list.add(make(i));'],
+    ['a var declaration', wrap('var node = make(i); return node;', make), 'return make(i);'],
+  ])('inlines %s', (_label, input, expected) => {
+    const output = apply(input)
+    expect(output).not.toContain('node =')
+    expect(output).toContain(expected)
+  })
+
+  it.each([
+    ['two uses', wrap('Node node = make(i); nodes[0] = node; nodes[1] = node;', make)],
+    ['a use in a later statement', wrap('Node node = make(i); n = 1; nodes[0] = node;', make)],
+    ['a conditional use', wrap('Node node = make(i); nodes[0] = flag ? node : null;', make)],
+    ['a call before the use', wrap('Node node = make(i); nodes[next()] = node;', make)],
+    ['an array read before the use', wrap('Node node = make(i); nodes[a[0]] = node;', make)],
+    ['an update in the arguments', wrap('Node node = make(i++); nodes[0] = node;', make)],
+    ['a wider declared type', wrap('Object node = make(i); list.add((Node) node);', make)],
+    ['a call of unknown type', wrap('Node node = list.stream().findFirst().get(); nodes[0] = node;')],
+  ])('rejects %s', (_label, input) => {
+    expect(planJavaFieldInlining(input, input.indexOf('node ='))).toHaveProperty('reason')
+  })
+})

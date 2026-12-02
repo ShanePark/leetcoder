@@ -10,6 +10,7 @@ import {
   methodInvocationReceiverText,
 } from './syntax'
 import { declarationAt } from './declarations'
+import { javaLibraryReturnType } from './library-types'
 
 function stripOneArrayDimension(type: string): string | null {
   const match = /^(.*?)(?:\[\s*\])+$/.exec(type.trim())
@@ -60,19 +61,7 @@ function knownMethodReturnType(
       return promotedNumericType(argumentTypes)
     }
   }
-  const base = receiverType?.replace(/\s*<[\s\S]*>\s*$/, '').trim()
-  if (base === 'String') {
-    if (name === 'length' || name === 'hashCode') return 'int'
-    if (name === 'charAt') return 'char'
-    if (name === 'equals' || name === 'isEmpty' || name === 'contains'
-      || name === 'startsWith' || name === 'endsWith') return 'boolean'
-    if (name === 'toString' || name === 'substring' || name === 'trim') return 'String'
-  }
-  if (base && /^(?:List|Set|Map|Collection|Iterable|Queue|Deque|ArrayList|HashMap|HashSet)$/.test(base)) {
-    if (name === 'size' || name === 'hashCode') return 'int'
-    if (name === 'isEmpty' || name === 'contains') return 'boolean'
-    if (name === 'toString') return 'String'
-  }
+  if (receiverType && receiverText !== '') return javaLibraryReturnType(receiverType, name)
   return null
 }
 

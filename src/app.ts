@@ -181,6 +181,8 @@ export class LeetcoderApp {
   private readonly aiReviewStreamView: AiReviewStreamView
   /** The last review only; a new one replaces it. */
   private aiReview: StoredAiReview | null = null
+  /** Where the AI panel was scrolled when it was hidden, and for which content. */
+  private reviewScroll: { content: object | null; top: number } | null = null
   private readonly llmSettings: LlmSettingsController
   private readonly javaTypeMembersController: JavaTypeMembersController
   private readonly dailyProblemView: DailyProblemViewRenderer
@@ -1110,6 +1112,11 @@ export class LeetcoderApp {
   }
 
   private selectBottomPanelTab(tab: BottomPanelTab, focus = false): void {
+    const previous = this.state.bottomPanelTab
+    const reviewBody = this.element<HTMLElement>('#review-body')
+    if (previous === 'review' && tab !== 'review') {
+      this.reviewScroll = { content: this.reviewContent(), top: reviewBody.scrollTop }
+    }
     this.state.bottomPanelTab = tab
     if (tab !== 'git') {
       // Stop the visible-panel poll but keep a pending stale refresh.
@@ -1117,6 +1124,11 @@ export class LeetcoderApp {
       this.gitController.scheduleRefreshIfNeeded()
     }
     this.controlsView.renderBottomPanelTabs()
+    // A hidden panel loses its scroll position, so the same review returns to
+    // where it was read; new content starts at its top.
+    if (tab === 'review' && previous !== 'review' && this.reviewScroll?.content === this.reviewContent()) {
+      reviewBody.scrollTop = this.reviewScroll.top
+    }
     this.renderGitPanel()
     if (tab === 'git') {
       // The workspace has just become measurable; reclamp persisted width
@@ -1360,6 +1372,10 @@ export class LeetcoderApp {
     }
     this.updateUsageMeter()
     this.updateFollowUpComposer()
+  }
+
+  private reviewContent(): object | null {
+    return this.aiReviewStreamView.stream ?? this.aiReview
   }
 
   /** Count the shown conversation, or the review on its way, on the usage meter. */

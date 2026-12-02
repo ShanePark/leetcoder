@@ -78,9 +78,8 @@ describe('Inline a stable String length', () => {
     expect(inline(source)).toContain('char first=s.charAt(0), last=s.charAt((s.length())-1);')
   })
 
+  // Only the moment a null or out-of-range read throws can move; the value is the same.
   it.each([
-    's="changed"; int n = s.length(); char first=s.charAt(0); return n;',
-    'int n = s.length(); char first=s.charAt(0); s="changed"; return n;',
     'int n = s.length(); if(flag) return 0; char first=s.charAt(0); return n;',
     'int n = s.length(); try {char first=s.charAt(0);} catch(NullPointerException error) {} return n;',
     'int n = s.length(); effect(); char first=s.charAt(0); return n;',
@@ -89,9 +88,19 @@ describe('Inline a stable String length', () => {
     'int n = s.length(), otherValue=effect(); char first=s.charAt(0); return n;',
     'int n = s.length(); int value=effect(); char first=s.charAt(0); return n;',
     'int n = s.length(); int value=effect(), first=s.charAt(0); return n;',
+  ])('inlines a String read past later statements: %s', (body) => {
+    const source = `class Solution {int effect(){return 0;} int index(){return 0;} int f(String s,String other,boolean flag){${body}}}`
+    const plan = planJavaFieldInlining(source, source.indexOf('n ='))
+    expect(plan).not.toHaveProperty('reason')
+    expect(inline(source)).toContain('return (s.length());')
+  })
+
+  it.each([
+    's="changed"; int n = s.length(); char first=s.charAt(0); return n;',
+    'int n = s.length(); char first=s.charAt(0); s="changed"; return n;',
     'int n = s.length(); char first=s.charAt(0); class Inner {String s="other"; int read(){return n;}} return n;',
     'int n = read(); char first=s.charAt(0); return n;',
-  ])('refuses mutation, deferred null checks, effects, shadowing, or other methods: %s', (body) => {
+  ])('refuses mutation, shadowing, or other methods: %s', (body) => {
     const source = `class Solution {int effect(){return 0;} int index(){return 0;} int read(){return 1;} int f(String s,String other,boolean flag){${body}}}`
     expect(planJavaFieldInlining(source, source.indexOf('n ='))).toHaveProperty('reason')
   })

@@ -99,7 +99,7 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
         ><span aria-hidden="true"></span></div>
         <div class="bottom-panel-tabs">
           <div class="bottom-panel-tab-list" role="tablist" aria-label="Bottom panel">
-            <button id="tests-tab" class="bottom-panel-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="tests-panel" tabindex="0">Tests<span class="keytip" aria-hidden="true">${label('show-tests-panel')}</span></button>
+            <button id="tests-tab" class="bottom-panel-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="tests-panel" tabindex="0">Tests<span id="tests-tab-indicator" class="bottom-panel-tab-spinner" role="img" aria-label="Tests are running" title="Tests are running" hidden></span><span class="keytip" aria-hidden="true">${label('show-tests-panel')}</span></button>
             <button id="review-tab" class="bottom-panel-tab" type="button" role="tab" aria-selected="false" aria-controls="review-panel" tabindex="-1">AI</button>
             <button id="git-tab" class="bottom-panel-tab" type="button" role="tab" aria-selected="false" aria-controls="git-panel" tabindex="-1">Git<span id="git-tab-indicator" class="bottom-panel-tab-indicator" role="img" aria-label="Uncommitted or unpushed changes" title="Uncommitted or unpushed changes" hidden></span><span class="keytip" aria-hidden="true">${label('show-git-panel')}</span></button>
           </div>

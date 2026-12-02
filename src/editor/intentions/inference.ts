@@ -13,6 +13,7 @@ import {
   PUNCTUATION_NODES,
   TYPE_NODES,
 } from './analysis'
+import { isJavaElementReadMethod, javaLibraryReturnType as libraryReturnType, javaTypeBasedName as typeBasedName } from '../../java-refactor'
 import type { JavaDeclaration, JavaInvocationInfo, JavaMethodInfo, JavaSyntaxNode } from './types'
 
 function simpleTypeName(type: string): string {
@@ -49,76 +50,6 @@ function qualifiedReceiver(node: JavaSyntaxNode): JavaSyntaxNode | null {
   const before = children(node).filter((child) => child.to <= methodName.from
     && child.name !== '.' && child.name !== 'TypeArguments')
   return before.length === 1 && before[0]!.name !== 'this' ? before[0]! : null
-}
-
-function typeArguments(type: string): string[] {
-  const open = type.indexOf('<')
-  if (open < 0 || !type.endsWith('>')) return []
-  const result: string[] = []
-  let depth = 0
-  let start = open + 1
-  for (let index = start; index < type.length - 1; index += 1) {
-    const char = type[index]
-    if (char === '<') depth += 1
-    else if (char === '>') depth -= 1
-    else if (char === ',' && depth === 0) {
-      result.push(type.slice(start, index).trim())
-      start = index + 1
-    }
-  }
-  result.push(type.slice(start, -1).trim())
-  return result.filter(Boolean)
-}
-
-const UNBOXED: Record<string, string> = {
-  Boolean: 'boolean',
-  Byte: 'byte',
-  Character: 'char',
-  Double: 'double',
-  Float: 'float',
-  Integer: 'int',
-  Long: 'long',
-  Short: 'short',
-}
-
-const ELEMENT_METHODS = new Set([
-  'get', 'getFirst', 'getLast', 'peek', 'peekFirst', 'peekLast', 'poll', 'pollFirst', 'pollLast',
-  'pop', 'element', 'remove', 'removeFirst', 'removeLast', 'first', 'last', 'floor', 'ceiling',
-  'higher', 'lower', 'next', 'firstKey', 'lastKey', 'floorKey', 'ceilingKey', 'higherKey', 'lowerKey',
-])
-const MAP_VALUE_METHODS = new Set(['get', 'getOrDefault', 'remove', 'put', 'putIfAbsent', 'merge'])
-
-/**
- * Return types of common JDK calls on a receiver of a known declared type.
- * Boxed elements become primitives: generated parameters follow how solutions
- * use collection elements, as plain numbers.
- */
-function libraryReturnType(receiverType: string, name: string): string | null {
-  const base = simpleTypeName(receiverType)
-  const generics = typeArguments(normalizeType(receiverType))
-  if (base === 'String') {
-    if (name === 'length' || name === 'indexOf' || name === 'compareTo') return 'int'
-    if (name === 'charAt') return 'char'
-    if (name === 'substring' || name === 'trim' || name === 'toString') return 'String'
-    if (name === 'toCharArray') return 'char[]'
-    if (name === 'equals' || name === 'isEmpty' || name === 'contains') return 'boolean'
-    return null
-  }
-  if (name === 'size') return 'int'
-  if (name === 'isEmpty' || name === 'contains' || name === 'containsKey') return 'boolean'
-  let element: string | undefined
-  if (base === 'Entry') {
-    element = name === 'getKey' ? generics[0] : name === 'getValue' ? generics[1] : undefined
-  } else if (/Set$/.test(base) && (name === 'remove' || name === 'add')) {
-    return 'boolean'
-  } else if (/Map$/.test(base)) {
-    if (MAP_VALUE_METHODS.has(name)) element = generics[1]
-    else if (/Key$/.test(name)) element = generics[0]
-  } else if (ELEMENT_METHODS.has(name)) {
-    element = generics[0]
-  }
-  if (!element || element.startsWith('?')) return null
-  return UNBOXED[element] ?? element
 }
 
 export function expressionType(
@@ -213,28 +144,6 @@ function isBooleanContext(source: string, invocation: JavaInvocationInfo): boole
   return false
 }
 
-const PRIMITIVE_NAMES: Record<string, string> = {
-  boolean: 'b',
-  byte: 'b',
-  char: 'c',
-  double: 'd',
-  float: 'f',
-  int: 'i',
-  long: 'l',
-  short: 's',
-}
-
-/** A short name for a value known only by its type: `int` → `i`, `int[]` → `ints`, `List<Integer>` → `list`. */
-function typeBasedName(type: string): string {
-  const normalized = normalizeType(type)
-  const isArray = normalized.endsWith('[]')
-  const simple = simpleTypeName(normalized)
-  if (simple === 'String') return isArray ? 'strings' : 's'
-  const base = isArray ? simple : PRIMITIVE_NAMES[simple] ?? simple
-  const name = base ? `${base[0]!.toLowerCase()}${base.slice(1)}` : 'value'
-  return isArray ? `${name}s` : name
-}
-
 /** Name a parameter after its argument, falling back to `type` for collection element reads. */
 export function expressionName(source: string, node: JavaSyntaxNode, type = 'Object'): string {
   if (node.name === 'Identifier') return source.slice(node.from, node.to)
@@ -253,7 +162,7 @@ export function expressionName(source: string, node: JavaSyntaxNode, type = 'Obj
     const nameNode = invocationNameNode(node)
     if (nameNode) {
       const name = source.slice(nameNode.from, nameNode.to)
-      if (qualifiedReceiver(node) && (ELEMENT_METHODS.has(name) || MAP_VALUE_METHODS.has(name))) {
+      if (qualifiedReceiver(node) && isJavaElementReadMethod(name)) {
         return typeBasedName(type)
       }
       const getter = /^get([A-Z]\w*)$/.exec(name)?.[1]

@@ -101,6 +101,16 @@
   background: var(--accent);
 }
 
+.bottom-panel-tab-spinner {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 800ms linear infinite;
+}
+
 .bottom-panel-actions {
   display: flex;
   flex: none;

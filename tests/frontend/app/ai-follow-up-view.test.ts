@@ -144,6 +144,28 @@ describe('follow-up composer', () => {
     expect(sendButton.disabled).toBe(true)
   })
 
+  it('keeps a draft editable while the first review runs, sending only once it is shown', () => {
+    const send = vi.fn(async () => true)
+    const { view, input, sendButton, type, key } = setup(send)
+    view.update({ hasReview: false, help: false, busy: false })
+    expect(input.disabled).toBe(true)
+    view.update({ hasReview: false, help: false, busy: true })
+    expect(input.disabled).toBe(false)
+    type('Why?')
+    expect(sendButton.disabled).toBe(true)
+    expect(sendButton.title).toBe('Available when the current AI request finishes')
+    expect(key().preventDefault).toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    // A review that fails leaves the draft in place to keep editing.
+    view.update({ hasReview: false, help: false, busy: false })
+    expect(input.disabled).toBe(false)
+    expect(sendButton.disabled).toBe(true)
+    view.update({ hasReview: true, help: false, busy: false })
+    expect(sendButton.disabled).toBe(false)
+    key()
+    expect(send).toHaveBeenCalledWith('Why?')
+  })
+
   it('asks about the problem after AI help', () => {
     const { view, input } = setup()
     view.update({ hasReview: true, help: true, busy: false })
