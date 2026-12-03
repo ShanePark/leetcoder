@@ -2,6 +2,7 @@ import {
   Prec,
   StateEffect,
   StateField,
+  type EditorState,
   type Extension,
 } from '@codemirror/state'
 import {
@@ -13,7 +14,7 @@ import {
 } from '@codemirror/view'
 import { javaIntentionsAt } from './planner'
 import { javaTemplateExtension, setJavaTemplate } from './template'
-import type { JavaIntentionsMenuState, JavaMethodCreationPlan } from './types'
+import type { JavaIntention, JavaIntentionsMenuState, JavaMethodCreationPlan } from './types'
 
 /** Apply a planned create-method edit if its source snapshot is still current. */
 export function applyJavaMethodCreation(view: EditorViewType, plan: JavaMethodCreationPlan): boolean {
@@ -133,12 +134,21 @@ const javaIntentionsTheme = EditorView.baseTheme({
   },
 })
 
+function intentionsAtCursor(state: EditorState): JavaIntention[] {
+  const selection = state.selection.main
+  if (state.selection.ranges.length !== 1 || !selection.empty) return []
+  return javaIntentionsAt(state.doc.toString(), selection.head)
+}
+
+/** Whether `showJavaIntentions` has an action to offer at the current cursor. */
+export function hasJavaIntentions(state: EditorState): boolean {
+  return intentionsAtCursor(state).length > 0
+}
+
 /** Open the intentions menu at the current cursor, if a safe action exists. */
 export function showJavaIntentions(view: EditorView): boolean {
-  const selection = view.state.selection.main
-  if (view.state.selection.ranges.length !== 1 || !selection.empty) return false
   const source = view.state.doc.toString()
-  const intentions = javaIntentionsAt(source, selection.head)
+  const intentions = intentionsAtCursor(view.state)
   if (intentions.length === 0) return false
   view.dispatch({
     effects: setJavaIntentions.of({

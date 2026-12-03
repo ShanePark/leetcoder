@@ -53,6 +53,7 @@ import { createPaneLayoutController, type PaneLayoutController } from './app/pan
 import { ProblemSelectionController } from './app/problem-selection-controller'
 import { DocumentController } from './app/document-controller'
 import { FileOperationsController } from './app/file-operations-controller'
+import { EditorMenuController } from './app/editor-menu-controller'
 import { FileDialogController } from './app/file-dialog-controller'
 import { AiCaseDialog } from './app/ai-case-dialog'
 import { AiReviewModelDialog } from './app/ai-review-model-dialog'
@@ -201,6 +202,7 @@ export class LeetcoderApp {
   private readonly fileExplorer: FileExplorerController
   private readonly repository: RepositoryController
   private readonly fileDialogs: FileDialogController
+  private readonly editorMenu: EditorMenuController
   private readonly fileOperationsController: FileOperationsController
   private readonly projectContentSearchController: ProjectContentSearchController
   private readonly handleGlobalKeydown = (event: KeyboardEvent): void => {
@@ -551,6 +553,7 @@ export class LeetcoderApp {
         this.runWorkspaceShortcut(id)
       },
       onRefactorError: (message) => this.setMessage(message, 'error'),
+      onContextMenu: (request) => this.editorMenu.open(request),
       requestJavaTypeMembers: typeof this.backend.inspectJavaTypeMembers === 'function'
         ? (typeNames) => this.javaTypeMembersController.inspect(typeNames)
         : undefined,
@@ -625,6 +628,19 @@ export class LeetcoderApp {
       state: this.state,
       operations: this.fileOperationsController,
       setMessage: (message, tone) => this.setMessage(message, tone),
+    })
+    this.editorMenu = new EditorMenuController({
+      root: this.root,
+      isBusy: () => this.state.busy,
+      duplicate: () => {
+        const file = this.selectedFile()
+        if (file) void this.fileOperationsController.duplicateFile(file)
+      },
+      deleteFile: () => {
+        const file = this.selectedFile()
+        if (file) this.fileDialogs.openDeleteFileDialog(file, this.editor.view.contentDOM)
+      },
+      focusEditor: () => this.editor.focus(),
     })
     this.projectContentSearchController = new ProjectContentSearchController({
       host: this.element<HTMLElement>('#project-content-search-results'),
@@ -866,6 +882,7 @@ export class LeetcoderApp {
     this.paneLayout.destroy()
     this.editor.destroy()
     this.fileDialogs.dispose()
+    this.editorMenu.dispose()
     for (const remove of this.appListeners.splice(0)) {
       remove()
     }
@@ -927,6 +944,10 @@ export class LeetcoderApp {
       hints.append(hint)
     }
     empty.append(hints)
+  }
+
+  private selectedFile(): ProblemFileEntry | undefined {
+    return this.state.files.find((file) => file.path === this.state.selectedPath)
   }
 
   private bindEvents(): void {
@@ -1063,6 +1084,7 @@ export class LeetcoderApp {
       this.toggleSidebarTab('problems')
     })
     this.fileDialogs.bindEvents()
+    this.editorMenu.bindEvents()
     this.aiCaseDialog.bindEvents()
     this.aiReviewModelDialog.bindEvents()
     this.aiFollowUpView.bindEvents()

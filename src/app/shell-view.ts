@@ -215,6 +215,20 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
           Show in File Manager
         </button>
       </div>
+      <div id="editor-context-menu" class="file-context-menu editor-context-menu" role="menu" aria-label="Code actions" tabindex="-1" hidden>
+        <button id="editor-context-actions-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Show Context Actions</button>
+        <div class="editor-context-menu-separator" role="separator"></div>
+        <button id="editor-cut-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Cut</button>
+        <button id="editor-copy-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Copy</button>
+        <button id="editor-paste-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Paste</button>
+        <button id="editor-select-all-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Select All</button>
+        <div class="editor-context-menu-separator" role="separator"></div>
+        <button id="editor-rename-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Rename</button>
+        <button id="editor-run-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Run All Tests</button>
+        <button id="editor-duplicate-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Duplicate Code</button>
+        <div class="editor-context-menu-separator" role="separator"></div>
+        <button id="editor-delete-action" class="file-context-menu-item" type="button" role="menuitem">Delete File</button>
+      </div>
       <div id="rename-file-dialog" class="dialog-backdrop" hidden>
         <form id="rename-file-form" class="rename-file-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-file-title">
           <h2 id="rename-file-title" class="rename-file-title">Rename file</h2>

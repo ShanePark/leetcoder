@@ -75,6 +75,7 @@ The app's integration leaves have explicit ownership:
   refresh generation guards, and metadata invalidation.
 - `src/app/file-dialog-controller.ts`: file/Git menus, confirmation/focus state,
   and mutation callbacks to the file-operation owner.
+- `src/app/editor-menu-controller.ts`: the code editor's right-click menu.
 - `src/app/file-explorer-controller.ts`: expansion, presentation, and guarded
   document/search navigation.
 - `src/app/live-diagnostics-controller.ts`: scheduler lifecycle, current-source
