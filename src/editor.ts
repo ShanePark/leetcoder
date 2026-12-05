@@ -119,6 +119,7 @@ import {
   type EditorIssue,
 } from './editor/gutters'
 import { diagnosticHoverTooltips, goToNextDiagnostic, showDiagnosticAtLine } from './editor/diagnostics'
+import { debugOutputHighlighting } from './editor/debug-output'
 import {
   cutSelectionOrLine,
   copySelectedText,
@@ -764,6 +765,7 @@ export class JavaEditor {
         highlightActiveLineGutter(),
         testMethodMarkers,
         failureMarkers,
+        debugOutputHighlighting,
         failureDecorations,
         aiPendingExtension,
         diagnosticHoverTooltips,

@@ -244,6 +244,24 @@
   outline-offset: 1px;
 }
 
+/* Before the failure line rule so a failure's red bar wins on a shared line. */
+.editor .cm-line.cm-debug-output-line {
+  background-color: var(--amber-soft);
+  box-shadow: inset 2px 0 var(--amber);
+}
+
+.editor .cm-debug-output-label {
+  margin-left: 12px;
+  padding: 0 5px;
+  border: 1px solid var(--amber);
+  border-radius: 3px;
+  color: var(--amber);
+  font-family: var(--font-sans);
+  font-size: 0.75em;
+  vertical-align: 1px;
+  user-select: none;
+}
+
 .editor .cm-line.cm-failure-line {
   box-shadow: inset 2px 0 var(--red);
 }
