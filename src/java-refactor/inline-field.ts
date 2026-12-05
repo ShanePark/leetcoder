@@ -1,8 +1,9 @@
 import { javaLanguage } from '@codemirror/lang-java'
 import type { JavaRefactorChange, JavaSyntaxNode } from './types'
-import { children, descendants, nearestAncestor, TYPE_NODES, EXPRESSION_NODES } from './syntax'
+import { children, descendants, methodInvocationReceiverText, nearestAncestor, TYPE_NODES, EXPRESSION_NODES } from './syntax'
 import { collectDeclarations, collectMethods } from './declarations'
 import { inferJavaExpressionType } from './expression-types'
+import { javaLibraryMayUnbox } from './library-types'
 
 export interface JavaFieldInliningPlan {
   changes: JavaRefactorChange[]
@@ -584,6 +585,10 @@ export function planJavaFieldInlining(source: string, selectionFrom: number, sel
   const canMoveCall = (): boolean => {
     if (target.field || children(declaration).filter((part) => part.name === 'VariableDeclarator').length !== 1
       || descendants(initializer).some((part) => ['AssignmentExpression', 'UpdateExpression'].includes(part.name))) return false
+    // A boxed element moved into a primitive use could change overloads such as `list.remove(v)` and `==`.
+    const method = initializer.getChild('MethodName')
+    if (!movesConstruction && (!method || (methodInvocationReceiverText(source, initializer) !== ''
+      && javaLibraryMayUnbox(source.slice(method.from, method.to))))) return false
     if (type !== 'var') {
       const methods = collectMethods(source, root)
       const inferred = inferJavaExpressionType(source, initializer, collectDeclarations(source, root, methods), methods)
@@ -739,7 +744,16 @@ export function planJavaFieldInlining(source: string, selectionFrom: number, sel
   }
   const lengthReceiver = stableStringLengthReceiver()
   const stableInitializer = !movesConstruction && (Boolean(lengthReceiver) || stableExpression(initializer, new Set([target.definition.from])))
-  if (!stableInitializer && (dependencySyntaxError || !(movesConstruction ? (initializer.name === 'MethodInvocation' ? canMoveCall() : canMoveConstruction()) : arrayType ? canMoveArrayInitializer() : canMoveToAdjacentArgument() || canMoveReadToNextStatement() || canRepeatImmutableRead()))) return dependencySyntaxError ? syntaxFailure : { reason: CONSTANT_ERROR }
+  let movesPrimitiveCall = false
+  if (!stableInitializer) {
+    if (dependencySyntaxError) return syntaxFailure
+    const movable = movesConstruction ? (initializer.name === 'MethodInvocation' ? canMoveCall() : canMoveConstruction())
+      : arrayType ? canMoveArrayInitializer()
+      : canMoveToAdjacentArgument() || canMoveReadToNextStatement() || canRepeatImmutableRead()
+    movesPrimitiveCall = !movable && !movesConstruction && !arrayType && initializer.name === 'MethodInvocation' && canMoveCall()
+    if (!movable && !movesPrimitiveCall) return { reason: CONSTANT_ERROR }
+  }
+  const movesInitializer = movesConstruction || movesPrimitiveCall
   const initializerConstant = !lengthReceiver && stableInitializer && compileConstant(initializer)
   if (!initializerConstant && ['String', 'java.lang.String'].includes(type)) return { reason: 'A runtime String initializer cannot be duplicated safely.' }
   for (const reference of descendants(initializer).filter(identifierReference)) {
@@ -764,7 +778,7 @@ export function planJavaFieldInlining(source: string, selectionFrom: number, sel
   })) {
     return { reason: 'An earlier initializer may read the field before it is initialized.' }
   }
-  if (!arrayType && !movesConstruction && !isFinal && (type === 'String' || type === 'java.lang.String'
+  if (!arrayType && !movesInitializer && !isFinal && (type === 'String' || type === 'java.lang.String'
     || descendants(initializer).some((node) => ['StringLiteral', 'TextBlock'].includes(node.name)))) {
     // Non-constant String reads must not gain constant-expression concatenation and interning semantics.
     return { reason: 'String variables must be final to inline safely.' }
@@ -887,8 +901,8 @@ export function planJavaFieldInlining(source: string, selectionFrom: number, sel
     'BooleanLiteral', 'StringLiteral', 'TextBlock', 'ParenthesizedExpression',
   ]).has(initializer.name) ? initializerText : `(${initializerText})`
   const replacementFor = (access: Node): string => {
-    // A class instance creation is a primary expression, so any use position accepts it unparenthesized.
-    if (movesConstruction) return initializerText
+    // A class instance creation or call is a primary expression, so any use position accepts it unparenthesized.
+    if (movesInitializer) return initializerText
     const parent = access.parent
     const delimited = parent?.getChild(')')?.to === parent?.to
       && (parent?.name === 'ParenthesizedExpression'

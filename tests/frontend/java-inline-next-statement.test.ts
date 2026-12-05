@@ -111,7 +111,7 @@ describe('Inline a local read into the next statement', () => {
     ['a nested statement use', wrap('int cost = a[0]; if (flag) dp[0] = cost;')],
     ['division in the initializer', wrap('int cost = a[0] / k; dp[0] = cost;')],
     ['remainder in the initializer', wrap('int cost = a[0] % k; dp[0] = cost;')],
-    ['a call in the initializer', wrap('int cost = foo(); dp[0] = cost;', 'int foo() { return 1; }')],
+    ['a call moved after an array read', wrap('int cost = foo(); dp[0] = a[0] + cost;', 'int foo() { return 1; }')],
     ['an update in the initializer', wrap('int cost = k++; dp[0] = cost;')],
     ['a field read in the initializer', wrap('int cost = data[0]; dp[0] = cost;', 'int[] data = new int[1];')],
     ['a String local', wrap('String cost = names[0]; use(1 + cost);', 'String[] names;')],

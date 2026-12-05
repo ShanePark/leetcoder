@@ -233,7 +233,7 @@ describe('Java Inline local variable planner', () => {
 
   it.each([
     'class Solution { int f(){int MOD; return MOD;} }',
-    'class Solution { int f(){int MOD=read(); return MOD;} int read(){return 7;} }',
+    'class Solution { int f(){int MOD=read(); int x=MOD; return MOD;} int read(){return 7;} }',
     'class Solution { int f(){int MOD=7; MOD=8; return MOD;} }',
     'class Solution { int f(){int MOD=7; MOD+=8; return MOD;} }',
     'class Solution { int f(){int MOD=7; return ++MOD;} }',

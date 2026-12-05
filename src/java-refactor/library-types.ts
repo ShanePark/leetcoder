@@ -46,6 +46,11 @@ export function isJavaElementReadMethod(name: string): boolean {
   return name === 'charAt' || ELEMENT_METHODS.has(name) || MAP_VALUE_METHODS.has(name)
 }
 
+/** Whether `javaLibraryReturnType` may report a boxed element, such as `map.get(k)`, as its primitive type. */
+export function javaLibraryMayUnbox(name: string): boolean {
+  return ELEMENT_METHODS.has(name) || MAP_VALUE_METHODS.has(name) || /Key$/.test(name) || name === 'getValue'
+}
+
 /**
  * Return types of common JDK calls on a receiver of a known declared type.
  * Boxed elements become primitives because solutions use collection elements
@@ -61,6 +66,13 @@ export function javaLibraryReturnType(receiverType: string, name: string): strin
     if (name === 'toCharArray') return 'char[]'
     if (name === 'equals' || name === 'isEmpty' || name === 'contains'
       || name === 'startsWith' || name === 'endsWith') return 'boolean'
+    return null
+  }
+  if (base === 'StringBuilder' || base === 'StringBuffer') {
+    if (name === 'length' || name === 'indexOf' || name === 'lastIndexOf' || name === 'compareTo' || name === 'hashCode') return 'int'
+    if (name === 'charAt') return 'char'
+    if (name === 'substring' || name === 'toString') return 'String'
+    if (name === 'isEmpty') return 'boolean'
     return null
   }
   if (name === 'size' || name === 'hashCode') return 'int'

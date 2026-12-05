@@ -207,3 +207,67 @@ class Solution {
     expect(planJavaFieldInlining(input, input.indexOf('node ='))).toHaveProperty('reason')
   })
 })
+
+describe('Inline a primitive call result into the next statement', () => {
+  const screenshot = `class Solution {
+  public String resultingString(String s) {
+    StringBuilder sb = new StringBuilder();
+    for (char c : s.toCharArray()) {
+      if (sb.isEmpty()) {
+        sb.append(c);
+        continue;
+      }
+      char last = sb.charAt(sb.length() - 1);
+      int diff = Math.abs(last - c);
+      if (diff == 1 || diff == 25) sb.setLength(sb.length() - 1);
+      else sb.append(c);
+    }
+    return sb.toString();
+  }
+}`
+
+  it('moves a StringBuilder read into the Math.abs argument', () => {
+    expect(apply(screenshot, screenshot.indexOf('last ='))).toBe(screenshot
+      .replace('      char last = sb.charAt(sb.length() - 1);\n', '')
+      .replace('Math.abs(last - c)', 'Math.abs(sb.charAt(sb.length() - 1) - c)'))
+  })
+
+  it('plans the same edit from the usage', () => {
+    expect(planJavaFieldInlining(screenshot, screenshot.indexOf('last - c'))).toEqual(planJavaFieldInlining(screenshot, screenshot.indexOf('last =')))
+  })
+
+  it('keeps the result in compiled Java', (context) => {
+    const program = screenshot.replace(/\n}$/, '\n  public static void main(String[] args) { System.out.print(new Solution().resultingString("abcdzxb")); }\n}')
+    const expected = run(program)
+    if (expected === null) context.skip()
+    const output = apply(program, program.indexOf('last ='))
+    expect(output).toContain('Math.abs(sb.charAt(sb.length() - 1) - c)')
+    expect(run(output)).toBe(expected)
+  }, 20_000)
+
+  const body = (statements: string, extra = ''): string =>
+    `import java.util.*; class Solution { ${extra} int f(int i, char c, int[] a, StringBuilder sb, Map<Integer, Integer> map, List<Integer> list, boolean flag) { ${statements} return 0; } int next() { return 0; } }`
+
+  it.each([
+    ['a same-class method', body('int v = read(i); a[0] = v * 2;', 'int read(int k) { return k; }'), 'a[0] = read(i) * 2;'],
+    ['a String argument', body('int v = sb.indexOf("x"); a[0] = v;'), 'a[0] = sb.indexOf("x");'],
+    ['a condition', body('boolean v = sb.isEmpty(); if (v) a[0] = 1;'), 'if (sb.isEmpty()) a[0] = 1;'],
+  ])('inlines %s', (_label, input, expected) => {
+    const output = apply(input, input.indexOf('v ='))
+    expect(output).not.toContain('v =')
+    expect(output).toContain(expected)
+  })
+
+  it.each([
+    ['a boxed map value compared by ==', body('int v = map.get(i); flag = v == list.get(0);')],
+    ['a boxed list element', body('int v = list.get(i); a[0] = v;')],
+    ['a wider declared type', body('long v = sb.length(); a[0] = (int) v;')],
+    ['two uses', body('char v = sb.charAt(i); a[0] = v; a[1] = v;')],
+    ['a call before the use', body('char v = sb.charAt(i); a[next()] = v;')],
+    ['a use in a later statement', body('char v = sb.charAt(i); i = 1; a[0] = v;')],
+    ['a conditional use', body('char v = sb.charAt(i); a[0] = flag ? v : c;')],
+    ['a call of unknown type', body('int v = read(); a[0] = v;')],
+  ])('rejects %s', (_label, input) => {
+    expect(planJavaFieldInlining(input, input.indexOf('v ='))).toHaveProperty('reason')
+  })
+})
