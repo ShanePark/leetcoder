@@ -2,6 +2,7 @@ import {
   Prec,
   StateEffect,
   StateField,
+  type EditorState,
   type Extension,
 } from '@codemirror/state'
 import {
@@ -12,7 +13,8 @@ import {
   type TooltipView,
 } from '@codemirror/view'
 import { javaIntentionsAt } from './planner'
-import type { JavaIntentionsMenuState, JavaMethodCreationPlan } from './types'
+import { javaTemplateExtension, setJavaTemplate } from './template'
+import type { JavaIntention, JavaIntentionsMenuState, JavaMethodCreationPlan } from './types'
 
 /** Apply a planned create-method edit if its source snapshot is still current. */
 export function applyJavaMethodCreation(view: EditorViewType, plan: JavaMethodCreationPlan): boolean {
@@ -20,9 +22,15 @@ export function applyJavaMethodCreation(view: EditorViewType, plan: JavaMethodCr
     view.dispatch({ effects: closeJavaIntentions.of(null) })
     return true
   }
+  const first = plan.fields?.[0]
   view.dispatch({
     changes: [plan.change, ...(plan.callChanges ?? [])],
-    selection: { anchor: plan.selection.from, head: plan.selection.to },
+    selection: first
+      ? { anchor: first.from, head: first.to }
+      : { anchor: plan.selection.from, head: plan.selection.to },
+    effects: first
+      ? setJavaTemplate.of({ fields: plan.fields!, final: plan.selection, active: 0 })
+      : [],
     scrollIntoView: true,
     userEvent: 'input.createMethod',
   })
@@ -126,12 +134,21 @@ const javaIntentionsTheme = EditorView.baseTheme({
   },
 })
 
+function intentionsAtCursor(state: EditorState): JavaIntention[] {
+  const selection = state.selection.main
+  if (state.selection.ranges.length !== 1 || !selection.empty) return []
+  return javaIntentionsAt(state.doc.toString(), selection.head)
+}
+
+/** Whether `showJavaIntentions` has an action to offer at the current cursor. */
+export function hasJavaIntentions(state: EditorState): boolean {
+  return intentionsAtCursor(state).length > 0
+}
+
 /** Open the intentions menu at the current cursor, if a safe action exists. */
 export function showJavaIntentions(view: EditorView): boolean {
-  const selection = view.state.selection.main
-  if (view.state.selection.ranges.length !== 1 || !selection.empty) return false
   const source = view.state.doc.toString()
-  const intentions = javaIntentionsAt(source, selection.head)
+  const intentions = intentionsAtCursor(view.state)
   if (intentions.length === 0) return false
   view.dispatch({
     effects: setJavaIntentions.of({
@@ -162,6 +179,7 @@ export function dismissJavaIntentions(view: EditorView): boolean {
 /** CodeMirror wiring for the menu's Enter and Escape behavior. */
 export const javaIntentionsExtension: Extension = [
   javaIntentionsState,
+  javaTemplateExtension,
   javaIntentionsTheme,
   Prec.highest(keymap.of([
     { key: 'Enter', run: applySelectedJavaIntention },

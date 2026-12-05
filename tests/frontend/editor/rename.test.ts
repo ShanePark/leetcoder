@@ -7,6 +7,7 @@ import {
   planJavaMethodRename,
   renameJavaMethod,
 } from '../../../src/editor'
+import { canRenameJavaSymbol } from '../../../src/editor/rename'
 import { javaState, mutableEditorView } from './helpers'
 
 describe('Java method rename', () => {
@@ -445,5 +446,23 @@ class Other {
     expect(harness.state().doc.toString()).not.toContain('helper()')
     expect(undo(harness.view)).toBe(true)
     expect(harness.state().doc.toString()).toBe(source)
+  })
+})
+
+describe('rename availability', () => {
+  const source = 'class Solution { int solve(int value) { return value + Math.abs(1); } }'
+
+  it.each([
+    ['a method', 'solve', true],
+    ['a variable', 'value +', true],
+    ['a library call', 'abs', false],
+    ['a keyword', 'return', false],
+  ])('reports whether %s can be renamed', (_label, text, expected) => {
+    const state = EditorState.create({
+      doc: source,
+      selection: { anchor: source.indexOf(text) + 1 },
+      extensions: [java()],
+    })
+    expect(canRenameJavaSymbol(state)).toBe(expected)
   })
 })

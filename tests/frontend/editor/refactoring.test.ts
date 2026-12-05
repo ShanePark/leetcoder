@@ -53,7 +53,7 @@ describe('Introduce Variable', () => {
   it('introduces one variable for an array expression selected with or without its semicolon', () => {
     const expression = 'nums[nums.length - 1]'
     const source = `class S {\n    void f(int[] nums) {\n        ${expression};\n    }\n}`
-    const expected = `class S {\n    void f(int[] nums) {\n        var value = ${expression};\n    }\n}`
+    const expected = `class S {\n    void f(int[] nums) {\n        int value = ${expression};\n    }\n}`
 
     for (const suffix of ['', ';']) {
       const from = source.indexOf(expression)
@@ -64,7 +64,7 @@ describe('Introduce Variable', () => {
       )
 
       expect(state.doc.toString()).toBe(expected)
-      expect(state.doc.toString().match(/var value =/g)).toHaveLength(1)
+      expect(state.doc.toString().match(/int value =/g)).toHaveLength(1)
       expect(state.doc.toString()).not.toContain('\n        value;')
     }
   })
@@ -152,6 +152,33 @@ describe('Introduce Variable', () => {
     expect(isIntroduceVariableShortcut({ ...base, ctrlKey: true, code: 'KeyC' })).toBe(false)
   })
 
+  it('declares an inferred type and names element reads by type', () => {
+    const source = `class S {
+    void f(String s, List<Integer> list, Map<Integer, PriorityQueue<Character>> map) {
+        use(s.charAt(0), list.get(0), map.get(1), s.length(), map.size(), helper());
+    }
+}`
+    const cases: Array<[string, string]> = [
+      ['s.charAt(0)', 'char c = s.charAt(0);'],
+      ['list.get(0)', 'int i = list.get(0);'],
+      ['map.get(1)', 'PriorityQueue<Character> priorityQueue = map.get(1);'],
+      ['s.length()', 'int length = s.length();'],
+      ['map.size()', 'int size = map.size();'],
+      ['helper()', 'var helper = helper();'],
+    ]
+    for (const [expression, declaration] of cases) {
+      const from = source.indexOf(expression)
+      const state = runEditorCommand(
+        javaState(source).update({ selection: { anchor: from, head: from + expression.length } }).state,
+        introduceJavaVariable,
+      )
+      const text = state.doc.toString()
+      expect(text).toContain(`        ${declaration}\n`)
+      const name = declaration.split(' = ')[0]!.split(' ').at(-1)!
+      expect(state.sliceDoc(state.selection.main.from, state.selection.main.to)).toBe(name)
+    }
+  })
+
   it('infers a call at the caret after its closing parenthesis or semicolon', () => {
     const expression = 'Math.max(0, 1)'
     const source = `class S {
@@ -173,7 +200,7 @@ describe('Introduce Variable', () => {
       )
       expect(state.doc.toString()).toBe(`class S {
     void f() {
-        var max = ${expression};
+        int max = ${expression};
     }
 }`)
     }

@@ -13,6 +13,11 @@ import {
   planJavaMethodCreation,
   showJavaIntentions,
 } from '../../../src/editor'
+import {
+  javaTemplateState,
+  nextJavaTemplateField,
+  previousJavaTemplateField,
+} from '../../../src/editor/intentions/template'
 
 function mutableView(initial: EditorState): { view: EditorView; state: () => EditorState } {
   let state = initial
@@ -109,6 +114,37 @@ describe('Java create-method intention planning', () => {
     expect(plan?.parameters).toEqual([{ type: 'int', name: 'value' }])
     expect(plan?.change.insert).toContain('private int digitSum(int value)')
     expect(plan?.change.insert).toContain('return 0;')
+  })
+
+  it('infers parameter types from generic collection element calls', () => {
+    const source = `class Solution {
+    int solve(List<List<Integer>> pairs, Map<String, Long> totals, Deque<int[]> stack) {
+        for (List<Integer> pair : pairs) {
+            union(pair.get(0), pairs.get(1), totals.get("a"), stack.peek(), pairs.size());
+        }
+        return 0;
+    }
+}`
+    const plan = planJavaMethodCreation(source, source.indexOf('union') + 1)
+
+    expect(plan?.parameters).toEqual([
+      { type: 'int', name: 'i' },
+      { type: 'List<Integer>', name: 'list' },
+      { type: 'long', name: 'l' },
+      { type: 'int[]', name: 'ints' },
+      { type: 'int', name: 'size' },
+    ])
+  })
+
+  it('names element reads by type and strips the get prefix from getters', () => {
+    const source = `class Solution {
+    void solve(List<Integer> pair, Map.Entry<String, Integer> entry) {
+        union(pair.get(0), pair.get(1), entry.getKey(), entry.getValue());
+    }
+}`
+    const plan = planJavaMethodCreation(source, source.indexOf('union') + 1)
+
+    expect(plan?.change.insert).toContain('private void union(int i, int i2, String key, int value)')
   })
 
   it('inserts after the enclosing method instead of inside its body', () => {
@@ -236,6 +272,7 @@ describe('Java create-method intention planning', () => {
         List<Node> children = new ArrayList<>();
 
         public void addChild(Node node) {
+            
         }
     }
 
@@ -309,6 +346,7 @@ class Helper {
         }
 
         public void addChild(Node node) {
+            
         }
     }`)
   })
@@ -358,6 +396,73 @@ describe('Java intentions menu state and keyboard actions', () => {
     expect(harness.state().doc.toString()).toContain('private int dfs(TreeNode root)')
     expect(undo(harness.view)).toBe(true)
     expect(harness.state().doc.toString()).toBe(source)
+  })
+
+  it('steps through parameter names with Enter after creating a method', () => {
+    const source = `class Solution {
+    int solve(List<Integer> pair) { return union(pair.get(0), pair.get(1)); }
+}`
+    const harness = mutableView(editorState(source, source.indexOf('union') + 1))
+    const selected = () => {
+      const { from, to } = harness.state().selection.main
+      return harness.state().sliceDoc(from, to)
+    }
+    const type = (text: string) => {
+      const { from, to } = harness.state().selection.main
+      harness.view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } })
+    }
+
+    expect(showJavaIntentions(harness.view)).toBe(true)
+    expect(applySelectedJavaIntention(harness.view)).toBe(true)
+    expect(selected()).toBe('i')
+    expect(harness.state().field(javaTemplateState)?.active).toBe(0)
+
+    type('parent')
+    expect(nextJavaTemplateField(harness.view)).toBe(true)
+    expect(selected()).toBe('i2')
+    expect(previousJavaTemplateField(harness.view)).toBe(true)
+    expect(selected()).toBe('parent')
+    expect(nextJavaTemplateField(harness.view)).toBe(true)
+    type('child')
+    expect(nextJavaTemplateField(harness.view)).toBe(true)
+
+    expect(harness.state().doc.toString()).toContain('private int union(int parent, int child) {')
+    expect(selected()).toBe('0')
+    expect(harness.state().field(javaTemplateState)).toBeNull()
+    expect(nextJavaTemplateField(harness.view)).toBe(false)
+  })
+
+  it('finishes a void method template on the blank body line', () => {
+    const source = `class Solution {
+    void solve(int a) {
+        union(a);
+    }
+}`
+    const harness = mutableView(editorState(source, source.indexOf('union') + 1))
+    expect(showJavaIntentions(harness.view)).toBe(true)
+    expect(applySelectedJavaIntention(harness.view)).toBe(true)
+    expect(harness.state().doc.toString()).toContain('    private void union(int a) {\n        \n    }')
+
+    expect(nextJavaTemplateField(harness.view)).toBe(true)
+    const cursor = harness.state().selection.main
+    const line = harness.state().doc.lineAt(cursor.head)
+    expect(cursor.empty).toBe(true)
+    expect(line.text).toBe('        ')
+    expect(cursor.head).toBe(line.to)
+  })
+
+  it('leaves the parameter template when the cursor moves out of the field', () => {
+    const source = `class Solution {
+    void solve(int a) { union(a); }
+}`
+    const harness = mutableView(editorState(source, source.indexOf('union') + 1))
+    expect(showJavaIntentions(harness.view)).toBe(true)
+    expect(applySelectedJavaIntention(harness.view)).toBe(true)
+    expect(harness.state().field(javaTemplateState)).not.toBeNull()
+
+    harness.view.dispatch({ selection: { anchor: 0 } })
+    expect(harness.state().field(javaTemplateState)).toBeNull()
+    expect(nextJavaTemplateField(harness.view)).toBe(false)
   })
 
   it('uses Enter and Escape while the menu is open', () => {

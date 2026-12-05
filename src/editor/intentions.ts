@@ -11,6 +11,7 @@ export {
   setJavaIntentions,
   closeJavaIntentions,
   javaIntentionsState,
+  hasJavaIntentions,
   showJavaIntentions,
   applySelectedJavaIntention,
   dismissJavaIntentions,

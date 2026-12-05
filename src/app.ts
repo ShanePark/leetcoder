@@ -53,6 +53,7 @@ import { createPaneLayoutController, type PaneLayoutController } from './app/pan
 import { ProblemSelectionController } from './app/problem-selection-controller'
 import { DocumentController } from './app/document-controller'
 import { FileOperationsController } from './app/file-operations-controller'
+import { EditorMenuController } from './app/editor-menu-controller'
 import { FileDialogController } from './app/file-dialog-controller'
 import { AiCaseDialog } from './app/ai-case-dialog'
 import { AiReviewModelDialog } from './app/ai-review-model-dialog'
@@ -181,6 +182,8 @@ export class LeetcoderApp {
   private readonly aiReviewStreamView: AiReviewStreamView
   /** The last review only; a new one replaces it. */
   private aiReview: StoredAiReview | null = null
+  /** Where the AI panel was scrolled when it was hidden, and for which content. */
+  private reviewScroll: { content: object | null; top: number } | null = null
   private readonly llmSettings: LlmSettingsController
   private readonly javaTypeMembersController: JavaTypeMembersController
   private readonly dailyProblemView: DailyProblemViewRenderer
@@ -199,6 +202,7 @@ export class LeetcoderApp {
   private readonly fileExplorer: FileExplorerController
   private readonly repository: RepositoryController
   private readonly fileDialogs: FileDialogController
+  private readonly editorMenu: EditorMenuController
   private readonly fileOperationsController: FileOperationsController
   private readonly projectContentSearchController: ProjectContentSearchController
   private readonly handleGlobalKeydown = (event: KeyboardEvent): void => {
@@ -549,6 +553,7 @@ export class LeetcoderApp {
         this.runWorkspaceShortcut(id)
       },
       onRefactorError: (message) => this.setMessage(message, 'error'),
+      onContextMenu: (request) => this.editorMenu.open(request),
       requestJavaTypeMembers: typeof this.backend.inspectJavaTypeMembers === 'function'
         ? (typeNames) => this.javaTypeMembersController.inspect(typeNames)
         : undefined,
@@ -623,6 +628,19 @@ export class LeetcoderApp {
       state: this.state,
       operations: this.fileOperationsController,
       setMessage: (message, tone) => this.setMessage(message, tone),
+    })
+    this.editorMenu = new EditorMenuController({
+      root: this.root,
+      isBusy: () => this.state.busy,
+      duplicate: () => {
+        const file = this.selectedFile()
+        if (file) void this.fileOperationsController.duplicateFile(file)
+      },
+      deleteFile: () => {
+        const file = this.selectedFile()
+        if (file) this.fileDialogs.openDeleteFileDialog(file, this.editor.view.contentDOM)
+      },
+      focusEditor: () => this.editor.focus(),
     })
     this.projectContentSearchController = new ProjectContentSearchController({
       host: this.element<HTMLElement>('#project-content-search-results'),
@@ -864,6 +882,7 @@ export class LeetcoderApp {
     this.paneLayout.destroy()
     this.editor.destroy()
     this.fileDialogs.dispose()
+    this.editorMenu.dispose()
     for (const remove of this.appListeners.splice(0)) {
       remove()
     }
@@ -925,6 +944,10 @@ export class LeetcoderApp {
       hints.append(hint)
     }
     empty.append(hints)
+  }
+
+  private selectedFile(): ProblemFileEntry | undefined {
+    return this.state.files.find((file) => file.path === this.state.selectedPath)
   }
 
   private bindEvents(): void {
@@ -1061,6 +1084,7 @@ export class LeetcoderApp {
       this.toggleSidebarTab('problems')
     })
     this.fileDialogs.bindEvents()
+    this.editorMenu.bindEvents()
     this.aiCaseDialog.bindEvents()
     this.aiReviewModelDialog.bindEvents()
     this.aiFollowUpView.bindEvents()
@@ -1110,6 +1134,11 @@ export class LeetcoderApp {
   }
 
   private selectBottomPanelTab(tab: BottomPanelTab, focus = false): void {
+    const previous = this.state.bottomPanelTab
+    const reviewBody = this.element<HTMLElement>('#review-body')
+    if (previous === 'review' && tab !== 'review') {
+      this.reviewScroll = { content: this.reviewContent(), top: reviewBody.scrollTop }
+    }
     this.state.bottomPanelTab = tab
     if (tab !== 'git') {
       // Stop the visible-panel poll but keep a pending stale refresh.
@@ -1117,6 +1146,11 @@ export class LeetcoderApp {
       this.gitController.scheduleRefreshIfNeeded()
     }
     this.controlsView.renderBottomPanelTabs()
+    // A hidden panel loses its scroll position, so the same review returns to
+    // where it was read; new content starts at its top.
+    if (tab === 'review' && previous !== 'review' && this.reviewScroll?.content === this.reviewContent()) {
+      reviewBody.scrollTop = this.reviewScroll.top
+    }
     this.renderGitPanel()
     if (tab === 'git') {
       // The workspace has just become measurable; reclamp persisted width
@@ -1360,6 +1394,10 @@ export class LeetcoderApp {
     }
     this.updateUsageMeter()
     this.updateFollowUpComposer()
+  }
+
+  private reviewContent(): object | null {
+    return this.aiReviewStreamView.stream ?? this.aiReview
   }
 
   /** Count the shown conversation, or the review on its way, on the usage meter. */

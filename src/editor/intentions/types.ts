@@ -28,6 +28,8 @@ export interface JavaMethodCreationPlan {
   callChanges?: readonly JavaIntentionChange[]
   /** The post-change selection, usually the generated default return value. */
   selection: { from: number; to: number }
+  /** Post-change ranges the user edits in turn before reaching `selection`. */
+  fields?: readonly { from: number; to: number }[]
 }
 
 export interface JavaIntention {

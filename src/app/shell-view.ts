@@ -99,7 +99,7 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
         ><span aria-hidden="true"></span></div>
         <div class="bottom-panel-tabs">
           <div class="bottom-panel-tab-list" role="tablist" aria-label="Bottom panel">
-            <button id="tests-tab" class="bottom-panel-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="tests-panel" tabindex="0">Tests<span class="keytip" aria-hidden="true">${label('show-tests-panel')}</span></button>
+            <button id="tests-tab" class="bottom-panel-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="tests-panel" tabindex="0">Tests<span id="tests-tab-indicator" class="bottom-panel-tab-spinner" role="img" aria-label="Tests are running" title="Tests are running" hidden></span><span class="keytip" aria-hidden="true">${label('show-tests-panel')}</span></button>
             <button id="review-tab" class="bottom-panel-tab" type="button" role="tab" aria-selected="false" aria-controls="review-panel" tabindex="-1">AI</button>
             <button id="git-tab" class="bottom-panel-tab" type="button" role="tab" aria-selected="false" aria-controls="git-panel" tabindex="-1">Git<span id="git-tab-indicator" class="bottom-panel-tab-indicator" role="img" aria-label="Uncommitted or unpushed changes" title="Uncommitted or unpushed changes" hidden></span><span class="keytip" aria-hidden="true">${label('show-git-panel')}</span></button>
           </div>
@@ -214,6 +214,20 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
         <button id="git-show-file-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">
           Show in File Manager
         </button>
+      </div>
+      <div id="editor-context-menu" class="file-context-menu editor-context-menu" role="menu" aria-label="Code actions" tabindex="-1" hidden>
+        <button id="editor-context-actions-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Show Context Actions</button>
+        <div class="editor-context-menu-separator" role="separator"></div>
+        <button id="editor-cut-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Cut</button>
+        <button id="editor-copy-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Copy</button>
+        <button id="editor-paste-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Paste</button>
+        <button id="editor-select-all-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Select All</button>
+        <div class="editor-context-menu-separator" role="separator"></div>
+        <button id="editor-rename-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Rename</button>
+        <button id="editor-run-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Run All Tests</button>
+        <button id="editor-duplicate-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Duplicate Code</button>
+        <div class="editor-context-menu-separator" role="separator"></div>
+        <button id="editor-delete-action" class="file-context-menu-item" type="button" role="menuitem">Delete File</button>
       </div>
       <div id="rename-file-dialog" class="dialog-backdrop" hidden>
         <form id="rename-file-form" class="rename-file-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-file-title">

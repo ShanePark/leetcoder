@@ -87,7 +87,9 @@ export class AiFollowUpView {
   update(state: AiFollowUpComposerState): void {
     this.state = state
     const input = this.input()
-    input.disabled = !state.hasReview
+    // A question can be drafted while the first review runs, and a draft left
+    // after a failed request stays editable; only Send waits for a review.
+    input.disabled = !state.hasReview && !state.busy && !input.value.trim()
     input.placeholder = !state.hasReview
       ? AI_FOLLOW_UP_NO_REVIEW_PLACEHOLDER
       : state.help ? AI_FOLLOW_UP_HELP_PLACEHOLDER : AI_FOLLOW_UP_PLACEHOLDER
@@ -228,7 +230,7 @@ export class AiFollowUpView {
     const button = this.element<HTMLButtonElement>('#review-follow-up-send')
     const { hasReview, busy } = this.state
     button.disabled = !hasReview || busy || !this.input().value.trim()
-    button.title = hasReview && busy ? AI_REQUEST_RUNNING : SEND_TITLE
+    button.title = busy ? AI_REQUEST_RUNNING : SEND_TITLE
   }
 
   /**

@@ -136,6 +136,8 @@ describe('TestRunController', () => {
     expect(state.testRun?.status).toBe('running')
     expect(blocked).toEqual([true])
     expect(renderAll).toHaveBeenCalledTimes(1)
+    // The panel in front stays while the run is in progress.
+    expect(context.selectTestsTab).not.toHaveBeenCalled()
 
     progress.send({ kind: 'phase', phase: 'test' })
     progress.send({ kind: 'log', stream: 'stdout', text: 'hello\n' })
@@ -164,6 +166,7 @@ describe('TestRunController', () => {
     ])
     expect(blocked).toEqual([true, false])
     expect(renderAll).toHaveBeenCalledTimes(2)
+    expect(context.selectTestsTab).toHaveBeenCalledTimes(1)
   })
 
   it('rejects delayed progress and results after the open file changes', async () => {
@@ -194,6 +197,7 @@ describe('TestRunController', () => {
     expect(state.testResult).toBeNull()
     expect(renderResult).not.toHaveBeenCalled()
     expect(controller.resultSource).toBeNull()
+    expect(context.selectTestsTab).not.toHaveBeenCalled()
   })
 
   it('keeps running after the source is edited and shows results without editor line markers', async () => {
@@ -320,6 +324,8 @@ describe('TestRunController', () => {
     expect(state.testRun?.phase).toBe('cancelled')
     expect(state.testResult?.phase).toBe('cancelled')
     expect(state.busy).toBe(false)
+    // A run the user stopped has no result to bring forward.
+    expect(context.selectTestsTab).not.toHaveBeenCalled()
   })
 
   it('reset invalidates an in-flight run without allowing its completion to repaint state', async () => {
@@ -448,6 +454,7 @@ describe('TestRunController', () => {
     expect(blocked).toEqual([true, false])
     expect(held).toEqual([true, false])
     expect(renderAll).toHaveBeenCalledTimes(2)
+    expect(context.selectTestsTab).toHaveBeenCalledTimes(1)
   })
 
   it('keeps an explicit row or root selection ahead of automatic failure selection', async () => {

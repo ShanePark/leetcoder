@@ -13,6 +13,7 @@ import {
   PUNCTUATION_NODES,
   TYPE_NODES,
 } from './analysis'
+import { isJavaElementReadMethod, javaLibraryReturnType as libraryReturnType, javaTypeBasedName as typeBasedName } from '../../java-refactor'
 import type { JavaDeclaration, JavaInvocationInfo, JavaMethodInfo, JavaSyntaxNode } from './types'
 
 function simpleTypeName(type: string): string {
@@ -40,6 +41,15 @@ function declarationFromExpression(
     invocation.classBody,
     invocation.method,
   )
+}
+
+/** The expression a call is made on, or null for an unqualified or `this.` call. */
+function qualifiedReceiver(node: JavaSyntaxNode): JavaSyntaxNode | null {
+  const methodName = directChild(node, 'MethodName')
+  if (!methodName) return null
+  const before = children(node).filter((child) => child.to <= methodName.from
+    && child.name !== '.' && child.name !== 'TypeArguments')
+  return before.length === 1 && before[0]!.name !== 'this' ? before[0]! : null
 }
 
 export function expressionType(
@@ -86,6 +96,12 @@ export function expressionType(
   }
   if (node.name === 'MethodInvocation') {
     const nestedName = invocationNameNode(node)
+    const receiver = qualifiedReceiver(node)
+    if (nestedName && receiver) {
+      const receiverType = expressionType(source, receiver, declarations, methods, invocation)
+      const libraryType = libraryReturnType(receiverType, source.slice(nestedName.from, nestedName.to))
+      if (libraryType) return libraryType
+    }
     const nestedOwner = classBodyFor(node)
     if (nestedName && nestedOwner) {
       const nested = methods.find((method) => method.classBody.from === nestedOwner.from
@@ -128,7 +144,8 @@ function isBooleanContext(source: string, invocation: JavaInvocationInfo): boole
   return false
 }
 
-export function expressionName(source: string, node: JavaSyntaxNode): string {
+/** Name a parameter after its argument, falling back to `type` for collection element reads. */
+export function expressionName(source: string, node: JavaSyntaxNode, type = 'Object'): string {
   if (node.name === 'Identifier') return source.slice(node.from, node.to)
   if (node.name === 'FieldAccess') {
     const identifiers = descendants(node, (candidate) => candidate.name === 'Identifier')
@@ -142,8 +159,15 @@ export function expressionName(source: string, node: JavaSyntaxNode): string {
     }
   }
   if (node.name === 'MethodInvocation') {
-    const name = invocationNameNode(node)
-    if (name) return source.slice(name.from, name.to)
+    const nameNode = invocationNameNode(node)
+    if (nameNode) {
+      const name = source.slice(nameNode.from, nameNode.to)
+      if (qualifiedReceiver(node) && isJavaElementReadMethod(name)) {
+        return typeBasedName(type)
+      }
+      const getter = /^get([A-Z]\w*)$/.exec(name)?.[1]
+      return getter ? `${getter[0]!.toLowerCase()}${getter.slice(1)}` : name
+    }
   }
   return 'value'
 }

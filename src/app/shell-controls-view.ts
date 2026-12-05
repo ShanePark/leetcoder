@@ -56,7 +56,11 @@ export class ShellControlsView {
       this.element<HTMLElement>(`#${tab}-panel`).hidden = !selected
     }
     const testsTab = this.state.bottomPanelTab === 'tests'
-    this.element<HTMLButtonElement>('#run-test').hidden = !testsTab
+    const testsRunning = this.state.testRun?.status === 'running'
+    // A run started from another tab keeps that tab in front; the Tests tab
+    // shows it is running and Stop stays at hand until the result arrives.
+    this.element<HTMLElement>('#tests-tab-indicator').hidden = !testsRunning
+    this.element<HTMLButtonElement>('#run-test').hidden = !testsTab && !testsRunning
     this.element<HTMLButtonElement>('#run-selected-test').hidden = !testsTab
     this.element<HTMLElement>('#git-tab-indicator').hidden = !hasPendingGitWork(this.state.git)
   }

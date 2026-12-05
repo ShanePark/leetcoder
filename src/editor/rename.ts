@@ -585,6 +585,15 @@ export function renameJavaMethod(
   return true
 }
 
+/** Whether `renameJavaSymbol` can rename the symbol at the current cursor. */
+export function canRenameJavaSymbol(state: EditorState): boolean {
+  if (state.selection.ranges.length !== 1) return false
+  const position = state.selection.main.head
+  const method = planJavaMethodRename(state, position)
+  if (!('reason' in method)) return true
+  return method.reason === CURSOR_ERROR && !('reason' in planJavaVariableRename(state, position))
+}
+
 /** Select a method or lexical variable declaration and its references. */
 export function renameJavaSymbol(view: EditorView, onError?: (message: string) => void): boolean {
   const { state } = view

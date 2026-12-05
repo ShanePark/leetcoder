@@ -46,3 +46,18 @@
 .git-context-menu {
   min-width: 190px;
 }
+
+.editor-context-menu {
+  min-width: 156px;
+  outline: none;
+}
+
+.editor-context-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+.file-context-menu-item[hidden] + .editor-context-menu-separator {
+  display: none;
+}

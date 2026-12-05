@@ -32,7 +32,7 @@ class FakeTabElement {
 function tabsRoot(): { root: HTMLElement; element: (selector: string) => FakeTabElement } {
   const elements = new Map(
     [
-      '#tests-tab', '#review-tab', '#git-tab', '#tests-panel', '#review-panel', '#git-panel', '#run-test', '#run-selected-test', '#git-tab-indicator',
+      '#tests-tab', '#review-tab', '#git-tab', '#tests-panel', '#review-panel', '#git-panel', '#run-test', '#run-selected-test', '#git-tab-indicator', '#tests-tab-indicator',
       '#sidebar-problems-tab', '#sidebar-description-tab', '#sidebar-problems-panel', '#sidebar-description-panel',
       '#sidebar-toggle',
     ]
@@ -166,6 +166,15 @@ describe('bottom panel tabs', () => {
     controls.renderBottomPanelTabs()
     expect(element('#git-panel').hidden).toBe(false)
     expect(element('#run-test').hidden).toBe(true)
+    expect(element('#run-selected-test').hidden).toBe(true)
+    expect(element('#tests-tab-indicator').hidden).toBe(true)
+
+    // A run started from another tab shows its progress on the Tests tab and keeps Stop at hand.
+    state.testRun = { status: 'running' } as AppState['testRun']
+    controls.renderBottomPanelTabs()
+    expect(element('#git-panel').hidden).toBe(false)
+    expect(element('#tests-tab-indicator').hidden).toBe(false)
+    expect(element('#run-test').hidden).toBe(false)
     expect(element('#run-selected-test').hidden).toBe(true)
   })
 })

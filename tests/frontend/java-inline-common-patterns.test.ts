@@ -129,6 +129,28 @@ describe('Inline common algorithm reads', () => {
     expect(compileAndRun(output)).toBe(expected)
   }, 30_000)
 
+  // Only the moment a null or out-of-range read throws can move; the value is the same.
+  it.each([
+    ['a call before the first use', 'int n = a.length; int k = read(); return n + k;', 'n', 'return (a.length) + k;'],
+    ['a branch before the first use', 'int n = a.length; if (flag) return 0; return n;', 'n', 'return (a.length);'],
+    ['a first use in a branch', 'int n = a.length; if (flag) { return n; } return 0;', 'n', '{ return (a.length); }'],
+    ['a first use in a loop body', 'int n = a.length; int t = 0; for (int k = 0; k < 2; k++) t += n; return t;', 'n', 't += (a.length);'],
+    ['a String read past calls and map writes', 'for (int i = 0; i < s.length(); i++) { char c = s.charAt(i); f[i] = read(); m.put(f[i], i); q.offer(c); } return 0;', 'c', 'q.offer(s.charAt(i));'],
+  ])('inlines %s', (_label, body, name, expected) => {
+    const source = method(body, 'int[] a, String s, int[] f, boolean flag, java.util.Map<Integer, Integer> m, java.util.Queue<Character> q', 'int read() { return 1; }')
+    const output = inline(source, name)
+    expect(output).toContain(expected)
+    expect(output).not.toMatch(new RegExp(`\\b${name}\\s*=`))
+  })
+
+  it.each([
+    ['a String reassigned before its use', 'char c = s.charAt(0); s = "x"; return c;', 'c'],
+    ['a String reassigned later in a loop that reads it', 'char c = s.charAt(0); int t = 0; for (int k = 0; k < 2; k++) { t += c; s = "x"; } return t;', 'c'],
+  ])('refuses %s', (_label, body, name) => {
+    const source = method(body)
+    expect(planJavaFieldInlining(source, source.search(new RegExp(`\\b${name}\\s*=`)))).toHaveProperty('reason')
+  })
+
   it.each([
     ['a reassigned array', 'int n = a.length; a = new int[9]; return n + a.length;', 'n'],
     ['a reassigned String', 'int n = s.length(); s = "zzz"; return n + s.length();', 'n'],
@@ -136,13 +158,6 @@ describe('Inline common algorithm reads', () => {
     ['a dependency written later', 'int x = i + 1; i = 9; return x + i;', 'x'],
     ['an array element read used twice', 'int v = a[i]; a[i] = 9; return v + a[i];', 'v'],
     ['a replaceable row length', 'int n = g[0].length; g[0] = new int[5]; return n;', 'n'],
-    ['a call before the first use', 'int n = a.length; int k = read(); return n + k;', 'n'],
-    ['a branch before the first use', 'int n = a.length; if (flag) return 0; return n;', 'n'],
-    ['a first use in a branch', 'int n = a.length; if (flag) { return n; } return 0;', 'n'],
-    ['a first use on the right of ||', 'int n = a.length; return flag || n > 0 ? 1 : 0;', 'n'],
-    ['a first use in a ternary branch', 'int n = a.length; return flag ? n : 0;', 'n'],
-    ['a first use in a loop update', 'int n = a.length; int t = 0; for (int k = 0; k < 3; k += n) t++; return t;', 'n'],
-    ['a first use in a loop body', 'int n = a.length; int t = 0; for (int k = 0; k < 2; k++) t += n; return t;', 'n'],
     ['an array read moved into a while condition', 'int c = a[0]; while (c > i) i++; return i;', 'c'],
     ['an array read moved into a for header', 'int c = a[0]; int t = 0; for (int k = 0; k < c; k++) t++; return t;', 'c'],
     ['an array read moved into a branch', 'int v = a[0]; if (flag) { return v; } return 0;', 'v'],

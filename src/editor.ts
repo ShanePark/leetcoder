@@ -141,6 +141,7 @@ import {
   pasteJavaClipboard,
 } from './editor/paste'
 import {
+  canRenameJavaSymbol,
   renameJavaSymbol,
 } from './editor/rename'
 import { javaSymbolHighlights } from './editor/symbol-highlighting'
@@ -159,6 +160,7 @@ import {
   javaIntentionsAt,
   javaIntentionsState,
   planJavaMethodCreation,
+  hasJavaIntentions,
   showJavaIntentions,
 } from './editor/intentions'
 
@@ -232,6 +234,21 @@ export interface AiTestContext {
   canAddCase: boolean
 }
 
+/** A right-click in the code, with its menu's commands; null where one does not apply. */
+export interface EditorContextMenuRequest {
+  x: number
+  y: number
+  showContextActions: (() => void) | null
+  cut: (() => void) | null
+  copy: (() => void) | null
+  paste: () => void
+  selectAll: () => void
+  rename: (() => void) | null
+  run: (() => void) | null
+  /** The test `run` starts, or null when it starts all of them. */
+  testMethod: string | null
+}
+
 export interface EditorCallbacks {
   storage?: Storage
   onChange?: (source: string) => void
@@ -247,6 +264,8 @@ export interface EditorCallbacks {
   /** Tool-window and Git shortcuts, handled by the app wherever focus is. */
   onWorkspaceShortcut?: (id: WorkspaceShortcutId) => void
   onRefactorError?: (message: string) => void
+  /** Replaces the webview's own context menu over the code. */
+  onContextMenu?: (request: EditorContextMenuRequest) => void
   /** Overridable so tests can drive clipboard shortcuts without a system clipboard. */
   clipboard?: ClipboardBridge
   /** Inspect requested Java types for member completion in the active project. */
@@ -928,6 +947,31 @@ export class JavaEditor {
               effects: EditorView.scrollIntoView(definition.from, { y: 'center' }),
             })
             view.focus()
+            return true
+          },
+          contextmenu: (event, view) => {
+            if (!callbacks.onContextMenu) return false
+            event.preventDefault()
+            const position = view.posAtCoords({ x: event.clientX, y: event.clientY })
+            // Paste goes where the user clicked, unless they clicked their selection.
+            if (position !== null
+              && !view.state.selection.ranges.some((range) => range.from <= position && position <= range.to)) {
+              view.dispatch({ selection: { anchor: position } })
+            }
+            const { state } = view
+            const hasSelection = state.selection.ranges.some((range) => !range.empty)
+            callbacks.onContextMenu({
+              x: event.clientX,
+              y: event.clientY,
+              showContextActions: hasJavaIntentions(state) ? () => { showIntentions(view) } : null,
+              cut: hasSelection ? () => { cut(view) } : null,
+              copy: hasSelection ? () => { copySelection(view) } : null,
+              paste: () => { pasteFromClipboard(view) },
+              selectAll: () => { selectAll(view) },
+              rename: canRenameJavaSymbol(state) ? () => { renameSymbol(view) } : null,
+              run: findJavaTestMethodMarkers(state).length > 0 ? () => { runTestAtCursor(view) } : null,
+              testMethod: findJavaTestMethodAt(state),
+            })
             return true
           },
           mousemove: (event, view) => {

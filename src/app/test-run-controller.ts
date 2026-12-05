@@ -139,8 +139,8 @@ export class TestRunController {
     // The pre-run flush below still writes; later edits wait for the run.
     this.context.setAutosaveHeld(true)
     this.context.setEditorIssues([])
-    // A starting run always brings the Tests tab forward so progress is visible.
-    this.context.selectTestsTab()
+    // The panel in front stays there while the run is in progress, and the
+    // Tests tab comes forward with the result.
     this.context.renderAll()
 
     try {
@@ -349,8 +349,11 @@ export class TestRunController {
     run.activeTest = null
     run.error = result.success ? null : testFailureMessage(result)
     run.stopRequested = false
-    if (this.stopRequestedRunId === run.id) {
+    const stopped = this.stopRequestedRunId === run.id
+    if (stopped) {
       this.stopRequestedRunId = null
+    } else {
+      this.context.selectTestsTab()
     }
     if (result.success) {
       // Failures never toast: the Tests panel is already front and center.
@@ -371,6 +374,7 @@ export class TestRunController {
     if (this.stopRequestedRunId === run.id) {
       this.stopRequestedRunId = null
     }
+    this.context.selectTestsTab()
     this.context.state.testResult = failure
     this.testResultSource = source
     this.autoSelectFailedTest(failure)

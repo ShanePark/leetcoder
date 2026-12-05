@@ -80,6 +80,15 @@ describe('file dialog orchestration', () => {
     expect(h.operations.deleteFile).toHaveBeenCalledExactlyOnceWith(file)
   })
 
+  it('returns focus to the given element when a delete opened elsewhere is cancelled', async () => {
+    const origin = dom.document.createElement('div')
+    h.controller.openDeleteFileDialog(file, origin as unknown as HTMLElement)
+    await Promise.resolve()
+    dom.root.querySelector('#cancel-delete-file').dispatch('click')
+    expect(dom.document.activeElement).toBe(origin)
+    expect(h.operations.deleteFile).not.toHaveBeenCalled()
+  })
+
   it('rejects invalid and existing rename targets before passing a normalized name to operations', async () => {
     h.controller.openFileContextMenu(file, 0, 0)
     dom.root.querySelector('#rename-file-action').dispatch('click')

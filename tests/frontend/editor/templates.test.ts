@@ -30,7 +30,7 @@ import {
   javaIterTemplateExtension,
   isJavaIterVariableNameField,
 } from '../../../src/completions'
-import { javaIterCompletion, isJavaTestNameField } from '../../../src/completions/templates'
+import { javaIterCompletion, isJavaTestNameField, linkedSnippet } from '../../../src/completions/templates'
 import { runEditorCommand, mutableEditorView, javaState, applyUndo } from './helpers'
 
 describe('Java template Tab command', () => {
@@ -721,5 +721,45 @@ class S {
 
     expect(expandJavaTemplateOnTab(harness.view)).toBe(false)
     expect(harness.state().doc.toString()).toBe(source)
+  })
+})
+
+describe('Linked template fields and snippet completions', () => {
+  it('applies a method completion at every linked print-template cursor', () => {
+    const source = `class S {
+    void f(int[] union) {
+        serrv
+    }
+}`
+    const cursor = source.indexOf('serrv') + 'serrv'.length
+    let state = EditorState.create({
+      doc: source,
+      extensions: [java(), EditorState.allowMultipleSelections.of(true)],
+      selection: { anchor: cursor },
+    })
+    const view = {
+      get state() {
+        return state
+      },
+      dispatch: (spec: TransactionSpec | import('@codemirror/state').Transaction) => {
+        state = 'startState' in spec ? spec.state : state.update(spec).state
+      },
+    } as unknown as EditorView
+
+    expect(expandJavaTemplateOnTab(view)).toBe(true)
+    expect(state.selection.ranges).toHaveLength(2)
+    view.dispatch(state.replaceSelection('Arrays.toStrin'))
+    const main = state.selection.main
+    const from = main.from - 'toStrin'.length
+    linkedSnippet('toString(${array})')(view, null, from, main.to)
+
+    expect(state.doc.toString()).toContain(
+      'System.err.println("Arrays.toString(array) = " + Arrays.toString(array));',
+    )
+    expect(state.selection.ranges.map((range) => state.sliceDoc(range.from, range.to))).toEqual(['array', 'array'])
+    view.dispatch(state.replaceSelection('union'))
+    expect(state.doc.toString()).toContain(
+      'System.err.println("Arrays.toString(union) = " + Arrays.toString(union));',
+    )
   })
 })

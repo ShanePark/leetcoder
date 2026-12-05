@@ -4,6 +4,8 @@ import type { JavaMethodExtractionResult } from './java-refactor/types'
 import { collectDeclarations, collectMethods } from './java-refactor/declarations'
 import { selectJavaSource } from './java-refactor/selection'
 import { expressionPlan, statementPlan, uniqueMethodName } from './java-refactor/edits'
+import { inferJavaExpressionType } from './java-refactor/expression-types'
+import { EXPRESSION_NODES } from './java-refactor/syntax'
 
 export type {
   JavaRefactorChange,
@@ -43,3 +45,22 @@ export function planJavaMethodExtraction(
 
 export { planJavaFieldInlining } from './java-refactor/inline-field'
 export type { JavaFieldInliningPlan, JavaFieldInliningResult } from './java-refactor/inline-field'
+export {
+  isJavaElementReadMethod,
+  javaLibraryReturnType,
+  javaTypeBasedName,
+} from './java-refactor/library-types'
+
+/** The declared type of the expression spanning exactly `from`..`to`, or null when it is unknown. */
+export function inferJavaExpressionTypeAt(source: string, from: number, to: number): string | null {
+  const tree = javaLanguage.parser.parse(source).topNode
+  let node: typeof tree | null = tree.resolveInner(from, 1)
+  while (node && !(node.from === from && node.to === to && EXPRESSION_NODES.has(node.name))) {
+    if (node.from < from || node.to > to) return null
+    node = node.parent
+  }
+  if (!node) return null
+  const methods = collectMethods(source, tree)
+  const type = inferJavaExpressionType(source, node, collectDeclarations(source, tree, methods), methods)
+  return type && type !== 'var' && type !== 'void' ? type : null
+}

@@ -1,4 +1,4 @@
-import { snippet, type Completion, type CompletionContext, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete'
+import { type Completion, type CompletionContext, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete'
 
 import {
   JAVA_TYPE_IMPORTS,
@@ -37,6 +37,7 @@ import {
   javaIterCompletions,
   isJavaIterVariableNameField,
   isJavaTestNameField,
+  linkedSnippet,
 } from './completions/templates'
 import {
   psLibraryAvailable,
@@ -119,7 +120,7 @@ function psMethodCompletion(method: PsMethod, type: Completion['type'] = 'method
     label,
     type,
     detail: method.returnType,
-    apply: parameters.length ? snippet(body) : `${method.name}()`,
+    apply: parameters.length ? linkedSnippet(body) : `${method.name}()`,
   }
 }
 
@@ -361,7 +362,7 @@ function javaMemberCompletions(metadata: JavaTypeMembersMetadata, typeNames: str
       label,
       type: 'method',
       detail: method.returnType || undefined,
-      apply: parameters.length ? snippet(body) : `${method.name}()`,
+      apply: parameters.length ? linkedSnippet(body) : `${method.name}()`,
     }
   })
   completions.push(...types.flatMap((type) => type.fields

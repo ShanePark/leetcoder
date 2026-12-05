@@ -1,7 +1,14 @@
 import { syntaxTree } from '@codemirror/language'
 import { EditorSelection, type EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
-import { findJavaRefactorSelection, planJavaFieldInlining, planJavaMethodExtraction } from '../../java-refactor'
+import {
+  findJavaRefactorSelection,
+  inferJavaExpressionTypeAt,
+  isJavaElementReadMethod,
+  javaTypeBasedName,
+  planJavaFieldInlining,
+  planJavaMethodExtraction,
+} from '../../java-refactor'
 import {
   balancedJavaDelimiters,
   isInsideCommentOrString,
@@ -17,6 +24,8 @@ export interface JavaVariableInsertion {
   replaceFrom: number
   replaceTo: number
   selected: string
+  /** The declared type, or `var` when it cannot be inferred. */
+  type: string
   name: string
   nameFrom: number
   nameTo: number
@@ -52,6 +61,21 @@ function javaVariableBase(expression: string): string {
   }
   const property = /\.([A-Za-z_$][\w$]*)$/.exec(value)
   return property?.[1] ?? 'value'
+}
+
+/** The method name of a call that spans the whole expression, such as `charAt` in `s.charAt(i)`. */
+function outermostQualifiedCall(expression: string): string | null {
+  for (const match of expression.matchAll(/\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) {
+    let depth = 0
+    for (let index = match.index + match[0].length - 1; index < expression.length; index += 1) {
+      if (expression[index] === '(') depth += 1
+      else if (expression[index] === ')' && --depth === 0) {
+        if (index === expression.length - 1) return match[1]!
+        break
+      }
+    }
+  }
+  return null
 }
 
 function uniqueJavaVariableName(source: string, from: number, to: number, base: string): string {
@@ -100,7 +124,7 @@ function allowsJavaExpressionSelection(state: EditorState, from: number, to: num
   return true
 }
 
-/** Plan introducing a `var` for one single-line expression selection. */
+/** Plan introducing a local for one single-line expression selection, typed when inferable and `var` otherwise. */
 export function planJavaVariableInsertion(
   source: string,
   selectionFrom: number,
@@ -135,26 +159,33 @@ export function planJavaVariableInsertion(
   if (/;/.test(selected) || /(?:^|[^=!<>])=(?!=|>)/.test(selected)) {
     return null
   }
-  const name = uniqueJavaVariableName(source, selectionFrom, selectionTo, javaVariableBase(selected))
   if (/^[A-Za-z_$][\w$]*$/.test(selected)) {
     return null
   }
+  const type = inferJavaExpressionTypeAt(source, selectionFrom, selectionFrom + selected.length) ?? 'var'
+  const call = outermostQualifiedCall(selected)
+  // An element read says more through its type (`c` for `s.charAt(i)`) than through its method name.
+  const base = type !== 'var' && call && isJavaElementReadMethod(call)
+    ? javaTypeBasedName(type)
+    : javaVariableBase(selected)
+  const name = uniqueJavaVariableName(source, selectionFrom, selectionTo, base)
   const lineBreak = lineBreakFor(source, line)
-  const insert = `${indent}var ${name} = ${selected};${lineBreak}`
-  const nameFrom = line.from + indent.length + 4
+  const insert = `${indent}${type} ${name} = ${selected};${lineBreak}`
+  const nameFrom = line.from + indent.length + type.length + 1
   return {
     from: line.from,
     insert,
     replaceFrom: selectionFrom,
     replaceTo: selectionTo,
     selected,
+    type,
     name,
     nameFrom,
     nameTo: nameFrom + name.length,
   }
 }
 
-/** Introduce a local `var` for the current single expression selection. */
+/** Introduce a local variable for the current single expression selection. */
 export function introduceJavaVariable(view: EditorView): boolean {
   const { state } = view
   const selection = state.selection.main
@@ -181,14 +212,14 @@ export function introduceJavaVariable(view: EditorView): boolean {
   if (from === line.from + indent.length
     && /^\s*;?\s*$/.test(state.sliceDoc(from + plan.selected.length, codeEnd))) {
     view.dispatch({
-      changes: { from, to: codeEnd, insert: `var ${plan.name} = ${plan.selected};` },
-      selection: { anchor: from + 4, head: from + 4 + plan.name.length },
+      changes: { from, to: codeEnd, insert: `${plan.type} ${plan.name} = ${plan.selected};` },
+      selection: { anchor: from + plan.type.length + 1, head: from + plan.type.length + 1 + plan.name.length },
       userEvent: 'input.introduceVariable',
     })
     return true
   }
   let changes
-  if (plan.replaceFrom === plan.from + plan.insert.indexOf('var ')) {
+  if (plan.replaceFrom === plan.nameFrom - plan.type.length - 1) {
     changes = [{
       from: plan.from,
       to: plan.replaceTo,

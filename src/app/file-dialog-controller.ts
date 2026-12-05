@@ -39,7 +39,11 @@ export class FileDialogController {
 
   bindEvents(): void {
     this.listen(this.element<HTMLButtonElement>('#delete-file-action'), 'click', () => {
-      this.openDeleteFileDialog()
+      const file = this.state.contextMenu?.file
+      if (!file) return
+      const item = Array.from(this.root.querySelectorAll<HTMLElement>('.file-item'))
+        .find((entry) => sameFilePath(entry.dataset.path ?? '', file.path))
+      this.openDeleteFileDialog(file, item ?? null)
     })
     this.listen(this.element<HTMLButtonElement>('#git-discard-action'), 'click', () => {
       this.openDiscardGitDialog()
@@ -240,19 +244,17 @@ export class FileDialogController {
     })
   }
 
-  private openDeleteFileDialog(): void {
-    const context = this.state.contextMenu
-    if (!context || !this.state.repoPath || !this.state.projectValid || this.state.busy) {
+  /** Ask before deleting `file`; cancelling returns focus to `focusTarget`. */
+  openDeleteFileDialog(file: ProblemFileEntry, focusTarget: HTMLElement | null): void {
+    if (!this.state.repoPath || !this.state.projectValid || this.state.busy) {
       return
     }
-    this.deleteDialogFocusTarget = Array.from(this.root.querySelectorAll<HTMLElement>('.file-item'))
-      .find((item) => sameFilePath(item.dataset.path ?? '', context.file.path))
-      ?? null
+    this.deleteDialogFocusTarget = focusTarget
     this.closeFileContextMenu()
-    this.deleteDialogFile = context.file
+    this.deleteDialogFile = file
     this.renderDeleteFileDialog()
     queueMicrotask(() => {
-      if (this.deleteDialogFile === context.file) {
+      if (this.deleteDialogFile === file) {
         this.element<HTMLButtonElement>('#cancel-delete-file').focus()
       }
     })
