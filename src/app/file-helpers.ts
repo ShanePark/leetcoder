@@ -24,10 +24,8 @@ export function filterProblemFilesByGroup(
 }
 
 /**
- * Find the sidebar entry that already solves today's problem: the class name
- * must be the problem's base class name or the base name plus a numeric
- * collision suffix (the repository convention for repeat solves). Prefer the
- * highest suffix so the latest repeat solve opens before the original.
+ * Match the problem's base class name, with an optional numeric suffix,
+ * ignoring case. Prefer the highest suffix and use exact case to break ties.
  */
 export function findTodayProblemFile(
   files: ProblemFileEntry[],
@@ -40,9 +38,10 @@ export function findTodayProblemFile(
     return null
   }
   const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = new RegExp(`^${escaped}(\\d*)$`)
+  const pattern = new RegExp(`^${escaped}(\\d*)$`, 'i')
   let selected: ProblemFileEntry | null = null
   let highestSuffix = -1
+  let selectedExactCase = false
   for (const file of files) {
     if (!/\.java$/i.test(file.path)) {
       continue
@@ -52,9 +51,11 @@ export function findTodayProblemFile(
       continue
     }
     const suffix = Number(match[1])
-    if (suffix > highestSuffix) {
+    const exactCase = match[0] === `${base}${match[1]}`
+    if (suffix > highestSuffix || (suffix === highestSuffix && exactCase && !selectedExactCase)) {
       selected = file
       highestSuffix = suffix
+      selectedExactCase = exactCase
     }
   }
   return selected

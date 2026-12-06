@@ -181,12 +181,35 @@ describe('daily problem file matching', () => {
     expect(findTodayProblemFile(files, { frontendId: '2', title: 'Add Two Numbers' })).toBeNull()
   })
 
+  it('finds an existing solution with different capitalization using its original path', () => {
+    const name = 'Q2097ValidArrangementofPairs.java'
+    const existing: ProblemFileEntry = {
+      path: `src/main/java/shane/leetcode/problems/xhard/${name}`,
+      name,
+      packageSegment: 'xhard',
+    }
+    const problem = { frontendId: '2097', title: 'Valid Arrangement of Pairs' }
+
+    expect(findTodayProblemFile([existing], problem)).toBe(existing)
+  })
+
+  it('prefers exact capitalization when two matches have the same suffix', () => {
+    const exact = files[0]
+    const differentCase = {
+      ...exact,
+      path: exact.path.replace('TwoSum', 'Twosum'),
+      name: exact.name.replace('TwoSum', 'Twosum'),
+    }
+
+    expect(findTodayProblemFile([differentCase, exact], { frontendId: '1', title: 'Two Sum' })).toBe(exact)
+  })
+
   it('opens the highest numeric suffix regardless of list order, before the base file', () => {
     const base = files[0]
     const variants = [10, 2, 9].map((suffix) => ({
       ...base,
-      path: base.path.replace('.java', `${suffix}.java`),
-      name: base.name.replace('.java', `${suffix}.java`),
+      path: base.path.replace('TwoSum.java', `Twosum${suffix}.java`),
+      name: base.name.replace('TwoSum.java', `Twosum${suffix}.java`),
     }))
     const problem = { frontendId: '1', title: 'Two Sum' }
     expect(findTodayProblemFile([base, variants[1], variants[2], variants[0]], problem)).toBe(variants[0])
