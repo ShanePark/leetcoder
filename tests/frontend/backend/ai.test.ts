@@ -97,6 +97,7 @@ describe('AI command mapping', () => {
     await client.aiSaveKey('test-key')
     await expect(client.aiClearKey()).resolves.toBeUndefined()
     await client.aiListModels(true)
+    await client.aiListModels(false, 'openai')
     await client.aiGenerateTests(request)
     await client.reviewAiCode(reviewRequest)
     await client.aiUsage([1_700_000_000_000, 1_700_000_100_000])
@@ -106,6 +107,7 @@ describe('AI command mapping', () => {
       { command: 'ai_save_key', args: { apiKey: 'test-key' } },
       { command: 'ai_clear_key', args: undefined },
       { command: 'ai_list_models', args: { refresh: true } },
+      { command: 'ai_list_models', args: { refresh: false, preferredProvider: 'openai' } },
       { command: 'ai_generate_tests', args: { request, onProgress: expect.anything() } },
       { command: 'ai_review_code', args: { request: reviewRequest, onProgress: expect.anything(), onEvent: expect.anything() } },
       { command: 'ai_usage', args: { bucketStartsMs: [1_700_000_000_000, 1_700_000_100_000] } },
@@ -223,6 +225,12 @@ describe('AI model list responses', () => {
   it('accepts the nullable fields as null', async () => {
     const empty = { models: [], defaultModelId: null, fetchedAt: null, error: null }
     await expect(clientReturning(empty).aiListModels(false)).resolves.toEqual(empty)
+  })
+
+  it('keeps the defaults of both providers when the catalog supplies them', async () => {
+    const providerDefaultModelIds = { anthropic: 'model-a', openai: 'gpt-6-luna' }
+    const response = { ...list, providerDefaultModelIds: { ...providerDefaultModelIds, other: 'unknown' } }
+    await expect(clientReturning(response).aiListModels(false)).resolves.toEqual({ ...list, providerDefaultModelIds })
   })
 
   it('accepts free and unknown cache prices', async () => {

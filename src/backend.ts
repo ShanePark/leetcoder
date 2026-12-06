@@ -18,6 +18,7 @@ export type {
   AiProblemHelp,
   AiProgressHandler,
   AiProposalRecord,
+  AiProviderId,
   AiProviderInfo,
   AiRequestUsage,
   AiResponseLanguage,

@@ -62,9 +62,42 @@ export const AI_MODELS: readonly AiModel[] = [
   },
   // The price cache has no entry for this model.
   { id: 'claude-sonnet-4-5', displayName: 'Claude Sonnet 4.5', deprecated: true, superseded: true, pricing: null },
+  {
+    id: 'gpt-6-luna',
+    provider: 'openai',
+    displayName: 'GPT-6 Luna',
+    deprecated: false,
+    superseded: false,
+    pricing: { inputPerMTok: 0.1, outputPerMTok: 0.5, cacheReadPerMTok: 0.01, cacheWritePerMTok: null },
+  },
+  {
+    id: 'gpt-6.2-sol',
+    provider: 'openai',
+    displayName: 'GPT-6.2 Sol',
+    deprecated: false,
+    superseded: false,
+    pricing: { inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1, cacheWritePerMTok: null },
+  },
+  {
+    id: 'gpt-6.2-astra',
+    provider: 'openai',
+    displayName: 'GPT-6.2 Astra',
+    deprecated: false,
+    superseded: false,
+    pricing: { inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.4, cacheWritePerMTok: null },
+  },
+  {
+    id: 'gpt-5.4-mini',
+    provider: 'openai',
+    displayName: 'GPT-5.4 Mini',
+    deprecated: false,
+    superseded: true,
+    pricing: { inputPerMTok: 0.75, outputPerMTok: 4.5, cacheReadPerMTok: 0.075, cacheWritePerMTok: null },
+  },
 ]
 
 export const AI_DEFAULT_MODEL_ID = 'claude-sonnet-5-5'
+export const AI_OPENAI_DEFAULT_MODEL_ID = 'gpt-6-luna'
 
 /** Example assertions for the methods the preview's problems and seed files declare. */
 export const AI_STATEMENTS = new Map<string, readonly string[]>([
@@ -230,16 +263,21 @@ export function seedAiUsage(now: number): AiUsageEntry[] {
     { ...usage, ts: now, model: 'claude-sonnet-5-5', inputTokens: 1_933, outputTokens: 118, costUsd: 0.0076 },
     { ...usage, ts: now, model: 'claude-opus-5-5', inputTokens: 2_410, outputTokens: 96, cacheReadTokens: 1_200, costUsd: 0.0361 },
     { ...usage, ts: now, model: 'claude-haiku-5', inputTokens: 1_420, outputTokens: 20, costUsd: 0.0016 },
+    { ...usage, ts: now, model: 'gpt-6.2-sol', inputTokens: 2_260, outputTokens: 195, costUsd: 0.0128 },
     { ...usage, ts: now - day, model: 'claude-sonnet-5-5', inputTokens: 1_480, outputTokens: 132, costUsd: 0.0064 },
     { ...usage, ts: now - 2 * day, model: 'claude-opus-5-5', inputTokens: 3_120, outputTokens: 240, costUsd: 0.0576 },
+    { ...usage, ts: now - 2 * day, model: 'gpt-6.2-astra', inputTokens: 2_580, outputTokens: 302, costUsd: 0.0426 },
+    { ...usage, ts: now - 4 * day, model: 'gpt-6.2-sol', inputTokens: 1_500, outputTokens: 86, costUsd: 0.0075 },
     { ...usage, ts: now - 3 * day, model: 'claude-sonnet-5-5', inputTokens: 2_050, outputTokens: 214, costUsd: 0.0094, approximate: true },
     { ...usage, ts: now - 5 * day, model: 'claude-haiku-5', inputTokens: 1_120, outputTokens: 96, costUsd: null },
     { ...usage, ts: now - 6 * day, model: 'claude-sonnet-5-5', inputTokens: 1_390, outputTokens: 12, costUsd: 0, refused: true },
     { ...usage, ts: now - 8 * day, model: 'claude-sonnet-5-5', inputTokens: 2_640, outputTokens: 310, costUsd: 0.0126 },
     { ...usage, ts: now - 8 * day, model: 'claude-haiku-5', inputTokens: 980, outputTokens: 88, costUsd: 0.0012 },
+    { ...usage, ts: now - 9 * day, model: 'gpt-6.2-sol', inputTokens: 3_090, outputTokens: 420, costUsd: 0.0215 },
     { ...usage, ts: now - 11 * day, model: 'claude-opus-5-5', inputTokens: 1_760, outputTokens: 142, costUsd: 0.0243 },
     { ...usage, ts: now - 20 * day, model: 'claude-sonnet-5-5', inputTokens: 3_300, outputTokens: 402, costUsd: 0.0160 },
     { ...usage, ts: now - 41 * day, model: 'claude-sonnet-5-5', inputTokens: 1_900, outputTokens: 170, costUsd: 0.0082 },
+    { ...usage, ts: now - 45 * day, model: 'gpt-6.2-astra', inputTokens: 2_180, outputTokens: 210, costUsd: 0.0338 },
     { ...usage, ts: now - 70 * day, model: 'claude-sonnet-4-5', inputTokens: 1_640, outputTokens: 150, costUsd: null },
   ]
 }

@@ -1,9 +1,10 @@
-import type { AiModel, AiModelList, AiModelPricing, AiReviewMode } from '../backend'
+import type { AiModel, AiModelList, AiModelPricing, AiProviderId, AiReviewMode } from '../backend'
 import type {
   AiReviewModelChoice,
   AiReviewModelRequest,
   AiReviewTestRunSelection,
 } from './ai-controller'
+import { AI_PROVIDERS, AI_PROVIDER_NAMES, modelProvider } from './ai-providers'
 import { readReviewLlmModel, saveReviewLlmModel } from './llm-settings-controller'
 
 const RADIO_NAME = 'ai-review-model'
@@ -92,6 +93,9 @@ export interface AiReviewModelDialogOptions {
 
 interface OpenPicker {
   request: AiReviewModelRequest
+  options: AiModel[]
+  provider: AiProviderId | null
+  providerSelections: Partial<Record<AiProviderId, string>>
   /** Null when the catalog offers no model; the test generation model is sent. */
   selected: string | null
   resolve: (choice: AiReviewModelChoice | null) => void
@@ -132,7 +136,10 @@ export class AiReviewModelDialog {
       this.submit()
     })
     this.listen(this.element('#ai-review-model-list'), 'change', (event) => {
-      if (this.picker && this.isRadio(event.target)) this.picker.selected = event.target.value
+      if (!this.picker || !this.isRadio(event.target)) return
+      const id = event.target.value
+      this.picker.selected = id
+      this.showProvider(this.picker.request.models?.models.find((model) => model.id === id), this.picker.request)
     })
     this.listen(this.element('#cancel-ai-review-model'), 'click', () => {
       this.close()
@@ -150,13 +157,18 @@ export class AiReviewModelDialog {
     const selected = aiReviewModelPreselection(options, remembered)
     this.focusTarget = this.root.ownerDocument.activeElement as HTMLElement | null
     const choice = new Promise<AiReviewModelChoice | null>((resolve) => {
-      this.picker = { request, selected, resolve }
+      const selectedOption = options.find((model) => model.id === selected)
+      const provider = selectedOption ? modelProvider(selectedOption) : null
+      this.picker = {
+        request, options, selected, provider, resolve,
+        providerSelections: provider !== null && selected !== null ? { [provider]: selected } : {},
+      }
     })
 
     const copy = MODE_COPY[request.mode]
     this.element('#ai-review-model-title').textContent = copy.title
     this.element('#ai-review-model-file').textContent = request.fileName
-    this.element('#ai-review-model-provider').textContent = request.provider?.displayName ?? 'the model'
+    this.showProvider(options.find((model) => model.id === selected), request)
     this.element('#ai-review-model-purpose').textContent = copy.purpose
     this.element('#confirm-ai-review-model').textContent = copy.submit
     // Help sends no test run, so there is nothing to say about one.
@@ -165,7 +177,7 @@ export class AiReviewModelDialog {
     statusLine.hidden = request.mode === 'help'
     statusLine.textContent = status.text
     statusLine.dataset.state = status.included ? 'included' : 'omitted'
-    const focus = this.renderOptions(options, selected, copy.fallback)
+    const focus = this.renderPicker()
     this.element('#ai-review-model-dialog').hidden = false
     queueMicrotask(() => {
       if (this.picker?.request === request) focus.focus()
@@ -194,6 +206,53 @@ export class AiReviewModelDialog {
     if (!picker) return
     if (picker.selected !== null) saveReviewLlmModel(this.storage, picker.selected)
     this.finish({ modelId: picker.selected ?? picker.request.testModelId })
+  }
+
+  private renderPicker(): HTMLElement {
+    const picker = this.picker!
+    const providers = AI_PROVIDERS.filter((provider) => picker.options.some((model) => modelProvider(model) === provider))
+    const tabs = this.element('#ai-review-model-provider-tabs')
+    tabs.hidden = providers.length < 2
+    tabs.replaceChildren(...providers.map((provider, index) => {
+      const tab = this.root.ownerDocument.createElement('button')
+      tab.type = 'button'
+      tab.id = `ai-review-model-${provider}-tab`
+      tab.className = 'ai-review-provider-tab'
+      tab.textContent = AI_PROVIDER_NAMES[provider]
+      tab.setAttribute('role', 'tab')
+      tab.setAttribute('aria-controls', 'ai-review-model-list')
+      tab.setAttribute('aria-selected', String(picker.provider === provider))
+      tab.tabIndex = picker.provider === provider ? 0 : -1
+      tab.addEventListener('click', () => this.selectProvider(provider))
+      tab.addEventListener('keydown', (event) => {
+        const target = event.key === 'ArrowLeft' ? (index + providers.length - 1) % providers.length
+          : event.key === 'ArrowRight' ? (index + 1) % providers.length
+            : event.key === 'Home' ? 0 : event.key === 'End' ? providers.length - 1 : null
+        if (target === null) return
+        event.preventDefault()
+        this.selectProvider(providers[target])
+      })
+      return tab
+    }))
+    const list = this.element('#ai-review-model-list')
+    list.setAttribute('role', 'tabpanel')
+    list.setAttribute('aria-label', picker.provider === null ? 'Models' : `${AI_PROVIDER_NAMES[picker.provider]} models`)
+    if (providers.length > 1) list.setAttribute('aria-labelledby', `ai-review-model-${picker.provider}-tab`)
+    else list.removeAttribute('aria-labelledby')
+    const options = picker.options.filter((model) => modelProvider(model) === picker.provider)
+    return this.renderOptions(options, picker.selected, MODE_COPY[picker.request.mode].fallback)
+  }
+
+  private selectProvider(provider: AiProviderId): void {
+    const picker = this.picker
+    if (!picker || picker.provider === provider) return
+    if (picker.provider !== null && picker.selected !== null) picker.providerSelections[picker.provider] = picker.selected
+    picker.provider = provider
+    const options = picker.options.filter((model) => modelProvider(model) === provider)
+    picker.selected = aiReviewModelPreselection(options, picker.providerSelections[provider] ?? null)
+    this.showProvider(options.find((model) => model.id === picker.selected), picker.request)
+    this.renderPicker()
+    this.element('#ai-review-model-provider-tabs').querySelector<HTMLButtonElement>(`#ai-review-model-${provider}-tab`)?.focus()
   }
 
   /** Close, return focus, then settle, so a request starts with focus back on the button. */
@@ -240,6 +299,12 @@ export class AiReviewModelDialog {
       return row
     }))
     return radios.find((radio) => radio.checked) ?? this.element('#confirm-ai-review-model')
+  }
+
+  private showProvider(model: AiModel | undefined, request: AiReviewModelRequest): void {
+    this.element('#ai-review-model-provider').textContent = model
+      ? AI_PROVIDER_NAMES[modelProvider(model)]
+      : request.testModelId ? AI_PROVIDER_NAMES[modelProvider(request.testModelId)] : request.provider?.displayName ?? 'the model'
   }
 
   private isRadio(target: EventTarget | null): target is HTMLInputElement {

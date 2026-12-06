@@ -230,7 +230,9 @@ describe('AI test generation button', () => {
 
     const request = vi.mocked(backend.aiGenerateTests).mock.calls[0][0] as AiGenerateRequest
     expect(request).toEqual({
-      selectedModelId: 'claude-opus-5',
+      selectedModelId: null,
+      preferredProvider: 'anthropic',
+      providerModelIds: { anthropic: 'claude-opus-5' },
       problemTitle: problemOne.title,
       problemContent: problemOne.content,
       entryPoint: 'public int[] twoSum(int[] nums, int target)',
@@ -1979,7 +1981,7 @@ function unitController(overrides: Partial<AiControllerApi> = {}, uiOverrides: P
     currentTarget: () => unitTarget,
     headerProblem: () => problemOne,
     readContext: () => ({ stub: 'bare', methodHeaders: ['int f()'], canAddCase: true }),
-    selectedModelId: () => 'model-pinned',
+    testModelIds: () => ({ anthropic: 'model-pinned' }),
     psSignatures: () => [],
     applyStatements: vi.fn(() => ({ ok: true }) as never),
     applyCaseStatements: vi.fn(() => ({ ok: true, methodName: 'test2' }) as never),
@@ -2039,6 +2041,24 @@ function unitController(overrides: Partial<AiControllerApi> = {}, uiOverrides: P
 }
 
 describe('AI inline progress', () => {
+  it('sends the provider order and both saved models for examples and failing cases', async () => {
+    const automatic = unitController({
+      testModelIds: () => ({}),
+      preferredTestProvider: () => 'openai',
+    })
+    await automatic.controller.generate()
+    expect(automatic.api.aiGenerateTests).toHaveBeenCalledWith(
+      expect.objectContaining({ selectedModelId: null, preferredProvider: 'openai' }),
+      expect.any(Function),
+    )
+
+    const providerModelIds = { anthropic: 'model-pinned', openai: 'gpt-6.2-astra' }
+    const pinned = unitController({ preferredTestProvider: () => 'openai', testModelIds: () => providerModelIds })
+    await pinned.controller.generateCase('a = 1\nExpected\n2')
+    const request = vi.mocked(pinned.api.aiGenerateTests).mock.calls[0][0]
+    expect(request).toMatchObject({ selectedModelId: null, preferredProvider: 'openai', providerModelIds })
+  })
+
   it('steps through reading, asking the provider by name, and writing, then unlocks before the message', async () => {
     let report: AiProgressHandler | undefined
     const generation = deferred<AiGenerateResult>()

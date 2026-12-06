@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use tempfile::NamedTempFile;
 mod claude;
 mod key_store;
 mod ledger;
+mod openai;
 mod prices;
 mod prompt;
 mod stream;
@@ -19,12 +21,24 @@ mod eval;
 #[cfg(test)]
 mod tests;
 
-use claude::{ApiError, MessageReply, MessageUsage, ReplyOutcome, ResolvedModel};
+use claude::{
+    ApiError, Catalog, CatalogModel, MessageReply, MessageUsage, ReplyOutcome, ResolvedModel,
+    StreamedReply,
+};
 use key_store::ApiKey;
 use serde_json::Value;
 use stream::{StreamUpdate, ToolUse};
 
-const API_BASE_URL: &str = "https://api.anthropic.com";
+#[derive(Clone, Copy)]
+struct ApiEndpoints<'a> {
+    anthropic: &'a str,
+    openai: &'a str,
+}
+
+const API_ENDPOINTS: ApiEndpoints<'static> = ApiEndpoints {
+    anthropic: "https://api.anthropic.com",
+    openai: "https://api.openai.com",
+};
 const PRICES_URL: &str =
     "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -50,21 +64,96 @@ pub(crate) struct AiPaths {
     pub cache: PathBuf,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl AiPaths {
+    fn load_key(&self, provider: AiProvider) -> Result<Option<ApiKey>, String> {
+        key_store::load(&self.config, provider)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum AiProvider {
     Anthropic,
+    OpenAi,
 }
 
 impl AiProvider {
+    const ALL: [Self; 2] = [Self::Anthropic, Self::OpenAi];
+
+    fn in_order(preferred: Option<Self>) -> [Self; 2] {
+        match preferred {
+            Some(Self::OpenAi) => [Self::OpenAi, Self::Anthropic],
+            _ => Self::ALL,
+        }
+    }
+
+    fn from_model_id(model: &str) -> Self {
+        if openai::is_model_id(model) {
+            Self::OpenAi
+        } else {
+            Self::Anthropic
+        }
+    }
+
+    fn base_url(self, endpoints: ApiEndpoints<'_>) -> &str {
+        match self {
+            Self::Anthropic => endpoints.anthropic,
+            Self::OpenAi => endpoints.openai,
+        }
+    }
+
+    fn default_model(self) -> fn(&[CatalogModel]) -> Option<&CatalogModel> {
+        match self {
+            Self::Anthropic => claude::default_model,
+            Self::OpenAi => openai::default_model,
+        }
+    }
+
+    async fn fetch_models(
+        self,
+        endpoints: ApiEndpoints<'_>,
+        key: &ApiKey,
+    ) -> Result<Vec<CatalogModel>, ApiError> {
+        let base_url = self.base_url(endpoints);
+        match self {
+            Self::Anthropic => claude::fetch_models(base_url, key).await,
+            Self::OpenAi => openai::fetch_models(base_url, key).await,
+        }
+    }
+
+    async fn refresh_catalog(
+        self,
+        endpoints: ApiEndpoints<'_>,
+        paths: &AiPaths,
+        key: &ApiKey,
+    ) -> Result<Catalog, String> {
+        let models = self
+            .fetch_models(endpoints, key)
+            .await
+            .map_err(|error| error.to_string())?;
+        let _write = CATALOG_WRITE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !paths
+            .load_key(self)?
+            .is_some_and(|saved| saved.expose() == key.expose())
+        {
+            return Err("The saved key changed. Refresh the model list again.".to_string());
+        }
+        claude::store_catalog(&paths.cache, self, models)
+    }
+
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::Anthropic => "anthropic",
+            Self::OpenAi => "openai",
         }
     }
 
     pub(crate) fn display_name(self) -> &'static str {
         match self {
             Self::Anthropic => "Claude",
+            Self::OpenAi => "OpenAI",
         }
     }
 
@@ -87,7 +176,7 @@ pub(crate) struct AiProviderInfo {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AiStatus {
     pub configured: bool,
-    /// The provider in use, reported even without a key.
+    /// The requested provider, or the first configured provider for aggregate status.
     pub provider: AiProviderInfo,
 }
 
@@ -110,6 +199,7 @@ pub(crate) struct AiKeySaveResult {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AiModel {
     pub id: String,
+    pub provider: AiProvider,
     pub display_name: String,
     pub deprecated: bool,
     /// A newer model of the same line exists. It stays usable as an existing pin.
@@ -144,6 +234,7 @@ impl From<prices::Prices> for AiModelPricing {
 pub(crate) struct AiModelList {
     pub models: Vec<AiModel>,
     pub default_model_id: Option<String>,
+    pub provider_default_model_ids: BTreeMap<String, String>,
     pub fetched_at: Option<i64>,
     pub error: Option<String>,
 }
@@ -152,6 +243,9 @@ pub(crate) struct AiModelList {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AiGenerateRequest {
     pub selected_model_id: Option<String>,
+    pub preferred_provider: Option<AiProvider>,
+    #[serde(default)]
+    pub provider_model_ids: BTreeMap<String, String>,
     pub problem_title: String,
     pub problem_content: String,
     pub entry_point: Option<String>,
@@ -502,80 +596,159 @@ fn write_cache_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn status(paths: &AiPaths) -> AiStatus {
-    // An unreadable key file reads as no key, so the settings tab offers a save
-    // that replaces it.
+// A catalog fetched with a replaced key must not overwrite the new key's catalog.
+static CATALOG_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn status(paths: &AiPaths, requested: Option<AiProvider>) -> AiStatus {
+    let mut provider = requested.unwrap_or(AiProvider::Anthropic);
+    let mut configured = matches!(paths.load_key(provider), Ok(Some(_)));
+    if requested.is_none()
+        && !configured
+        && matches!(paths.load_key(AiProvider::OpenAi), Ok(Some(_)))
+    {
+        provider = AiProvider::OpenAi;
+        configured = true;
+    }
     AiStatus {
-        configured: matches!(key_store::load(&paths.config), Ok(Some(_))),
-        provider: AiProvider::Anthropic.info(),
+        configured,
+        provider: provider.info(),
     }
 }
 
-/// A rejected key is never stored. Any other failure stores it unverified, since
-/// an offline machine or a provider outage says nothing about the key.
+/// An authentication or permission failure leaves the old key in place.
+/// A temporary provider or network failure allows the new key to be saved offline.
 async fn save_key(
-    base_url: &str,
+    endpoints: ApiEndpoints<'_>,
     paths: &AiPaths,
+    provider: AiProvider,
     api_key: &str,
 ) -> Result<AiKeySaveResult, String> {
     let key = ApiKey::new(api_key)?;
-    let models = match claude::fetch_models(base_url, &key).await {
-        Err(error @ ApiError::Status { status: 401, .. }) => return Err(error.to_string()),
-        Err(_) => {
-            key_store::save(&paths.config, &key)?;
-            return Ok(AiKeySaveResult { verified: false });
-        }
-        Ok(models) => models,
+    let models = match provider.fetch_models(endpoints, &key).await {
+        Err(
+            error @ ApiError::Status {
+                status: 401 | 403, ..
+            },
+        ) => return Err(error.to_string()),
+        Err(_) => None,
+        Ok(models) => Some(models),
     };
-    key_store::save(&paths.config, &key)?;
-    // The key is good even if the list is empty or the cache cannot be written.
-    let _ = claude::store_catalog(&paths.cache, models);
-    Ok(AiKeySaveResult { verified: true })
+    let _write = CATALOG_WRITE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    key_store::save(&paths.config, provider, &key)?;
+    let _ = fs::remove_file(claude::catalog_path(&paths.cache, provider));
+    let verified = models.is_some();
+    if let Some(models) = models {
+        let _ = claude::store_catalog(&paths.cache, provider, models);
+    }
+    Ok(AiKeySaveResult { verified })
 }
 
-/// Without a key this reports the cached list and makes no request.
-async fn list_models(base_url: &str, paths: &AiPaths, refresh: bool) -> AiModelList {
-    let mut error = None;
-    if refresh {
-        match key_store::load(&paths.config) {
-            Ok(Some(key)) => {
-                if let Err(refresh_error) =
-                    claude::refresh_catalog(base_url, &paths.cache, &key).await
-                {
-                    error = Some(refresh_error);
+async fn test_key(
+    endpoints: ApiEndpoints<'_>,
+    paths: &AiPaths,
+    provider: AiProvider,
+) -> Result<(), String> {
+    let key = paths
+        .load_key(provider)?
+        .ok_or_else(|| format!("Add a {} API key first.", provider.display_name()))?;
+    let models = provider
+        .fetch_models(endpoints, &key)
+        .await
+        .map_err(|error| error.to_string())?;
+    if !models.iter().any(CatalogModel::is_listed) {
+        return Err("The key was accepted, but it has no supported models.".to_string());
+    }
+    let _write = CATALOG_WRITE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if paths
+        .load_key(provider)?
+        .is_some_and(|saved| saved.expose() == key.expose())
+    {
+        let _ = claude::store_catalog(&paths.cache, provider, models);
+    }
+    Ok(())
+}
+
+/// Only providers with a saved key contribute models, even if a cache still exists.
+async fn list_models(
+    endpoints: ApiEndpoints<'_>,
+    paths: &AiPaths,
+    refresh: bool,
+    preferred_provider: Option<AiProvider>,
+) -> AiModelList {
+    let prices = prices::load_cache(&paths.cache);
+    let mut list = AiModelList {
+        models: Vec::new(),
+        default_model_id: None,
+        provider_default_model_ids: BTreeMap::new(),
+        fetched_at: None,
+        error: None,
+    };
+    let mut errors = Vec::new();
+    for provider in AiProvider::in_order(preferred_provider) {
+        match paths.load_key(provider) {
+            Ok(Some(key)) if refresh => {
+                if let Err(error) = provider.refresh_catalog(endpoints, paths, &key).await {
+                    errors.push(format!("{}: {error}", provider.display_name()));
                 }
             }
-            Ok(None) => {}
-            Err(load_error) => error = Some(load_error),
+            Ok(Some(_)) => {}
+            Ok(None) => continue,
+            Err(error) => {
+                errors.push(format!("{}: {error}", provider.display_name()));
+                continue;
+            }
+        }
+        let Some(catalog) = claude::load_catalog(&paths.cache, provider) else {
+            continue;
+        };
+        if let Some(model) = provider.default_model()(&catalog.models) {
+            list.provider_default_model_ids
+                .insert(provider.id().to_string(), model.id.clone());
+            if list.default_model_id.is_none() {
+                list.default_model_id = Some(model.id.clone());
+            }
+        }
+        let mut models = claude::listed_models(&catalog.models, &prices, provider);
+        if provider == AiProvider::OpenAi {
+            let picked = openai::picker_models(&catalog.models);
+            let rank = |model: &AiModel| {
+                picked
+                    .iter()
+                    .position(|entry| entry.is_some_and(|entry| entry.id == model.id))
+            };
+            for model in &mut models {
+                model.superseded = rank(model).is_none();
+            }
+            models.sort_by_key(|model| rank(model).unwrap_or(picked.len()));
+        }
+        list.models.extend(models);
+        if catalog.fetched_at >= 0 {
+            list.fetched_at = list.fetched_at.max(Some(catalog.fetched_at));
         }
     }
-    let catalog = claude::load_catalog(&paths.cache);
-    let models = catalog.as_ref().map_or(&[][..], |catalog| &catalog.models);
-    AiModelList {
-        models: claude::listed_models(models, &prices::load_cache(&paths.cache)),
-        default_model_id: claude::default_model(models).map(|model| model.id.clone()),
-        fetched_at: catalog
-            .as_ref()
-            .map(|catalog| catalog.fetched_at)
-            .filter(|fetched_at| *fetched_at >= 0),
-        error,
-    }
+    list.error = (!errors.is_empty()).then(|| errors.join(" "));
+    list
 }
 
 /// Returns the request's usage, priced as the ledger prices this record.
 fn record_usage(
     paths: &AiPaths,
+    provider: AiProvider,
     model: &str,
     usage: &MessageUsage,
     stop_category: Option<&str>,
     outcome: &str,
     kind: &str,
 ) -> AiRequestUsage {
-    let cached = prices::load_cache(&paths.cache).models.get(model).copied();
+    let cached = prices::load_cache(&paths.cache).lookup(model);
     let record = ledger::UsageRecord {
         v: ledger::current_version(),
         ts: now_ms(),
-        provider: AiProvider::Anthropic.id().to_string(),
+        provider: provider.id().to_string(),
         kind: kind.to_string(),
         model: model.to_string(),
         input_tokens: usage.input_tokens,
@@ -588,7 +761,7 @@ fn record_usage(
         service_tier: usage.service_tier.clone(),
         stop_category: stop_category.map(str::to_string),
         prices: cached.map(|cached| cached.prices),
-        prices_fetched_at: cached.map(|cached| cached.fetched_at),
+        prices_fetched_at: cached.and_then(|cached| cached.fetched_at),
     };
     // A paid-for result outweighs a missing ledger line.
     if let Err(error) = ledger::append(&paths.data, &record) {
@@ -711,57 +884,109 @@ struct Completion<T> {
 
 /// The key and model one call uses.
 struct CallTarget {
+    provider: AiProvider,
     key: ApiKey,
-    catalog: Option<claude::Catalog>,
+    catalog: Option<Catalog>,
     resolved: ResolvedModel,
 }
 
-/// Loads the key, refreshes a stale catalog, and resolves the model.
-async fn call_target(
-    base_url: &str,
-    paths: &AiPaths,
-    selected_model_id: Option<&str>,
-) -> Result<CallTarget, String> {
-    let key = key_store::load(&paths.config)?
-        .ok_or_else(|| "Add an API key in the LLM settings first.".to_string())?;
-
-    let mut catalog = claude::load_catalog(&paths.cache);
-    let mut refresh_error = None;
-    if catalog
-        .as_ref()
-        .is_none_or(|catalog| catalog.is_stale(now_ms()))
-    {
-        // A failed refresh keeps the cached list, which can still serve this call.
-        match claude::refresh_catalog(base_url, &paths.cache, &key).await {
-            Ok(fresh) => catalog = Some(fresh),
-            Err(error) => refresh_error = Some(error),
+impl CallTarget {
+    async fn stream(
+        &self,
+        endpoints: ApiEndpoints<'_>,
+        body: Value,
+        on_update: &(dyn Fn(StreamUpdate<'_>) + Sync),
+    ) -> Result<StreamedReply, ApiError> {
+        let base_url = self.provider.base_url(endpoints);
+        let model = &self.resolved.served;
+        match self.provider {
+            AiProvider::Anthropic => {
+                claude::stream_message(base_url, &self.key, model, &body, on_update).await
+            }
+            AiProvider::OpenAi => {
+                openai::stream_message(base_url, &self.key, model, &body, on_update).await
+            }
         }
     }
+}
 
+/// An explicit model pins the provider as well. A disconnected provider
+/// cannot silently send source code to another vendor.
+async fn call_target(
+    endpoints: ApiEndpoints<'_>,
+    paths: &AiPaths,
+    selected_model_id: Option<&str>,
+    preferred_provider: Option<AiProvider>,
+    provider_model_ids: Option<&BTreeMap<String, String>>,
+) -> Result<CallTarget, String> {
     let pinned = selected_model_id.filter(|pinned| !pinned.is_empty());
-    let resolved = claude::resolve_model(
-        catalog.as_ref().map(|catalog| catalog.models.as_slice()),
-        pinned,
-    )
-    .ok_or_else(|| match (refresh_error, pinned) {
-        (Some(refresh_error), _) => refresh_error,
-        (None, Some(pinned)) => format!(
-            "Model {pinned} is no longer available and there is no default to use. Choose a model in the LLM settings."
-        ),
-        (None, None) => {
-            "No default model is available. Choose a model in the LLM settings.".to_string()
+    let pinned_provider = pinned.map(AiProvider::from_model_id);
+    let mut failure = None;
+    for provider in AiProvider::in_order(pinned_provider.or(preferred_provider)) {
+        if pinned_provider.is_some_and(|selected| selected != provider) {
+            continue;
         }
-    })?;
-    Ok(CallTarget {
-        key,
-        catalog,
-        resolved,
-    })
+        let pinned = pinned.or_else(|| {
+            provider_model_ids?
+                .get(provider.id())
+                .map(String::as_str)
+                .filter(|model| !model.is_empty() && AiProvider::from_model_id(model) == provider)
+        });
+        let key = match paths.load_key(provider) {
+            Ok(Some(key)) => key,
+            Ok(None) => continue,
+            Err(error) => {
+                failure.get_or_insert(error);
+                continue;
+            }
+        };
+        let mut catalog = claude::load_catalog(&paths.cache, provider);
+        let mut refresh_error = None;
+        if catalog
+            .as_ref()
+            .is_none_or(|catalog| catalog.is_stale(now_ms()))
+        {
+            match provider.refresh_catalog(endpoints, paths, &key).await {
+                Ok(fresh) => catalog = Some(fresh),
+                Err(error) => refresh_error = Some(error),
+            }
+        }
+        let resolved = claude::resolve_model(
+            catalog.as_ref().map(|catalog| catalog.models.as_slice()),
+            pinned,
+            provider.default_model(),
+        );
+        if let Some(resolved) = resolved {
+            return Ok(CallTarget {
+                provider,
+                key,
+                catalog,
+                resolved,
+            });
+        }
+        failure.get_or_insert_with(|| {
+            refresh_error.unwrap_or_else(|| match pinned {
+                Some(model) => format!(
+                    "Model {model} is no longer available. Choose a model in Settings → AI."
+                ),
+                None => {
+                    "No default model is available. Choose a model in Settings → AI.".to_string()
+                }
+            })
+        });
+    }
+    Err(failure.unwrap_or_else(|| match pinned_provider {
+        Some(provider) => format!(
+            "Connect {} or choose another model in Settings → AI.",
+            provider.display_name()
+        ),
+        None => "Add an API key in Settings → AI first.".to_string(),
+    }))
 }
 
 /// The message for a call that failed before any reply arrived.
 async fn call_error(
-    base_url: &str,
+    endpoints: ApiEndpoints<'_>,
     paths: &AiPaths,
     target: &CallTarget,
     error: ApiError,
@@ -771,9 +996,10 @@ async fn call_error(
             status: 400 | 403 | 404,
             ..
         } => {
-            // The refresh corrects the list for next time. This call never
-            // moves to another model on its own.
-            let _ = claude::refresh_catalog(base_url, &paths.cache, &target.key).await;
+            let _ = target
+                .provider
+                .refresh_catalog(endpoints, paths, &target.key)
+                .await;
             format!("Model {} failed: {error}", target.resolved.served)
         }
         error => error.to_string(),
@@ -784,6 +1010,7 @@ async fn call_error(
 /// becomes an error.
 fn settle<T>(
     paths: &AiPaths,
+    provider: AiProvider,
     kind: &str,
     reply: MessageReply<T>,
     fell_back: bool,
@@ -791,6 +1018,7 @@ fn settle<T>(
     let record = |outcome: &str| {
         record_usage(
             paths,
+            provider,
             &reply.model,
             &reply.usage,
             reply.stop_category.as_deref(),
@@ -824,18 +1052,17 @@ fn settle<T>(
     })
 }
 
-/// Resolves the model, sends one request, and records its usage. `body` builds
+/// Sends one request and records its usage. `body` builds
 /// the request for the resolved model and whether it supports low effort.
 async fn complete<T>(
-    base_url: &str,
+    endpoints: ApiEndpoints<'_>,
     paths: &AiPaths,
-    selected_model_id: Option<&str>,
+    target: CallTarget,
     kind: &str,
     body: impl Fn(&str, bool) -> Value,
     parse: fn(&Value) -> Option<T>,
     progress: &(dyn Fn(AiProgressEvent) + Sync),
 ) -> Result<Completion<T>, String> {
-    let target = call_target(base_url, paths, selected_model_id).await?;
     let served = &target.resolved.served;
     let effort_low = target
         .catalog
@@ -846,16 +1073,31 @@ async fn complete<T>(
     progress(AiProgressEvent::Requesting {
         model: served.clone(),
     });
-    let reply = match claude::send_message(base_url, &target.key, served, &body, parse).await {
+    let base_url = target.provider.base_url(endpoints);
+    let result = match target.provider {
+        AiProvider::Anthropic => {
+            claude::send_message(base_url, &target.key, served, &body, parse).await
+        }
+        AiProvider::OpenAi => {
+            openai::send_message(base_url, &target.key, served, &body, parse).await
+        }
+    };
+    let reply = match result {
         Ok(reply) => reply,
-        Err(error) => return Err(call_error(base_url, paths, &target, error).await),
+        Err(error) => return Err(call_error(endpoints, paths, &target, error).await),
     };
     progress(AiProgressEvent::Received);
-    settle(paths, kind, reply, target.resolved.fell_back)
+    settle(
+        paths,
+        target.provider,
+        kind,
+        reply,
+        target.resolved.fell_back,
+    )
 }
 
 async fn generate_tests(
-    base_url: &str,
+    endpoints: ApiEndpoints<'_>,
     paths: &AiPaths,
     request: &AiGenerateRequest,
     progress: &(dyn Fn(AiProgressEvent) + Sync),
@@ -863,10 +1105,18 @@ async fn generate_tests(
     if let Some(case) = &request.failing_case {
         check_failing_case(case)?;
     }
-    let completion = complete(
-        base_url,
+    let target = call_target(
+        endpoints,
         paths,
         request.selected_model_id.as_deref(),
+        request.preferred_provider,
+        Some(&request.provider_model_ids),
+    )
+    .await?;
+    let completion = complete(
+        endpoints,
+        paths,
+        target,
         ledger::KIND_TESTS,
         |model, effort_low| claude::request_body(model, effort_low, request),
         claude::parse_statements,
@@ -884,7 +1134,7 @@ async fn generate_tests(
 /// Streams a review, or help in help mode, to `on_event` as it is written. The
 /// result is still the whole document, read and checked once the stream ends.
 async fn review_code(
-    base_url: &str,
+    endpoints: ApiEndpoints<'_>,
     paths: &AiPaths,
     request: &AiReviewRequest,
     progress: &(dyn Fn(AiProgressEvent) + Sync),
@@ -893,7 +1143,7 @@ async fn review_code(
     Ok(match request.mode {
         AiReviewMode::Review => {
             let completion = stream_document(
-                base_url,
+                endpoints,
                 paths,
                 request,
                 ledger::KIND_REVIEW,
@@ -913,7 +1163,7 @@ async fn review_code(
         }
         AiReviewMode::Help => {
             let completion = stream_document(
-                base_url,
+                endpoints,
                 paths,
                 request,
                 ledger::KIND_HELP,
@@ -936,7 +1186,7 @@ async fn review_code(
 
 /// Sends one streamed request for a JSON document and records its usage.
 async fn stream_document<T>(
-    base_url: &str,
+    endpoints: ApiEndpoints<'_>,
     paths: &AiPaths,
     request: &AiReviewRequest,
     kind: &str,
@@ -945,7 +1195,14 @@ async fn stream_document<T>(
     on_event: &(dyn Fn(AiStreamEvent) + Sync),
 ) -> Result<Completion<T>, String> {
     check_review_request(request)?;
-    let target = call_target(base_url, paths, request.selected_model_id.as_deref()).await?;
+    let target = call_target(
+        endpoints,
+        paths,
+        request.selected_model_id.as_deref(),
+        None,
+        None,
+    )
+    .await?;
     let served = &target.resolved.served;
     let body = claude::review_request_body(served, request);
     progress(AiProgressEvent::Requesting {
@@ -956,14 +1213,19 @@ async fn stream_document<T>(
             on_event(event);
         }
     };
-    let streamed =
-        match claude::stream_message(base_url, &target.key, served, &body, &on_update).await {
-            Ok(streamed) => streamed,
-            Err(error) => return Err(call_error(base_url, paths, &target, error).await),
-        };
+    let streamed = match target.stream(endpoints, body, &on_update).await {
+        Ok(streamed) => streamed,
+        Err(error) => return Err(call_error(endpoints, paths, &target, error).await),
+    };
     progress(AiProgressEvent::Received);
     let reply = claude::streamed_document(streamed.reply, &streamed.text, parse);
-    settle(paths, kind, reply, target.resolved.fell_back)
+    settle(
+        paths,
+        target.provider,
+        kind,
+        reply,
+        target.resolved.fell_back,
+    )
 }
 
 /// Why a code change the model started is not offered.
@@ -1042,13 +1304,20 @@ fn read_proposal(tool_use: &ToolUse, base_code: &str) -> Result<AiCodeProposal, 
 /// checked change. A change that cannot be offered becomes a note at the end
 /// of the answer.
 async fn review_follow_up(
-    base_url: &str,
+    endpoints: ApiEndpoints<'_>,
     paths: &AiPaths,
     request: &AiReviewFollowUpRequest,
     on_event: &(dyn Fn(AiStreamEvent) + Sync),
 ) -> Result<AiReviewFollowUpResult, String> {
     check_follow_up_request(request)?;
-    let target = call_target(base_url, paths, Some(&request.selected_model_id)).await?;
+    let target = call_target(
+        endpoints,
+        paths,
+        Some(&request.selected_model_id),
+        None,
+        None,
+    )
+    .await?;
     let served = &target.resolved.served;
     let body = claude::follow_up_request_body(served, request);
     let on_update = |update: StreamUpdate<'_>| {
@@ -1056,16 +1325,21 @@ async fn review_follow_up(
             on_event(event);
         }
     };
-    let streamed =
-        match claude::stream_message(base_url, &target.key, served, &body, &on_update).await {
-            Ok(streamed) => streamed,
-            Err(error) => return Err(call_error(base_url, paths, &target, error).await),
-        };
+    let streamed = match target.stream(endpoints, body, &on_update).await {
+        Ok(streamed) => streamed,
+        Err(error) => return Err(call_error(endpoints, paths, &target, error).await),
+    };
     let kind = match request.review.mode {
         AiReviewMode::Review => ledger::KIND_REVIEW_FOLLOW_UP,
         AiReviewMode::Help => ledger::KIND_HELP_FOLLOW_UP,
     };
-    let completion = settle(paths, kind, streamed.reply, target.resolved.fell_back)?;
+    let completion = settle(
+        paths,
+        target.provider,
+        kind,
+        streamed.reply,
+        target.resolved.fell_back,
+    )?;
     let mut answer = streamed.text;
     // A refusal already says that nothing came of the request.
     let proposal = match streamed.tool_use {
@@ -1114,7 +1388,7 @@ fn usage(paths: &AiPaths, bucket_starts_ms: &[i64]) -> Result<AiUsageSummary, St
 
 /// With no key there is no traffic of any kind, including price fetches.
 async fn refresh_prices_if_keyed(source_url: &str, paths: &AiPaths) -> Result<bool, String> {
-    if !matches!(key_store::load(&paths.config), Ok(Some(_))) {
+    if !status(paths, None).configured {
         return Ok(false);
     }
     prices::refresh_if_stale(source_url, &paths.cache, now_ms()).await
@@ -1143,33 +1417,66 @@ fn ai_paths(app: &tauri::AppHandle) -> Result<AiPaths, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn ai_status(app: tauri::AppHandle) -> Result<AiStatus, String> {
-    Ok(status(&ai_paths(&app)?))
+pub(crate) async fn ai_status(
+    app: tauri::AppHandle,
+    provider: Option<AiProvider>,
+) -> Result<AiStatus, String> {
+    let paths = ai_paths(&app)?;
+    if let Some(provider) = provider {
+        return Ok(AiStatus {
+            configured: paths.load_key(provider)?.is_some(),
+            provider: provider.info(),
+        });
+    }
+    Ok(status(&paths, None))
 }
 
 #[tauri::command]
 pub(crate) async fn ai_save_key(
     app: tauri::AppHandle,
     api_key: String,
+    provider: Option<AiProvider>,
 ) -> Result<AiKeySaveResult, String> {
     let paths = ai_paths(&app)?;
-    let result = save_key(API_BASE_URL, &paths, &api_key).await?;
+    let result = save_key(
+        API_ENDPOINTS,
+        &paths,
+        provider.unwrap_or(AiProvider::Anthropic),
+        &api_key,
+    )
+    .await?;
     spawn_price_refresh(paths);
     Ok(result)
 }
 
 #[tauri::command]
-pub(crate) async fn ai_clear_key(app: tauri::AppHandle) -> Result<(), String> {
-    key_store::clear(&ai_paths(&app)?.config)
+pub(crate) async fn ai_clear_key(
+    app: tauri::AppHandle,
+    provider: Option<AiProvider>,
+) -> Result<(), String> {
+    let paths = ai_paths(&app)?;
+    let provider = provider.unwrap_or(AiProvider::Anthropic);
+    let _write = CATALOG_WRITE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    key_store::clear(&paths.config, provider)?;
+    let _ = fs::remove_file(claude::catalog_path(&paths.cache, provider));
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn ai_test_key(app: tauri::AppHandle, provider: AiProvider) -> Result<(), String> {
+    test_key(API_ENDPOINTS, &ai_paths(&app)?, provider).await
 }
 
 #[tauri::command]
 pub(crate) async fn ai_list_models(
     app: tauri::AppHandle,
     refresh: bool,
+    preferred_provider: Option<AiProvider>,
 ) -> Result<AiModelList, String> {
     let paths = ai_paths(&app)?;
-    let list = list_models(API_BASE_URL, &paths, refresh).await;
+    let list = list_models(API_ENDPOINTS, &paths, refresh, preferred_provider).await;
     spawn_price_refresh(paths);
     Ok(list)
 }
@@ -1192,7 +1499,7 @@ pub(crate) async fn ai_generate_tests(
 ) -> Result<AiGenerateResult, String> {
     let paths = ai_paths(&app)?;
     spawn_price_refresh(paths.clone());
-    generate_tests(API_BASE_URL, &paths, &request, &|event| {
+    generate_tests(API_ENDPOINTS, &paths, &request, &|event| {
         send_progress(&on_progress, event)
     })
     .await
@@ -1208,7 +1515,7 @@ pub(crate) async fn ai_review_code(
     let paths = ai_paths(&app)?;
     spawn_price_refresh(paths.clone());
     review_code(
-        API_BASE_URL,
+        API_ENDPOINTS,
         &paths,
         &request,
         &|event| send_progress(&on_progress, event),
@@ -1225,7 +1532,7 @@ pub(crate) async fn ai_review_follow_up(
 ) -> Result<AiReviewFollowUpResult, String> {
     let paths = ai_paths(&app)?;
     spawn_price_refresh(paths.clone());
-    review_follow_up(API_BASE_URL, &paths, &request, &|event| {
+    review_follow_up(API_ENDPOINTS, &paths, &request, &|event| {
         send_stream_event(&on_event, event)
     })
     .await

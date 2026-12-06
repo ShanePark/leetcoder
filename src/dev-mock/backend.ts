@@ -1,9 +1,11 @@
+import { AI_PROVIDER_NAMES, modelProvider } from '../app/ai-providers'
 import type {
   AiStreamEvent,
   AiGenerateRequest,
   AiGenerateResult,
   AiKeySaveResult,
   AiModelList,
+  AiProviderId,
   AiModel,
   AiProgressHandler,
   AiReviewFollowUpRequest,
@@ -37,6 +39,7 @@ import {
   AI_FOLLOW_UP_TOKENS,
   AI_GENERATION_USAGE,
   AI_MODELS,
+  AI_OPENAI_DEFAULT_MODEL_ID,
   AI_PROBLEM_HELP,
   AI_REVIEW,
   AI_REVIEW_TOKENS,
@@ -331,6 +334,7 @@ type MockAi = Pick<
   | 'aiStatus'
   | 'aiSaveKey'
   | 'aiClearKey'
+  | 'aiTestKey'
   | 'aiListModels'
   | 'aiGenerateTests'
   | 'reviewAiCode'
@@ -340,27 +344,42 @@ type MockAi = Pick<
 
 function createMockAi(): MockAi {
   const usage = seedAiUsage(Date.now())
-  let configured = false
+  const configured = new Set<AiProviderId>()
+  const defaultModel = (provider: AiProviderId) => provider === 'openai' ? AI_OPENAI_DEFAULT_MODEL_ID : AI_DEFAULT_MODEL_ID
+  const currentProvider = (preferred: AiProviderId = 'anthropic'): AiProviderId => {
+    if (configured.has(preferred) || configured.size === 0) return preferred
+    return preferred === 'anthropic' ? 'openai' : 'anthropic'
+  }
+  const servedModelFor = (selectedModelId: string | null, preferred?: AiProviderId) => {
+    const provider = selectedModelId === null ? currentProvider(preferred) : modelProvider(selectedModelId)
+    if (!configured.has(provider)) throw new Error(`Connect ${AI_PROVIDER_NAMES[provider]} or choose another model in Settings → AI.`)
+    const fellBack = selectedModelId !== null && !AI_MODELS.some((model) => model.id === selectedModelId)
+    return { servedModel: selectedModelId === null || fellBack ? defaultModel(provider) : selectedModelId, fellBack }
+  }
   let modelsFetchedAt: number | null = null
 
   return {
-    async aiStatus(): Promise<AiStatus> {
-      return { configured, provider: { id: 'anthropic', displayName: 'Claude' } }
+    async aiStatus(provider = currentProvider()): Promise<AiStatus> {
+      return { configured: configured.has(provider), provider: { id: provider, displayName: AI_PROVIDER_NAMES[provider] } }
     },
 
-    // The key argument is deliberately not declared: the preview only records that one was saved.
-    async aiSaveKey(): Promise<AiKeySaveResult> {
+    async aiSaveKey(_apiKey: string, provider: AiProviderId = 'anthropic'): Promise<AiKeySaveResult> {
       await delay(250)
-      configured = true
+      configured.add(provider)
       return { verified: true }
     },
 
-    async aiClearKey(): Promise<void> {
-      configured = false
+    async aiClearKey(provider: AiProviderId = 'anthropic'): Promise<void> {
+      configured.delete(provider)
     },
 
-    async aiListModels(refresh: boolean): Promise<AiModelList> {
-      if (!configured) {
+    async aiTestKey(provider): Promise<void> {
+      if (!configured.has(provider)) throw new Error('No API key is configured.')
+      await delay(250)
+    },
+
+    async aiListModels(refresh, preferredProvider): Promise<AiModelList> {
+      if (configured.size === 0) {
         return { models: [], defaultModelId: null, fetchedAt: null, error: null }
       }
       await delay(150)
@@ -368,8 +387,9 @@ function createMockAi(): MockAi {
         modelsFetchedAt = Date.now()
       }
       return {
-        models: [...AI_MODELS],
-        defaultModelId: AI_DEFAULT_MODEL_ID,
+        models: AI_MODELS.filter((model) => configured.has(modelProvider(model))),
+        defaultModelId: defaultModel(currentProvider(preferredProvider)),
+        providerDefaultModelIds: Object.fromEntries([...configured].map((provider) => [provider, defaultModel(provider)])),
         fetchedAt: modelsFetchedAt,
         error: null,
       }
@@ -379,10 +399,13 @@ function createMockAi(): MockAi {
       request: AiGenerateRequest,
       onProgress?: AiProgressHandler,
     ): Promise<AiGenerateResult> {
-      if (!configured) {
+      if (configured.size === 0) {
         throw new Error('No API key is configured.')
       }
-      const { servedModel, fellBack } = mockServedModel(request.selectedModelId)
+      const provider = currentProvider(request.preferredProvider)
+      const pin = request.providerModelIds?.[provider]
+      const selectedModelId = request.selectedModelId ?? (pin && modelProvider(pin) === provider ? pin : null)
+      const { servedModel, fellBack } = servedModelFor(selectedModelId, provider)
       // Long enough to switch files and back while the test region is locked.
       await mockAiRequest(servedModel, 3_500, onProgress)
       usage.push({ ...AI_GENERATION_USAGE, ts: Date.now(), model: servedModel })
@@ -394,13 +417,13 @@ function createMockAi(): MockAi {
       onProgress?: AiProgressHandler,
       onEvent?: (event: AiStreamEvent) => void,
     ): Promise<AiReviewResult> {
-      if (!configured) {
+      if (configured.size === 0) {
         throw new Error('No API key is configured.')
       }
       if (request.source.trim() === '') {
         throw new Error('The solution file is empty.')
       }
-      const { servedModel, fellBack } = mockServedModel(request.selectedModelId)
+      const { servedModel, fellBack } = servedModelFor(request.selectedModelId)
       const help = request.mode === 'help'
       const failed = !help && request.testRun !== null && !request.testRun.success
       const review = help ? null : failed ? AI_FAILING_REVIEW : AI_REVIEW
@@ -438,7 +461,7 @@ function createMockAi(): MockAi {
       request: AiReviewFollowUpRequest,
       onEvent?: (event: AiStreamEvent) => void,
     ): Promise<AiReviewFollowUpResult> {
-      if (!configured) {
+      if (configured.size === 0) {
         throw new Error('No API key is configured.')
       }
       if (request.question.trim() === '') {
@@ -449,7 +472,7 @@ function createMockAi(): MockAi {
         || (help ? request.reviewAnswer : request.helpAnswer) !== null) {
         throw new Error('The follow-up answer does not match the request mode.')
       }
-      const { servedModel, fellBack } = mockServedModel(request.selectedModelId)
+      const { servedModel, fellBack } = servedModelFor(request.selectedModelId)
       const editing = AI_EDIT_REQUEST.test(request.question)
       const answer = editing ? AI_FOLLOW_UP_EDIT_ANSWER : AI_FOLLOW_UP_ANSWER
       await delay(300)
@@ -492,12 +515,6 @@ function createMockAi(): MockAi {
       }
     },
   }
-}
-
-/** A pinned model that left the list falls back to the default, as the native command does. */
-function mockServedModel(selectedModelId: string | null): { servedModel: string; fellBack: boolean } {
-  const fellBack = selectedModelId !== null && !AI_MODELS.some((model) => model.id === selectedModelId)
-  return { servedModel: selectedModelId === null || fellBack ? AI_DEFAULT_MODEL_ID : selectedModelId, fellBack }
 }
 
 /** Reports progress like the native commands; most of `totalMs` is spent waiting for the reply. */

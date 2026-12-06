@@ -1,3 +1,4 @@
+import { AI_PROVIDER_NAMES, modelProvider } from './ai-providers'
 import {
   errorMessage,
   type AiGenerateResult,
@@ -5,6 +6,7 @@ import {
   type AiModelPricing,
   type AiProblemHelp,
   type AiProgress,
+  type AiProviderId,
   type AiProviderInfo,
   type AiRequestUsage,
   type AiResponseLanguage,
@@ -136,7 +138,8 @@ export interface AiControllerApi
   /** The problem the app has loaded, which may not be the open file's problem. */
   headerProblem: () => DailyProblem | null
   readContext: () => AiTestContext
-  selectedModelId: () => string | null
+  testModelIds: () => Partial<Record<AiProviderId, string>>
+  preferredTestProvider?: () => AiProviderId | undefined
   psSignatures: () => string[]
   /** Fill the open document's `test()`. */
   applyStatements: (statements: readonly string[]) => AiTestResult
@@ -729,7 +732,13 @@ export function createAiController(api: AiControllerApi, ui: AiControllerUi): Ai
         ui.requestChanged()
       },
       onProgress(event) {
-        if (event.stage === 'requesting') tracker.step('asking', event.model)
+        if (event.stage === 'requesting') {
+          const id = modelProvider(event.model)
+          if (id === 'openai' || event.model.startsWith('claude-')) {
+            provider = { id, displayName: AI_PROVIDER_NAMES[id] }
+          }
+          tracker.step('asking', event.model)
+        }
         else tracker.step('writing')
       },
     }
@@ -994,8 +1003,12 @@ export function createAiController(api: AiControllerApi, ui: AiControllerUi): Ai
       }
 
       action = 'generate tests'
+      const preferredProvider = api.preferredTestProvider?.()
+      const providerModelIds = api.testModelIds()
       const result = await api.aiGenerateTests({
-        selectedModelId: api.selectedModelId(),
+        selectedModelId: null,
+        ...(preferredProvider ? { preferredProvider } : {}),
+        ...(Object.keys(providerModelIds).length > 0 ? { providerModelIds } : {}),
         problemTitle: problem.title,
         problemContent: problem.content,
         entryPoint,
@@ -1162,7 +1175,7 @@ export function createAiController(api: AiControllerApi, ui: AiControllerUi): Ai
       ui.showMissingKey()
       return null
     }
-    // The cached catalog only; without it the picker falls back to the test model.
+    // Without a cached catalog, the picker can use the connected provider's test model.
     const models = await api.aiListModels(false).catch(() => null)
     if (disposed) return null
     if (!isOpen(target)) {
@@ -1174,7 +1187,7 @@ export function createAiController(api: AiControllerApi, ui: AiControllerUi): Ai
       fileName: name,
       provider,
       models,
-      testModelId: api.selectedModelId(),
+      testModelId: api.testModelIds()[provider?.id === 'openai' ? 'openai' : 'anthropic'] ?? null,
       testRun: api.reviewTestRun(),
     })
     return choice && !disposed ? { mode, modelId: choice.modelId, models } : null

@@ -1,3 +1,10 @@
+fn endpoints(base_url: &str) -> ApiEndpoints<'_> {
+    ApiEndpoints {
+        anthropic: base_url,
+        openai: base_url,
+    }
+}
+
 use super::claude::{self, ApiError, Capabilities, CatalogModel, ReplyOutcome, ResolvedModel};
 use super::key_store::{self, ApiKey};
 use super::ledger::{self, UsageRecord};
@@ -30,7 +37,12 @@ fn fixture() -> (TempDir, AiPaths) {
 
 fn keyed_fixture() -> (TempDir, AiPaths) {
     let (root, paths) = fixture();
-    key_store::save(&paths.config, &ApiKey::new(SECRET).unwrap()).unwrap();
+    key_store::save(
+        &paths.config,
+        AiProvider::Anthropic,
+        &ApiKey::new(SECRET).unwrap(),
+    )
+    .unwrap();
     (root, paths)
 }
 
@@ -181,12 +193,14 @@ fn catalog_model(id: &str, line: Option<&str>, created_at: &str) -> CatalogModel
 }
 
 fn store_models(paths: &AiPaths, models: Vec<CatalogModel>) {
-    claude::store_catalog(&paths.cache, models).unwrap();
+    claude::store_catalog(&paths.cache, AiProvider::Anthropic, models).unwrap();
 }
 
 fn generate_request(selected: Option<&str>) -> AiGenerateRequest {
     AiGenerateRequest {
         selected_model_id: selected.map(str::to_string),
+        preferred_provider: None,
+        provider_model_ids: BTreeMap::new(),
         problem_title: "Two Sum".to_string(),
         problem_content: "<p>Example 1</p>".to_string(),
         entry_point: Some("int[] twoSum(int[] nums, int target)".to_string()),
@@ -285,8 +299,18 @@ fn api_key_rejects_blank_and_unsendable_values_without_echoing_them() {
 #[test]
 fn key_file_uses_the_documented_format_and_replaces_atomically() {
     let (_root, paths) = fixture();
-    key_store::save(&paths.config, &ApiKey::new("sk-one").unwrap()).unwrap();
-    key_store::save(&paths.config, &ApiKey::new("sk-two").unwrap()).unwrap();
+    key_store::save(
+        &paths.config,
+        AiProvider::Anthropic,
+        &ApiKey::new("sk-one").unwrap(),
+    )
+    .unwrap();
+    key_store::save(
+        &paths.config,
+        AiProvider::Anthropic,
+        &ApiKey::new("sk-two").unwrap(),
+    )
+    .unwrap();
     let file = paths.config.join("ai-credentials.json");
     let stored: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(
@@ -294,7 +318,9 @@ fn key_file_uses_the_documented_format_and_replaces_atomically() {
         json!({ "anthropic": { "kind": "apiKey", "apiKey": "sk-two" } })
     );
     assert_eq!(fs::read_dir(&paths.config).unwrap().count(), 1);
-    let loaded = key_store::load(&paths.config).unwrap().unwrap();
+    let loaded = key_store::load(&paths.config, AiProvider::Anthropic)
+        .unwrap()
+        .unwrap();
     assert_eq!(loaded.expose(), "sk-two");
 }
 
@@ -307,7 +333,12 @@ fn key_file_is_0600_even_when_replacing_a_loose_file() {
     let file = paths.config.join("ai-credentials.json");
     fs::write(&file, "{}").unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-    key_store::save(&paths.config, &ApiKey::new(SECRET).unwrap()).unwrap();
+    key_store::save(
+        &paths.config,
+        AiProvider::Anthropic,
+        &ApiKey::new(SECRET).unwrap(),
+    )
+    .unwrap();
     let mode = fs::metadata(&file).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
 }
@@ -321,19 +352,19 @@ fn corrupt_key_file_reads_as_unconfigured_and_never_quotes_its_contents() {
         format!("{{\"anthropic\":\"{SECRET}\"}}"),
     )
     .unwrap();
-    let error = key_store::load(&paths.config).unwrap_err();
+    let error = key_store::load(&paths.config, AiProvider::Anthropic).unwrap_err();
     assert!(!error.contains(SECRET));
-    assert!(!status(&paths).configured);
+    assert!(!status(&paths, None).configured);
 }
 
 #[test]
 fn clearing_the_key_keeps_the_ledger_and_tolerates_a_missing_file() {
     let (_root, paths) = keyed_fixture();
     ledger::append(&paths.data, &record("model-a", 1, "ok", None)).unwrap();
-    assert!(status(&paths).configured);
-    key_store::clear(&paths.config).unwrap();
-    key_store::clear(&paths.config).unwrap();
-    assert!(!status(&paths).configured);
+    assert!(status(&paths, None).configured);
+    key_store::clear(&paths.config, AiProvider::Anthropic).unwrap();
+    key_store::clear(&paths.config, AiProvider::Anthropic).unwrap();
+    assert!(!status(&paths, None).configured);
     assert_eq!(ledger::read(&paths.data).unwrap().0.len(), 1);
 }
 
@@ -430,15 +461,15 @@ fn without_a_key_nothing_touches_the_network() {
     let (_root, paths) = fixture();
     let (base_url, listener) = silent_server();
 
-    assert!(!status(&paths).configured);
+    assert!(!status(&paths, None).configured);
     assert!(block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress
     ))
     .is_err());
-    let list = block_on(list_models(&base_url, &paths, true));
+    let list = block_on(list_models(endpoints(&base_url), &paths, true, None));
     assert!(list.models.is_empty() && list.error.is_none());
     assert!(!block_on(refresh_prices_if_keyed(&base_url, &paths)).unwrap());
     usage(&paths, &[]).unwrap();
@@ -463,7 +494,7 @@ fn catalog_paginates_to_the_end_with_the_key_on_every_page() {
             Some("model-b"),
         ),
     ]);
-    let list = block_on(list_models(&base_url, &paths, true));
+    let list = block_on(list_models(endpoints(&base_url), &paths, true, None));
     let requests = server.join().unwrap();
 
     assert!(requests[0].starts_with("GET /v1/models?limit=1000 "));
@@ -499,7 +530,7 @@ fn only_structured_output_models_are_listed_and_deprecated_ones_are_marked() {
         false,
         None,
     )]);
-    let list = block_on(list_models(&base_url, &paths, true));
+    let list = block_on(list_models(endpoints(&base_url), &paths, true, None));
     server.join().unwrap();
     let listed: Vec<_> = list
         .models
@@ -548,7 +579,7 @@ fn failed_empty_and_truncated_refreshes_keep_the_cache() {
     ];
     for response in responses {
         let (base_url, server) = serve(response);
-        let list = block_on(list_models(&base_url, &paths, true));
+        let list = block_on(list_models(endpoints(&base_url), &paths, true, None));
         server.join().unwrap();
         assert!(list.error.is_some());
         let ids: Vec<_> = list.models.iter().map(|model| model.id.as_str()).collect();
@@ -568,7 +599,7 @@ fn listing_without_refresh_uses_the_cache_and_makes_no_request() {
         )],
     );
     let (base_url, listener) = silent_server();
-    let list = block_on(list_models(&base_url, &paths, false));
+    let list = block_on(list_models(endpoints(&base_url), &paths, false, None));
     assert_eq!(list.models.len(), 1);
     assert_no_connection(&listener);
 }
@@ -584,7 +615,12 @@ fn listed_models_carry_cached_prices_and_none_without_one() {
         ],
     );
     write_price_cache(&paths, "model-a", PRICE_2_10);
-    let list = block_on(list_models("http://127.0.0.1:9", &paths, false));
+    let list = block_on(list_models(
+        endpoints("http://127.0.0.1:9"),
+        &paths,
+        false,
+        None,
+    ));
 
     let pricing: Vec<(&str, Option<AiModelPricing>)> = list
         .models
@@ -633,10 +669,11 @@ fn only_the_newest_model_of_each_line_is_not_superseded() {
         catalog_model("no-line-b", None, "2026-02-01T00:00:00Z"),
     ];
 
-    let superseded: Vec<(String, bool)> = claude::listed_models(&models, &PriceCache::default())
-        .into_iter()
-        .map(|model| (model.id, model.superseded))
-        .collect();
+    let superseded: Vec<(String, bool)> =
+        claude::listed_models(&models, &PriceCache::default(), AiProvider::Anthropic)
+            .into_iter()
+            .map(|model| (model.id, model.superseded))
+            .collect();
 
     assert_eq!(
         superseded,
@@ -655,7 +692,7 @@ fn only_the_newest_model_of_each_line_is_not_superseded() {
     );
     // A pin on an older version keeps working after it leaves the picker.
     assert_eq!(
-        claude::resolve_model(Some(&models), Some("haiku-old")),
+        claude::resolve_model(Some(&models), Some("haiku-old"), claude::default_model),
         Some(ResolvedModel {
             served: "haiku-old".to_string(),
             fell_back: false,
@@ -703,25 +740,34 @@ fn resolver_keeps_pins_falls_back_only_on_a_known_list_and_reports_it() {
         })
     };
     assert_eq!(
-        claude::resolve_model(Some(&models), Some("opus")),
+        claude::resolve_model(Some(&models), Some("opus"), claude::default_model),
         resolved("opus", false)
     );
     assert_eq!(
-        claude::resolve_model(Some(&models), None),
+        claude::resolve_model(Some(&models), None, claude::default_model),
         resolved("haiku", false)
     );
     assert_eq!(
-        claude::resolve_model(Some(&models), Some("gone")),
+        claude::resolve_model(Some(&models), Some("gone"), claude::default_model),
         resolved("haiku", true)
     );
     assert_eq!(
-        claude::resolve_model(None, Some("opus")),
+        claude::resolve_model(None, Some("opus"), claude::default_model),
         resolved("opus", false)
     );
-    assert_eq!(claude::resolve_model(None, None), None);
+    assert_eq!(
+        claude::resolve_model(None, None, claude::default_model),
+        None
+    );
     let opus_only = vec![catalog_model("opus", Some("opus"), "2026-09-01T00:00:00Z")];
-    assert_eq!(claude::resolve_model(Some(&opus_only), Some("gone")), None);
-    assert_eq!(claude::resolve_model(Some(&opus_only), None), None);
+    assert_eq!(
+        claude::resolve_model(Some(&opus_only), Some("gone"), claude::default_model),
+        None
+    );
+    assert_eq!(
+        claude::resolve_model(Some(&opus_only), None, claude::default_model),
+        None
+    );
 }
 
 // Saving a key
@@ -733,29 +779,407 @@ fn a_rejected_key_is_not_saved() {
         401,
         r#"{"error":{"type":"authentication_error","message":"nope"}}"#,
     )]);
-    let error = block_on(save_key(&base_url, &paths, SECRET)).unwrap_err();
+    let error = block_on(save_key(
+        endpoints(&base_url),
+        &paths,
+        AiProvider::Anthropic,
+        SECRET,
+    ))
+    .unwrap_err();
     server.join().unwrap();
     assert!(error.contains("401") && !error.contains(SECRET));
-    assert!(!status(&paths).configured);
+    assert!(!status(&paths, None).configured);
 }
 
 #[test]
 fn a_verified_key_is_saved_and_fills_the_catalog() {
     let (_root, paths) = fixture();
     let (base_url, server) = serve(vec![haiku_catalog()]);
-    let result = block_on(save_key(&base_url, &paths, SECRET)).unwrap();
+    let result = block_on(save_key(
+        endpoints(&base_url),
+        &paths,
+        AiProvider::Anthropic,
+        SECRET,
+    ))
+    .unwrap();
     server.join().unwrap();
     assert!(result.verified);
-    assert!(status(&paths).configured);
-    assert!(claude::load_catalog(&paths.cache).is_some());
+    assert!(status(&paths, None).configured);
+    assert!(claude::load_catalog(&paths.cache, AiProvider::Anthropic).is_some());
 }
 
 #[test]
 fn a_network_failure_saves_the_key_unverified() {
     let (_root, paths) = fixture();
-    let result = block_on(save_key(&unreachable_url(), &paths, SECRET)).unwrap();
+    let result = block_on(save_key(
+        endpoints(&unreachable_url()),
+        &paths,
+        AiProvider::Anthropic,
+        SECRET,
+    ))
+    .unwrap();
     assert!(!result.verified);
-    assert!(status(&paths).configured);
+    assert!(status(&paths, None).configured);
+}
+
+#[test]
+fn openai_connections_and_generation_use_their_own_key_and_catalog() {
+    let (_root, paths) = keyed_fixture();
+    store_models(
+        &paths,
+        vec![catalog_model(
+            "claude-haiku-fixture",
+            Some("haiku"),
+            "2026-10-01T00:00:00Z",
+        )],
+    );
+    let models = http(
+        200,
+        &json!({"data": [
+            {"id": "gpt-6.2-astra"}, {"id": "gpt-6.2-sol"}, {"id": "gpt-6-luna"},
+            {"id": "gpt-5.4-mini"}, {"id": "gpt-6-luna-2026-11-01"}, {"id": "whisper-1"}
+        ]})
+        .to_string(),
+    );
+    let generation = http(
+        200,
+        &json!({
+            "status": "completed", "model": "gpt-6-luna", "service_tier": "default",
+            "output": [{ "type": "message", "content": [
+                { "type": "output_text", "text": "{\"statements\":[\"assertThat(x).isTrue();\"]}" }
+            ]}],
+            "usage": { "input_tokens": 25, "input_tokens_details": { "cached_tokens": 5 }, "output_tokens": 10 }
+        })
+        .to_string(),
+    );
+    let (openai_url, openai_server) = serve(vec![models.clone(), models, generation]);
+    let (claude_url, claude_server) = silent_server();
+    let endpoints = ApiEndpoints {
+        anthropic: &claude_url,
+        openai: &openai_url,
+    };
+    let key = "sk-openai-fixture";
+    assert!(
+        block_on(save_key(endpoints, &paths, AiProvider::OpenAi, key))
+            .unwrap()
+            .verified
+    );
+    block_on(test_key(endpoints, &paths, AiProvider::OpenAi)).unwrap();
+
+    let list = block_on(list_models(endpoints, &paths, false, None));
+    assert_eq!(
+        list.provider_default_model_ids,
+        BTreeMap::from([
+            ("anthropic".to_string(), "claude-haiku-fixture".to_string()),
+            ("openai".to_string(), "gpt-6-luna".to_string()),
+        ])
+    );
+    assert_eq!(
+        list.default_model_id.as_deref(),
+        Some("claude-haiku-fixture")
+    );
+    assert_eq!(
+        list.models
+            .iter()
+            .filter(|model| model.provider == AiProvider::OpenAi && !model.superseded)
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-astra"]
+    );
+    assert!(list
+        .models
+        .iter()
+        .filter(|model| model.provider == AiProvider::OpenAi && !model.superseded)
+        .all(|model| model.pricing.is_some()));
+    assert_eq!(
+        block_on(list_models(
+            endpoints,
+            &paths,
+            false,
+            Some(AiProvider::OpenAi)
+        ))
+        .default_model_id
+        .as_deref(),
+        Some("gpt-6-luna")
+    );
+    let pinned = block_on(call_target(
+        endpoints,
+        &paths,
+        Some("claude-haiku-fixture"),
+        Some(AiProvider::OpenAi),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(pinned.provider, AiProvider::Anthropic);
+    let old_pin = block_on(call_target(
+        endpoints,
+        &paths,
+        Some("gpt-5.4-mini"),
+        None,
+        None,
+    ))
+    .unwrap();
+    assert_eq!(old_pin.resolved.served, "gpt-5.4-mini");
+    assert!(!old_pin.resolved.fell_back);
+
+    let mut request = generate_request(None);
+    request.preferred_provider = Some(AiProvider::OpenAi);
+    let result = block_on(generate_tests(endpoints, &paths, &request, &no_progress)).unwrap();
+    assert_eq!(result.statements, ["assertThat(x).isTrue();"]);
+    assert_eq!(result.served_model, "gpt-6-luna");
+    assert!(!result.fell_back);
+    let requests = openai_server.join().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[..2]
+        .iter()
+        .all(|request| request.starts_with("GET /v1/models ")));
+    assert!(requests[2].starts_with("POST /v1/responses "));
+    for request in &requests {
+        assert!(request.contains(&format!("authorization: Bearer {key}")));
+        assert!(!request.contains(SECRET));
+    }
+    assert_eq!(request_body(&requests[2])["store"], false);
+    assert_eq!(request_body(&requests[2])["model"], "gpt-6-luna");
+    let records = ledger::read(&paths.data).unwrap().0;
+    assert_eq!(records[0].provider, "openai");
+    assert_eq!(records[0].input_tokens, 20);
+    assert_eq!(records[0].cache_read_tokens, 5);
+    assert!(records[0].prices.is_some());
+    assert!(usage(&paths, &[]).unwrap().all_time.cost_usd > 0.0);
+
+    key_store::clear(&paths.config, AiProvider::OpenAi).unwrap();
+    assert_eq!(
+        block_on(list_models(endpoints, &paths, false, None))
+            .models
+            .len(),
+        1
+    );
+    let fallback = block_on(call_target(
+        endpoints,
+        &paths,
+        None,
+        Some(AiProvider::OpenAi),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(fallback.provider, AiProvider::Anthropic);
+    let error = block_on(generate_tests(
+        endpoints,
+        &paths,
+        &generate_request(Some("gpt-5.4-mini")),
+        &no_progress,
+    ))
+    .unwrap_err();
+    assert!(error.contains("Connect OpenAI"));
+    assert_no_connection(&claude_server);
+}
+
+#[test]
+fn automatic_generation_uses_each_providers_selected_model_and_key() {
+    let (_root, paths) = keyed_fixture();
+    let openai_key = "sk-openai-routing-fixture";
+    key_store::save(
+        &paths.config,
+        AiProvider::OpenAi,
+        &ApiKey::new(openai_key).unwrap(),
+    )
+    .unwrap();
+    store_models(
+        &paths,
+        vec![
+            catalog_model(
+                "claude-haiku-fixture",
+                Some("haiku"),
+                "2026-10-01T00:00:00Z",
+            ),
+            catalog_model(
+                "claude-sonnet-fixture",
+                Some("sonnet"),
+                "2026-10-01T00:00:00Z",
+            ),
+        ],
+    );
+    claude::store_catalog(
+        &paths.cache,
+        AiProvider::OpenAi,
+        vec![
+            catalog_model("gpt-6-luna", None, "2026-10-01T00:00:00Z"),
+            catalog_model("gpt-6.2-sol", None, "2026-10-01T00:00:00Z"),
+        ],
+    )
+    .unwrap();
+    let (claude_url, claude_server) = serve(vec![http(200, &json!({
+        "model": "claude-sonnet-fixture", "stop_reason": "end_turn",
+        "content": [{ "type": "text", "text": "{\"statements\":[\"assertThat(x).isTrue();\"]}" }],
+        "usage": { "input_tokens": 25, "output_tokens": 10 }
+    }).to_string())]);
+    let (openai_url, openai_server) = serve(vec![http(
+        200,
+        &json!({
+            "status": "completed", "model": "gpt-6.2-sol",
+            "output": [{ "type": "message", "content": [{
+                "type": "output_text", "text": "{\"statements\":[\"assertThat(x).isTrue();\"]}"
+            }]}],
+            "usage": { "input_tokens": 25, "output_tokens": 10 }
+        })
+        .to_string(),
+    )]);
+    let endpoints = ApiEndpoints {
+        anthropic: &claude_url,
+        openai: &openai_url,
+    };
+    let mut request = generate_request(None);
+    request.provider_model_ids = BTreeMap::from([
+        ("anthropic".to_string(), "claude-sonnet-fixture".to_string()),
+        ("openai".to_string(), "gpt-6.2-sol".to_string()),
+    ]);
+    let claude_result =
+        block_on(generate_tests(endpoints, &paths, &request, &no_progress)).unwrap();
+    assert_eq!(claude_result.served_model, "claude-sonnet-fixture");
+    assert!(!claude_result.fell_back);
+    request.preferred_provider = Some(AiProvider::OpenAi);
+    let openai_result =
+        block_on(generate_tests(endpoints, &paths, &request, &no_progress)).unwrap();
+    assert_eq!(openai_result.served_model, "gpt-6.2-sol");
+    assert!(!openai_result.fell_back);
+    let claude_requests = claude_server.join().unwrap();
+    let openai_requests = openai_server.join().unwrap();
+    assert_eq!(claude_requests.len(), 1);
+    assert_eq!(openai_requests.len(), 1);
+    assert_eq!(
+        request_body(&claude_requests[0])["model"],
+        "claude-sonnet-fixture"
+    );
+    assert!(claude_requests[0].contains(&format!("x-api-key: {SECRET}")));
+    assert!(!claude_requests[0].contains(openai_key));
+    assert_eq!(request_body(&openai_requests[0])["model"], "gpt-6.2-sol");
+    assert!(openai_requests[0].contains(&format!("authorization: Bearer {openai_key}")));
+    assert!(!openai_requests[0].contains(SECRET));
+}
+
+#[test]
+fn automatic_model_resolution_keeps_provider_pins_local_and_explicit_pins_first() {
+    let (_root, paths) = keyed_fixture();
+    key_store::save(
+        &paths.config,
+        AiProvider::OpenAi,
+        &ApiKey::new("sk-openai-fixture").unwrap(),
+    )
+    .unwrap();
+    store_models(
+        &paths,
+        vec![
+            catalog_model(
+                "claude-haiku-fixture",
+                Some("haiku"),
+                "2026-10-01T00:00:00Z",
+            ),
+            catalog_model(
+                "claude-sonnet-fixture",
+                Some("sonnet"),
+                "2026-10-01T00:00:00Z",
+            ),
+        ],
+    );
+    claude::store_catalog(
+        &paths.cache,
+        AiProvider::OpenAi,
+        vec![
+            catalog_model("gpt-6-luna", None, "2026-10-01T00:00:00Z"),
+            catalog_model("gpt-6.2-sol", None, "2026-10-01T00:00:00Z"),
+        ],
+    )
+    .unwrap();
+    let (base_url, server) = silent_server();
+    let endpoints = endpoints(&base_url);
+    let mut pins = BTreeMap::from([
+        ("anthropic".to_string(), "claude-sonnet-fixture".to_string()),
+        ("openai".to_string(), "gpt-6.2-sol".to_string()),
+    ]);
+    let target = block_on(call_target(
+        endpoints,
+        &paths,
+        Some("gpt-6-luna"),
+        Some(AiProvider::Anthropic),
+        Some(&pins),
+    ))
+    .unwrap();
+    assert_eq!(target.provider, AiProvider::OpenAi);
+    assert_eq!(target.resolved.served, "gpt-6-luna");
+    pins.insert("anthropic".to_string(), "claude-missing".to_string());
+    let target = block_on(call_target(endpoints, &paths, None, None, Some(&pins))).unwrap();
+    assert_eq!(target.provider, AiProvider::Anthropic);
+    assert_eq!(target.resolved.served, "claude-haiku-fixture");
+    assert!(target.resolved.fell_back);
+    pins.insert("openai".to_string(), "claude-sonnet-fixture".to_string());
+    let target = block_on(call_target(
+        endpoints,
+        &paths,
+        None,
+        Some(AiProvider::OpenAi),
+        Some(&pins),
+    ))
+    .unwrap();
+    assert_eq!(target.provider, AiProvider::OpenAi);
+    assert_eq!(target.resolved.served, "gpt-6-luna");
+    assert!(!target.resolved.fell_back);
+    pins.insert("openai".to_string(), "gpt-6.2-sol".to_string());
+    store_models(
+        &paths,
+        vec![catalog_model(
+            "claude-sonnet-fixture",
+            Some("sonnet"),
+            "2026-10-01T00:00:00Z",
+        )],
+    );
+    let target = block_on(call_target(endpoints, &paths, None, None, Some(&pins))).unwrap();
+    assert_eq!(target.provider, AiProvider::OpenAi);
+    assert_eq!(target.resolved.served, "gpt-6.2-sol");
+    key_store::clear(&paths.config, AiProvider::Anthropic).unwrap();
+    pins.insert("anthropic".to_string(), "claude-sonnet-fixture".to_string());
+    let target = block_on(call_target(endpoints, &paths, None, None, Some(&pins))).unwrap();
+    assert_eq!(target.provider, AiProvider::OpenAi);
+    assert_eq!(target.resolved.served, "gpt-6.2-sol");
+    assert_no_connection(&server);
+}
+
+#[test]
+fn automatic_generation_does_not_try_another_provider_after_a_sent_request_fails() {
+    let (_root, paths) = keyed_fixture();
+    key_store::save(
+        &paths.config,
+        AiProvider::OpenAi,
+        &ApiKey::new("sk-openai-fixture").unwrap(),
+    )
+    .unwrap();
+    store_models(
+        &paths,
+        vec![catalog_model(
+            "claude-haiku-fixture",
+            Some("haiku"),
+            "2026-10-01T00:00:00Z",
+        )],
+    );
+    claude::store_catalog(
+        &paths.cache,
+        AiProvider::OpenAi,
+        vec![catalog_model("gpt-6-luna", None, "2026-10-01T00:00:00Z")],
+    )
+    .unwrap();
+    let (claude_url, claude_server) = silent_server();
+    let (openai_url, openai_server) = serve(vec![http(
+        400,
+        r#"{"error":{"message":"fixture rejection","type":"invalid_request_error"}}"#,
+    )]);
+    let endpoints = ApiEndpoints {
+        anthropic: &claude_url,
+        openai: &openai_url,
+    };
+    let mut request = generate_request(None);
+    request.preferred_provider = Some(AiProvider::OpenAi);
+    assert!(block_on(generate_tests(endpoints, &paths, &request, &no_progress)).is_err());
+    assert_eq!(openai_server.join().unwrap().len(), 1);
+    assert_no_connection(&claude_server);
 }
 
 // Generating
@@ -776,7 +1200,7 @@ fn request_carries_the_documented_headers_limits_and_schema() {
         r#"{"statements":["assertThat(f(1)).isEqualTo(2);"]}"#,
     )]);
     let result = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -838,7 +1262,7 @@ fn effort_is_omitted_when_the_model_does_not_support_it() {
     store_models(&paths, vec![model]);
     let (base_url, server) = serve(vec![message_reply("end_turn", r#"{"statements":[]}"#)]);
     block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -866,9 +1290,9 @@ fn effort_capability_parses_from_the_api_shape() {
         false,
         None,
     )]);
-    block_on(list_models(&base_url, &paths, true));
+    block_on(list_models(endpoints(&base_url), &paths, true, None));
     server.join().unwrap();
-    let catalog = claude::load_catalog(&paths.cache).unwrap();
+    let catalog = claude::load_catalog(&paths.cache, AiProvider::Anthropic).unwrap();
     assert!(!catalog.effort_low("model-a"));
     assert!(!catalog.effort_low("model-b"));
     assert!(catalog.effort_low("model-c"));
@@ -891,7 +1315,7 @@ fn refusal_is_checked_before_content_and_records_tokens_and_dollars() {
         r#"{"statements":["assertThat(x).isTrue();"]}"#,
     )]);
     let result = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -927,7 +1351,7 @@ fn the_stop_category_is_stored_and_never_changes_the_outcome() {
         );
         let (base_url, server) = serve(vec![refusal_reply(json!({ "category": category }))]);
         let result = block_on(generate_tests(
-            &base_url,
+            endpoints(&base_url),
             &paths,
             &generate_request(None),
             &no_progress,
@@ -982,7 +1406,7 @@ fn max_tokens_maps_to_truncated_and_records_usage() {
     );
     let (base_url, server) = serve(vec![message_reply("max_tokens", r#"{"statements":["#)]);
     let result = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1007,7 +1431,7 @@ fn unreadable_output_is_an_error_that_still_records_usage() {
     );
     let (base_url, server) = serve(vec![message_reply("end_turn", "not json")]);
     let error = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1066,7 +1490,7 @@ fn a_success_body_that_cannot_be_parsed_records_a_zero_token_invalid_entry() {
         );
         let (base_url, server) = serve(vec![response]);
         let error = block_on(generate_tests(
-            &base_url,
+            endpoints(&base_url),
             &paths,
             &generate_request(Some("model-pin")),
             &no_progress,
@@ -1091,7 +1515,7 @@ fn a_success_body_cut_off_mid_read_records_a_zero_token_invalid_entry() {
     );
     let (base_url, server) = serve(vec![CUT_OFF_SUCCESS.to_string()]);
     let error = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1116,7 +1540,7 @@ fn a_response_that_is_not_a_success_records_nothing_even_when_unparseable() {
         );
         let (base_url, server) = serve(vec![http(status_code, "<html>not json</html>")]);
         let error = block_on(generate_tests(
-            &base_url,
+            endpoints(&base_url),
             &paths,
             &generate_request(None),
             &no_progress,
@@ -1204,7 +1628,7 @@ fn the_ledger_is_written_with_usage_fields_and_cached_prices_before_returning() 
     write_price_cache(&paths, "model-a", PRICE_2_10);
     let (base_url, server) = serve(vec![message_reply("end_turn", r#"{"statements":[]}"#)]);
     block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1250,7 +1674,7 @@ fn a_ledger_failure_never_discards_the_result() {
         r#"{"statements":["assertThat(f(1)).isEqualTo(2);"]}"#,
     )]);
     let result = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1276,7 +1700,7 @@ fn a_rejected_model_refreshes_once_and_is_named_without_switching() {
             haiku_catalog(),
         ]);
         let error = block_on(generate_tests(
-            &base_url,
+            endpoints(&base_url),
             &paths,
             &generate_request(Some("model-pin")),
             &no_progress,
@@ -1305,7 +1729,7 @@ fn other_failures_do_not_refresh_and_never_include_the_key() {
     let body = json!({ "error": { "type": "rate_limit_error", "message": SECRET } });
     let (base_url, server) = serve(vec![http(429, &body.to_string())]);
     let error = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1329,7 +1753,7 @@ fn a_pin_that_left_the_list_falls_back_and_reports_it() {
     );
     let (base_url, server) = serve(vec![message_reply("end_turn", r#"{"statements":[]}"#)]);
     let result = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(Some("model-gone")),
         &no_progress,
@@ -1362,7 +1786,7 @@ fn an_ai_call_refreshes_a_stale_catalog_but_not_a_fresh_one() {
         message_reply("end_turn", r#"{"statements":[]}"#),
     ]);
     let result = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1375,7 +1799,7 @@ fn an_ai_call_refreshes_a_stale_catalog_but_not_a_fresh_one() {
 
     let (base_url, server) = serve(vec![message_reply("end_turn", r#"{"statements":[]}"#)]);
     block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1405,7 +1829,7 @@ fn a_failed_stale_refresh_still_serves_from_the_cached_list() {
         message_reply("end_turn", r#"{"statements":[]}"#),
     ]);
     let result = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(Some("model-a")),
         &no_progress,
@@ -1429,7 +1853,7 @@ fn no_default_and_no_pin_asks_the_user_to_choose_without_sending() {
     );
     let (base_url, listener) = silent_server();
     let error = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1447,7 +1871,7 @@ fn a_failed_refresh_with_nothing_to_resolve_reports_its_cause_and_sends_nothing(
         r#"{"error":{"type":"authentication_error","message":"nope"}}"#,
     )]);
     let error = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1461,7 +1885,7 @@ fn a_failed_refresh_with_nothing_to_resolve_reports_its_cause_and_sends_nothing(
     assert!(ledger::read(&paths.data).unwrap().0.is_empty());
 
     let error = block_on(generate_tests(
-        &unreachable_url(),
+        endpoints(&unreachable_url()),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1489,7 +1913,7 @@ fn a_failed_stale_refresh_is_reported_when_the_cached_list_cannot_serve_the_pin(
     .unwrap();
     let (base_url, server) = serve(vec![http(500, "{}")]);
     let error = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(Some("model-gone")),
         &no_progress,
@@ -1508,7 +1932,7 @@ fn a_successful_refresh_with_no_default_still_asks_the_user_to_choose() {
         None,
     )]);
     let error = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &no_progress,
@@ -1574,6 +1998,8 @@ fn outside_messages(body: &Value) -> String {
 fn cache_breakpoint_ends_the_fixed_prompt_and_request_text_follows_it() {
     let request = AiGenerateRequest {
         selected_model_id: None,
+        preferred_provider: None,
+        provider_model_ids: BTreeMap::new(),
         problem_title: "SENTINELTITLE".to_string(),
         problem_content: "SENTINELCONTENT".to_string(),
         entry_point: Some("SENTINELENTRY".to_string()),
@@ -1761,8 +2187,13 @@ fn an_empty_or_oversized_failing_case_sends_nothing() {
     for case in [" \n\t".to_string(), "1".repeat(32_769)] {
         let mut request = generate_request(None);
         request.failing_case = Some(case);
-        let error =
-            block_on(generate_tests(&base_url, &paths, &request, &no_progress)).unwrap_err();
+        let error = block_on(generate_tests(
+            endpoints(&base_url),
+            &paths,
+            &request,
+            &no_progress,
+        ))
+        .unwrap_err();
         assert!(error.contains("failing case"), "{error}");
     }
 
@@ -1787,7 +2218,13 @@ fn a_failing_case_request_returns_statements_and_records_usage() {
     )]);
     let mut request = generate_request(None);
     request.failing_case = Some("1".repeat(32_768));
-    let result = block_on(generate_tests(&base_url, &paths, &request, &no_progress)).unwrap();
+    let result = block_on(generate_tests(
+        endpoints(&base_url),
+        &paths,
+        &request,
+        &no_progress,
+    ))
+    .unwrap();
     let requests = server.join().unwrap();
 
     assert_eq!(result.outcome, "ok");
@@ -2289,7 +2726,7 @@ fn hand_edited_prices_never_produce_an_invalid_cost() {
 #[test]
 fn dtos_serialize_the_exact_camel_case_shapes_with_explicit_nulls() {
     assert_eq!(
-        serde_json::to_value(status(&fixture().1)).unwrap(),
+        serde_json::to_value(status(&fixture().1, None)).unwrap(),
         json!({ "configured": false, "provider": { "id": "anthropic", "displayName": "Claude" } })
     );
     assert_eq!(
@@ -2300,12 +2737,14 @@ fn dtos_serialize_the_exact_camel_case_shapes_with_explicit_nulls() {
         serde_json::to_value(AiModelList {
             models: vec![AiModel {
                 id: "a".to_string(),
+                provider: AiProvider::Anthropic,
                 display_name: "A".to_string(),
                 deprecated: true,
                 superseded: true,
                 pricing: None,
             }],
             default_model_id: None,
+            provider_default_model_ids: BTreeMap::new(),
             fetched_at: None,
             error: None,
         })
@@ -2313,12 +2752,14 @@ fn dtos_serialize_the_exact_camel_case_shapes_with_explicit_nulls() {
         json!({
             "models": [{
                 "id": "a",
+                "provider": "anthropic",
                 "displayName": "A",
                 "deprecated": true,
                 "superseded": true,
                 "pricing": null,
             }],
             "defaultModelId": null,
+            "providerDefaultModelIds": {},
             "fetchedAt": null,
             "error": null,
         })
@@ -2382,9 +2823,35 @@ fn generate_request_deserializes_from_camel_case() {
     }))
     .unwrap();
     assert_eq!(request.selected_model_id, None);
+    assert!(request.provider_model_ids.is_empty());
     assert_eq!(request.entry_point.as_deref(), Some("E"));
     assert_eq!(request.method_headers, ["m"]);
     assert_eq!(request.ps_signatures, ["s"]);
+}
+
+#[test]
+fn generate_request_deserializes_provider_model_preferences() {
+    let request: AiGenerateRequest = serde_json::from_value(json!({
+        "selectedModelId": null,
+        "preferredProvider": "openai",
+        "providerModelIds": {
+            "anthropic": "claude-sonnet-fixture",
+            "openai": "gpt-6.2-sol"
+        },
+        "problemTitle": "T",
+        "problemContent": "C",
+        "methodHeaders": [],
+        "psSignatures": [],
+    }))
+    .unwrap();
+    assert_eq!(request.preferred_provider, Some(AiProvider::OpenAi));
+    assert_eq!(
+        request.provider_model_ids,
+        BTreeMap::from([
+            ("anthropic".to_string(), "claude-sonnet-fixture".to_string()),
+            ("openai".to_string(), "gpt-6.2-sol".to_string()),
+        ])
+    );
 }
 
 #[test]
@@ -2393,7 +2860,7 @@ fn empty_names_and_pins_never_reach_the_strict_frontend_shapes() {
     let mut unnamed = api_model("model-a", Some("haiku"), "2026-09-01T00:00:00Z");
     unnamed["display_name"] = json!("");
     let (base_url, server) = serve(vec![models_page(&[unnamed], false, None)]);
-    let list = block_on(list_models(&base_url, &paths, true));
+    let list = block_on(list_models(endpoints(&base_url), &paths, true, None));
     server.join().unwrap();
     assert_eq!(list.models[0].display_name, "model-a");
 
@@ -2402,7 +2869,7 @@ fn empty_names_and_pins_never_reach_the_strict_frontend_shapes() {
         r#"{"model":"","stop_reason":"end_turn","content":[{"type":"text","text":"{\"statements\":[]}"}]}"#,
     )]);
     let result = block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(Some("")),
         &no_progress,
@@ -2520,7 +2987,7 @@ fn a_review_sends_the_cached_prompt_and_the_run_and_returns_the_parsed_review() 
     let (base_url, server) = serve(vec![stream_reply("end_turn", &[&review_json()])]);
     let events = recorder();
     let result = block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &review_request(None),
         &|event| events.lock().unwrap().push(event),
@@ -2631,7 +3098,7 @@ fn a_review_streams_its_thinking_json_fragments_and_usage_then_reads_the_whole_d
     let (base_url, server) = serve(vec![sse_response(&sse_body(&events))]);
     let streamed = std::sync::Mutex::new(Vec::new());
     let result = block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &review_request(None),
         &no_progress,
@@ -2681,7 +3148,7 @@ fn a_review_cut_off_mid_stream_is_an_error_that_still_records_usage() {
     events.truncate(events.len() - 3);
     let (base_url, server) = serve(vec![sse_response(&sse_body(&events))]);
     let error = block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &review_request(None),
         &no_progress,
@@ -2736,7 +3203,7 @@ fn a_refused_or_truncated_review_has_no_review_and_is_recorded() {
         let (_root, paths) = haiku_paths();
         let (base_url, server) = serve(vec![response]);
         let result = block_on(review_code(
-            &base_url,
+            endpoints(&base_url),
             &paths,
             &review_request(None),
             &no_progress,
@@ -2769,7 +3236,7 @@ fn an_unreadable_review_is_an_error_that_still_records_usage() {
         let (base_url, server) = serve(vec![stream_reply("end_turn", &[&text])]);
         let events = recorder();
         let error = block_on(review_code(
-            &base_url,
+            endpoints(&base_url),
             &paths,
             &review_request(None),
             &|event| events.lock().unwrap().push(event),
@@ -2812,7 +3279,7 @@ fn an_empty_or_oversized_review_sends_nothing() {
     ] {
         let events = recorder();
         let error = block_on(review_code(
-            &base_url,
+            endpoints(&base_url),
             &paths,
             &request,
             &|event| events.lock().unwrap().push(event),
@@ -2844,7 +3311,7 @@ fn a_review_at_the_size_limits_is_sent() {
 
     let (base_url, server) = serve(vec![stream_reply("end_turn", &[&review_json()])]);
     let result = block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &request,
         &no_progress,
@@ -2861,7 +3328,7 @@ fn a_review_reports_its_tokens_and_the_cost_the_ledger_computes() {
     write_price_cache(&paths, "model-a", PRICE_2_10);
     let (base_url, server) = serve(vec![stream_reply("end_turn", &[&review_json()])]);
     let result = block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &review_request(None),
         &no_progress,
@@ -2897,7 +3364,7 @@ fn a_review_of_an_unpriced_model_has_no_cost() {
     let (_root, paths) = haiku_paths();
     let (base_url, server) = serve(vec![stream_reply("refusal", &[&review_json()])]);
     let result = block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &review_request(None),
         &no_progress,
@@ -2917,7 +3384,7 @@ fn a_review_resolves_and_falls_back_like_a_generation() {
     let (base_url, server) = serve(vec![stream_reply("end_turn", &[&review_json()])]);
     let events = recorder();
     let result = block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &review_request(Some("model-gone")),
         &|event| events.lock().unwrap().push(event),
@@ -2941,7 +3408,7 @@ fn a_generation_reports_requesting_then_received() {
     let (base_url, server) = serve(vec![message_reply("end_turn", r#"{"statements":[]}"#)]);
     let events = recorder();
     block_on(generate_tests(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &generate_request(None),
         &|event| events.lock().unwrap().push(event),
@@ -2969,7 +3436,7 @@ fn a_failed_call_reports_only_what_happened() {
     let events = recorder();
     let request = generate_request(None);
     block_on(generate_tests(
-        &unreachable_url(),
+        endpoints(&unreachable_url()),
         &paths,
         &request,
         &|event| events.lock().unwrap().push(event),
@@ -2981,7 +3448,7 @@ fn a_failed_call_reports_only_what_happened() {
     let (_root, paths) = haiku_paths();
     let (base_url, server) = serve(vec![http(500, "{}")]);
     block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &review_request(None),
         &|event| events.lock().unwrap().push(event),
@@ -3216,7 +3683,7 @@ fn help_sends_its_own_cached_prompt_without_the_run_and_returns_the_parsed_help(
     let streamed = text_recorder();
     let request = help_request();
     let result = block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &request,
         &no_progress,
@@ -3328,7 +3795,7 @@ fn a_refused_or_unreadable_help_reply_has_neither_answer() {
         stream_reply("end_turn", &[&review_json()]),
     ]);
     let refused = block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &help_request(),
         &no_progress,
@@ -3339,7 +3806,7 @@ fn a_refused_or_unreadable_help_reply_has_neither_answer() {
     assert_eq!((refused.review, refused.help), (None, None));
     // A review document does not read as help.
     let error = block_on(review_code(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &help_request(),
         &no_progress,
@@ -3674,9 +4141,12 @@ fn a_follow_up_streams_the_answer_and_sends_the_review_as_cached_context() {
     let (base_url, server) = serve(vec![stream_reply("end_turn", &deltas)]);
     let texts = text_recorder();
     let request = follow_up_request("model-a");
-    let result = block_on(review_follow_up(&base_url, &paths, &request, &|event| {
-        record_event(&texts, event)
-    }))
+    let result = block_on(review_follow_up(
+        endpoints(&base_url),
+        &paths,
+        &request,
+        &|event| record_event(&texts, event),
+    ))
     .unwrap();
     let requests = server.join().unwrap();
 
@@ -3793,7 +4263,7 @@ fn a_truncated_or_refused_follow_up_keeps_what_streamed_and_is_recorded() {
         let (_root, paths) = haiku_paths();
         let (base_url, server) = serve(vec![response]);
         let result = block_on(review_follow_up(
-            &base_url,
+            endpoints(&base_url),
             &paths,
             &follow_up_request("model-a"),
             &|_| {},
@@ -3837,7 +4307,7 @@ fn a_follow_up_stream_that_fails_after_a_2xx_is_an_error_that_still_records_usag
         let (base_url, server) = serve(vec![response]);
         let texts = text_recorder();
         let error = block_on(review_follow_up(
-            &base_url,
+            endpoints(&base_url),
             &paths,
             &follow_up_request("model-a"),
             &|event| record_event(&texts, event),
@@ -3865,7 +4335,7 @@ fn a_follow_up_rejected_before_streaming_maps_errors_like_a_review() {
     ]);
     let texts = text_recorder();
     let error = block_on(review_follow_up(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &follow_up_request("model-a"),
         &|event| record_event(&texts, event),
@@ -3879,7 +4349,7 @@ fn a_follow_up_rejected_before_streaming_maps_errors_like_a_review() {
 
     let (base_url, server) = serve(vec![http(429, "{}")]);
     let error = block_on(review_follow_up(
-        &base_url,
+        endpoints(&base_url),
         &paths,
         &follow_up_request("model-a"),
         &|event| record_event(&texts, event),
@@ -3964,9 +4434,12 @@ fn an_invalid_or_oversized_follow_up_sends_nothing() {
         (blank_source, "empty"),
     ] {
         let texts = text_recorder();
-        let error = block_on(review_follow_up(&base_url, &paths, &request, &|event| {
-            record_event(&texts, event)
-        }))
+        let error = block_on(review_follow_up(
+            endpoints(&base_url),
+            &paths,
+            &request,
+            &|event| record_event(&texts, event),
+        ))
         .unwrap_err();
         assert!(error.contains(expected), "{error}");
         assert!(texts.lock().unwrap().is_empty());
@@ -3991,7 +4464,13 @@ fn a_follow_up_at_the_limits_is_sent() {
         20
     ];
     let (base_url, server) = serve(vec![stream_reply("end_turn", &["ok"])]);
-    let result = block_on(review_follow_up(&base_url, &paths, &request, &|_| {})).unwrap();
+    let result = block_on(review_follow_up(
+        endpoints(&base_url),
+        &paths,
+        &request,
+        &|_| {},
+    ))
+    .unwrap();
     let requests = server.join().unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(result.outcome, "ok");
@@ -4011,7 +4490,13 @@ fn a_follow_up_falls_back_and_fills_an_empty_earlier_answer() {
     request.review.language = AiResponseLanguage::English;
     request.history[0].answer = " ".to_string();
     let (base_url, server) = serve(vec![stream_reply("end_turn", &["ok"])]);
-    let result = block_on(review_follow_up(&base_url, &paths, &request, &|_| {})).unwrap();
+    let result = block_on(review_follow_up(
+        endpoints(&base_url),
+        &paths,
+        &request,
+        &|_| {},
+    ))
+    .unwrap();
     let requests = server.join().unwrap();
     assert!(result.fell_back);
     assert_eq!(result.served_model, "model-a");
@@ -4243,9 +4728,12 @@ fn a_follow_up_that_asks_for_a_change_returns_a_checked_proposal() {
         &[&input[..20], &input[20..]],
     )]);
     let texts = text_recorder();
-    let result = block_on(review_follow_up(&base_url, &paths, &request, &|event| {
-        record_event(&texts, event)
-    }))
+    let result = block_on(review_follow_up(
+        endpoints(&base_url),
+        &paths,
+        &request,
+        &|event| record_event(&texts, event),
+    ))
     .unwrap();
     let requests = server.join().unwrap();
 
@@ -4361,7 +4849,13 @@ fn a_change_that_cannot_be_offered_becomes_a_note_in_the_answer() {
         let mut request = follow_up_request("model-a");
         request.review.language = language;
         let (base_url, server) = serve(vec![response]);
-        let result = block_on(review_follow_up(&base_url, &paths, &request, &|_| {})).unwrap();
+        let result = block_on(review_follow_up(
+            endpoints(&base_url),
+            &paths,
+            &request,
+            &|_| {},
+        ))
+        .unwrap();
         server.join().unwrap();
         assert_eq!(result.outcome, outcome, "{answer}");
         assert_eq!(result.answer, answer);
@@ -4477,12 +4971,24 @@ fn proposal_summaries_count_toward_the_history_limit() {
         summary: "ss".to_string(),
         outcome: AiCodeProposalOutcome::Pending,
     });
-    let error = block_on(review_follow_up(&base_url, &paths, &request, &|_| {})).unwrap_err();
+    let error = block_on(review_follow_up(
+        endpoints(&base_url),
+        &paths,
+        &request,
+        &|_| {},
+    ))
+    .unwrap_err();
     assert!(error.contains("too long"), "{error}");
 
     let mut long_code = follow_up_request("model-a");
     long_code.current_code = "x".repeat(200_001);
-    let error = block_on(review_follow_up(&base_url, &paths, &long_code, &|_| {})).unwrap_err();
+    let error = block_on(review_follow_up(
+        endpoints(&base_url),
+        &paths,
+        &long_code,
+        &|_| {},
+    ))
+    .unwrap_err();
     assert!(error.contains("200000 characters"), "{error}");
     assert_no_connection(&listener);
 }
@@ -4523,7 +5029,13 @@ fn a_help_follow_up_sends_the_help_as_cached_context_under_its_own_prompt() {
     let (_root, paths) = haiku_paths();
     let (base_url, server) = serve(vec![stream_reply("end_turn", &["Use a map."])]);
     let request = help_follow_up_request();
-    let result = block_on(review_follow_up(&base_url, &paths, &request, &|_| {})).unwrap();
+    let result = block_on(review_follow_up(
+        endpoints(&base_url),
+        &paths,
+        &request,
+        &|_| {},
+    ))
+    .unwrap();
     let requests = server.join().unwrap();
     assert_eq!(result.outcome, "ok");
     assert_eq!(result.answer, "Use a map.");
@@ -4614,7 +5126,13 @@ fn a_follow_up_whose_answer_does_not_match_its_mode_sends_nothing() {
         review_in_help,
         help_without_answer,
     ] {
-        let error = block_on(review_follow_up(&base_url, &paths, &request, &|_| {})).unwrap_err();
+        let error = block_on(review_follow_up(
+            endpoints(&base_url),
+            &paths,
+            &request,
+            &|_| {},
+        ))
+        .unwrap_err();
         assert_eq!(error, "The follow-up request was invalid.");
     }
     assert_no_connection(&listener);

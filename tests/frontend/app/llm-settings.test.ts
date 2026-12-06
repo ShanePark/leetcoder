@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AiKeySaveResult, AiModelList, AiStatus, AiUsageSummary, AiUsageTotals } from '../../../src/backend'
+import type { AiKeySaveResult, AiModelList, AiProviderId, AiStatus, AiUsageSummary, AiUsageTotals } from '../../../src/backend'
+import { AI_TEST_PROVIDER_STORAGE_KEY, readTestModelIds, saveTestModelId } from '../../../src/app/ai-providers'
 import {
   LLM_MODEL_STORAGE_KEY,
   LLM_RESPONSE_LANGUAGE_STORAGE_KEY,
   LlmSettingsController,
   llmUsageBucketStarts,
   readLlmResponseLanguage,
-  readSelectedLlmModel,
   type LlmSettingsBackend,
 } from '../../../src/app/llm-settings-controller'
 import { OverlayController, type LlmSettingsPanel } from '../../../src/app/overlay-controller'
@@ -27,6 +27,10 @@ class FakeElement {
   readonly attributes = new Map<string, string>()
   readonly classes = new Set<string>()
   readonly style: Record<string, string> = {}
+  bounds = { left: 0, right: 400, top: 0, bottom: 40, width: 400, height: 40, x: 0, y: 0 }
+  readonly setPointerCapture = vi.fn()
+  readonly releasePointerCapture = vi.fn()
+  readonly hasPointerCapture = vi.fn(() => true)
   readonly classList = {
     toggle: (name: string, force?: boolean): void => {
       if (force ?? !this.classes.has(name)) this.classes.add(name)
@@ -84,8 +88,16 @@ class FakeElement {
     this.attributes.set(name, value)
   }
 
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null
+  }
+
   focus(): void {
     this.ownerDocument.activeElement = this
+  }
+
+  getBoundingClientRect(): typeof this.bounds {
+    return this.bounds
   }
 
   closest(): FakeElement | null {
@@ -94,6 +106,16 @@ class FakeElement {
 
   contains(node: FakeElement | null): boolean {
     return node === this || this.children.some((child) => child.contains(node))
+  }
+
+  querySelector(selector: string): FakeElement | null {
+    const label = /^select\[aria-label="([^"]+)"\]$/.exec(selector)?.[1]
+    for (const child of this.children) {
+      if (child.tagName === 'select' && child.getAttribute('aria-label') === label) return child
+      const match = child.querySelector(selector)
+      if (match) return match
+    }
+    return null
   }
 
   querySelectorAll(): FakeElement[] {
@@ -214,10 +236,13 @@ const modelList: AiModelList = {
 
 function createBackend() {
   return {
-    aiStatus: vi.fn<() => Promise<AiStatus>>().mockResolvedValue({ configured: false, provider }),
-    aiSaveKey: vi.fn<(apiKey: string) => Promise<AiKeySaveResult>>().mockResolvedValue({ verified: true }),
-    aiClearKey: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-    aiListModels: vi.fn<(refresh: boolean) => Promise<AiModelList>>().mockResolvedValue(modelList),
+    aiStatus: vi.fn<(id?: AiProviderId) => Promise<AiStatus>>().mockImplementation(async (id = 'anthropic') => ({
+      configured: false, provider: id === 'openai' ? { id, displayName: 'OpenAI' } : provider,
+    })),
+    aiSaveKey: vi.fn<(apiKey: string, provider?: AiProviderId) => Promise<AiKeySaveResult>>().mockResolvedValue({ verified: true }),
+    aiClearKey: vi.fn<(provider?: AiProviderId) => Promise<void>>().mockResolvedValue(undefined),
+    aiTestKey: vi.fn<(provider: AiProviderId) => Promise<void>>().mockResolvedValue(undefined),
+    aiListModels: vi.fn<(refresh: boolean, preferredProvider?: AiProviderId) => Promise<AiModelList>>().mockResolvedValue(modelList),
     aiUsage: vi.fn<(bucketStartsMs: number[]) => Promise<AiUsageSummary>>().mockResolvedValue(emptyUsage),
   } satisfies LlmSettingsBackend
 }
@@ -261,12 +286,15 @@ async function activated(backend = createBackend(), storage = new MemoryStorage(
 
 function configuredBackend(): ReturnType<typeof createBackend> {
   const backend = createBackend()
-  backend.aiStatus.mockResolvedValue({ configured: true, provider })
+  backend.aiStatus.mockImplementation(async (id = 'anthropic') => id === 'openai'
+    ? { configured: false, provider: { id, displayName: 'OpenAI' } }
+    : { configured: true, provider })
   return backend
 }
 
-function optionLabels(harness: Harness): string[] {
-  return harness.el('#llm-model-select').children.map((option) => option.textContent)
+function optionLabels(harness: Harness, provider: AiProviderId = 'anthropic'): string[] {
+  return harness.el(provider === 'openai' ? '#llm-model-select-openai' : '#llm-model-select').children.flatMap((option) =>
+    option.tagName === 'optgroup' ? option.children.map((child) => child.textContent) : [option.textContent])
 }
 
 beforeEach(() => {
@@ -344,19 +372,11 @@ describe('settings section switching', () => {
     expect(press('appearance', 'a').preventDefault).not.toHaveBeenCalled()
   })
 
-  it('focuses the key field when opened on the LLM section', async () => {
+  it('focuses the AI navigation tab when opened on the AI section', async () => {
     const { root, overlay } = overlayHarness()
     overlay.openSettingsDialog('llm')
     await Promise.resolve()
-    expect(root.ownerDocument.activeElement).toBe(root.querySelector('#llm-api-key'))
-  })
-
-  it('focuses Replace when opened on the LLM section with the key field hidden', async () => {
-    const { root, overlay } = overlayHarness()
-    root.querySelector('#llm-key-entry').hidden = true
-    overlay.openSettingsDialog('llm')
-    await Promise.resolve()
-    expect(root.ownerDocument.activeElement).toBe(root.querySelector('#llm-replace-key'))
+    expect(root.ownerDocument.activeElement).toBe(root.querySelector('#settings-llm-nav'))
   })
 
   it('activates the tab only on the transition to visible', () => {
@@ -376,7 +396,7 @@ describe('settings section switching', () => {
     expect(panel.activate).toHaveBeenCalledTimes(2)
 
     overlay.closeSettingsDialog()
-    expect(panel.dialogClosed).toHaveBeenCalledOnce()
+    expect(panel.dialogClosed).toHaveBeenCalledTimes(2)
     overlay.openSettingsDialog('llm')
     expect(panel.activate).toHaveBeenCalledTimes(3)
   })
@@ -404,6 +424,106 @@ describe('settings section switching', () => {
     const { panel, overlay } = overlayHarness()
     overlay.dispose()
     expect(panel.dispose).toHaveBeenCalledOnce()
+  })
+})
+
+describe('AI settings navigation', () => {
+  function selectedTab(harness: Harness): string[] {
+    return ['settings', 'usage'].filter((tab) => harness.el(`#llm-${tab}-tab`).getAttribute('aria-selected') === 'true')
+  }
+
+  it('opens Settings by default and switches locally between Settings and Usage', async () => {
+    const harness = await activated()
+    const { el, backend } = harness
+    expect(selectedTab(harness)).toEqual(['settings'])
+    expect(el('#llm-settings-content').hidden).toBe(false)
+    expect(el('#llm-usage-content').hidden).toBe(true)
+    expect(el('#llm-ai-preferences').hidden).toBe(false)
+    expect(el('#llm-key-management').hidden).toBe(true)
+    const usageRequests = backend.aiUsage.mock.calls.length
+
+    el('#llm-usage-tab').dispatch('click')
+    expect(selectedTab(harness)).toEqual(['usage'])
+    expect(el('#llm-settings-content').hidden).toBe(true)
+    expect(el('#llm-usage-content').hidden).toBe(false)
+    el('#llm-settings-tab').dispatch('click')
+    expect(selectedTab(harness)).toEqual(['settings'])
+    expect(el('#llm-ai-preferences').hidden).toBe(false)
+    expect(backend.aiUsage).toHaveBeenCalledTimes(usageRequests)
+  })
+
+  it('moves between AI tabs with arrow keys, Home and End while updating keyboard focus', async () => {
+    const harness = await activated()
+    const { el, root } = harness
+    const press = (tab: string, key: string) => el(`#llm-${tab}-tab`).dispatch('keydown', { key })
+
+    expect(press('settings', 'ArrowRight').preventDefault).toHaveBeenCalledOnce()
+    expect(selectedTab(harness)).toEqual(['usage'])
+    expect(root.ownerDocument.activeElement).toBe(el('#llm-usage-tab'))
+    expect(el('#llm-usage-tab').tabIndex).toBe(0)
+    expect(el('#llm-settings-tab').tabIndex).toBe(-1)
+    press('usage', 'ArrowLeft')
+    expect(selectedTab(harness)).toEqual(['settings'])
+    expect(root.ownerDocument.activeElement).toBe(el('#llm-settings-tab'))
+    press('settings', 'End')
+    expect(selectedTab(harness)).toEqual(['usage'])
+    press('usage', 'Home')
+    expect(selectedTab(harness)).toEqual(['settings'])
+    expect(press('settings', 'a').preventDefault).not.toHaveBeenCalled()
+  })
+
+  it.each(['back', 'escape'])('returns from API Keys with %s and clears typed keys', async (action) => {
+    const { el, root, controller, backend } = await activated()
+    el('#llm-manage-keys').dispatch('click')
+    expect(el('#llm-ai-preferences').hidden).toBe(true)
+    expect(el('#llm-key-management').hidden).toBe(false)
+    expect(root.ownerDocument.activeElement).toBe(el('#llm-back-to-preferences'))
+    el('#llm-connect-key').dispatch('click')
+    el('#llm-api-key').value = 'typed-claude'
+    el('#llm-connect-key-openai').dispatch('click')
+    el('#llm-api-key-openai').value = 'typed-openai'
+    el('#llm-toggle-key-openai').dispatch('click')
+
+    if (action === 'back') el('#llm-back-to-preferences').dispatch('click')
+    else expect(controller.handleEscape()).toBe(true)
+
+    expect(el('#llm-ai-preferences').hidden).toBe(false)
+    expect(el('#llm-key-management').hidden).toBe(true)
+    expect(el('#llm-api-key').value).toBe('')
+    expect(el('#llm-api-key-openai').value).toBe('')
+    expect((el('#llm-api-key-openai') as unknown as { type: string }).type).toBe('password')
+    expect(root.ownerDocument.activeElement).toBe(el('#llm-manage-keys'))
+    expect(controller.handleEscape()).toBe(false)
+    expect(backend.aiSaveKey).not.toHaveBeenCalled()
+  })
+
+  it('closes key removal confirmation before leaving API Keys with Escape', async () => {
+    const { el, controller } = await activated(configuredBackend())
+    el('#llm-manage-keys').dispatch('click')
+    el('#llm-clear-key').dispatch('click')
+    expect(controller.handleEscape()).toBe(true)
+    expect(el('#clear-llm-key-dialog').hidden).toBe(true)
+    expect(el('#llm-key-management').hidden).toBe(false)
+    expect(controller.handleEscape()).toBe(true)
+    expect(el('#llm-key-management').hidden).toBe(true)
+    expect(el('#llm-ai-preferences').hidden).toBe(false)
+  })
+
+  it('resets nested key management when closing while retaining the selected AI tab', async () => {
+    const harness = await activated()
+    const { el, controller } = harness
+    el('#llm-manage-keys').dispatch('click')
+    el('#llm-connect-key').dispatch('click')
+    el('#llm-api-key').value = 'unfinished-key'
+    el('#llm-usage-tab').dispatch('click')
+    expect(el('#llm-api-key').value).toBe('')
+    expect(el('#llm-key-management').hidden).toBe(true)
+    controller.dialogClosed()
+    expect(selectedTab(harness)).toEqual(['usage'])
+    expect(el('#llm-api-key').value).toBe('')
+    el('#llm-settings-tab').dispatch('click')
+    expect(el('#llm-ai-preferences').hidden).toBe(false)
+    expect(el('#llm-key-management').hidden).toBe(true)
   })
 })
 
@@ -449,6 +569,27 @@ describe('shell markup', () => {
     expect([...select.matchAll(/value="([^"]*)"/g)].map((match) => match[1])).toEqual(['english', 'korean'])
     expect(select).toContain('lang="ko"')
   })
+
+  it('offers compact provider model rows with drag handles', () => {
+    const markup = shellMarkup()
+    const generation = markup.slice(markup.indexOf('id="llm-model-title"'), markup.indexOf('id="llm-language-title"'))
+    expect(generation).toContain('data-llm-priority-handle="anthropic"')
+    expect(generation).toContain('data-llm-priority-handle="openai"')
+    expect(generation).not.toContain('data-llm-priority-move=')
+    expect(generation).not.toContain('draggable="true"')
+    expect(generation).not.toContain('Choose a default model for each connected provider.')
+    expect(generation).not.toContain('Provider order</h5>')
+    expect(generation).not.toContain('Drag to reorder.')
+  })
+
+  it('starts with AI Settings visible and Usage and API Keys nested views hidden', () => {
+    const markup = shellMarkup()
+    expect(/<button id="llm-settings-tab"[^>]*>/.exec(markup)?.[0]).toContain('aria-selected="true"')
+    expect(/<button id="llm-usage-tab"[^>]*>/.exec(markup)?.[0]).toContain('aria-selected="false"')
+    expect(/<div id="llm-settings-content"[^>]*>/.exec(markup)?.[0]).not.toContain('hidden')
+    expect(/<div id="llm-usage-content"[^>]*>/.exec(markup)?.[0]).toContain('hidden')
+    expect(/<section id="llm-key-management"[^>]*>/.exec(markup)?.[0]).toContain('hidden')
+  })
 })
 
 describe('LLM review language', () => {
@@ -481,7 +622,8 @@ describe('LLM review language', () => {
 
 describe('LLM key entry', () => {
   it('saves once on Enter and blocks the form submission', async () => {
-    const { input, backend } = await activated()
+    const { input, backend, el } = await activated()
+    el('#llm-connect-key').dispatch('click')
     input.value = '  typed-key  '
 
     const enter = input.dispatch('keydown', { key: 'Enter' })
@@ -490,11 +632,12 @@ describe('LLM key entry', () => {
     await settle()
 
     expect(backend.aiSaveKey).toHaveBeenCalledOnce()
-    expect(backend.aiSaveKey).toHaveBeenCalledWith('typed-key')
+    expect(backend.aiSaveKey).toHaveBeenCalledWith('typed-key', 'anthropic')
   })
 
   it('ignores other keys and reports an empty field without calling the backend', async () => {
     const { input, backend, el } = await activated()
+    el('#llm-connect-key').dispatch('click')
     input.value = 'partial'
     expect(input.dispatch('keydown', { key: 'a' }).preventDefault).not.toHaveBeenCalled()
     input.value = '   '
@@ -508,7 +651,9 @@ describe('LLM key entry', () => {
   it('clears the input, loads models, and renders no key value after saving', async () => {
     const secret = 'sk-very-secret-value'
     const { input, backend, el, root, storage } = await activated()
+    el('#llm-manage-keys').dispatch('click')
     expect(el('#llm-key-status').textContent).toBe('No key saved')
+    el('#llm-connect-key').dispatch('click')
     input.value = secret
 
     el('#llm-save-key').dispatch('click')
@@ -523,16 +668,166 @@ describe('LLM key entry', () => {
     expect(el('#llm-clear-key').hidden).toBe(false)
     expect(el('#llm-replace-key').hidden).toBe(false)
     expect(el('#llm-key-entry').hidden).toBe(true)
-    expect(root.ownerDocument.activeElement).toBe(el('#llm-replace-key'))
-    expect(backend.aiListModels).toHaveBeenCalledWith(true)
+    expect(root.ownerDocument.activeElement).toBe(el('#llm-test-key'))
+    expect(backend.aiListModels).toHaveBeenCalledWith(false)
     expect(root.dumpAll()).not.toContain(secret)
     expect(JSON.stringify([...storage.values])).not.toContain(secret)
+  })
+
+  it('saves, tests, and removes OpenAI without changing the connected Claude key', async () => {
+    const backend = configuredBackend()
+    const openAiModel = {
+      id: 'gpt-5.4-mini',
+      displayName: 'GPT-5.4 Mini',
+      provider: 'openai' as const,
+      deprecated: false,
+      superseded: false,
+      pricing: null,
+    }
+    const harness = await activated(backend)
+    const { el } = harness
+    expect(el('[data-llm-priority-provider="openai"]').hidden).toBe(true)
+    backend.aiListModels.mockResolvedValue({ ...modelList, models: [...modelList.models, openAiModel] })
+    expect(el('#llm-connect-key-openai').hidden).toBe(false)
+    el('#llm-connect-key-openai').dispatch('click')
+    el('#llm-api-key-openai').value = 'openai-fixture'
+    el('#llm-save-key-openai').dispatch('click')
+    await settle()
+
+    expect(backend.aiSaveKey).toHaveBeenCalledWith('openai-fixture', 'openai')
+    expect(optionLabels(harness, 'openai')).toContain('GPT-5.4 Mini')
+    expect(optionLabels(harness)).not.toContain('GPT-5.4 Mini')
+    expect(optionLabels(harness)).toContain('Opus Name')
+    expect(el('#llm-key-status-openai').textContent).toBe('Key saved')
+    expect(el('#llm-provider-priority').hidden).toBe(false)
+    el('#llm-test-key-openai').dispatch('click')
+    await settle()
+    expect(backend.aiTestKey).toHaveBeenCalledWith('openai')
+    expect(el('#llm-key-message-openai').textContent).toContain('Connection verified')
+
+    backend.aiListModels.mockResolvedValue(modelList)
+    el('#llm-clear-key-openai').dispatch('click')
+    expect(el('#clear-llm-key-title').textContent).toBe('Remove OpenAI API key?')
+    el('#clear-llm-key-form').dispatch('submit')
+    await settle()
+    expect(backend.aiClearKey).toHaveBeenCalledWith('openai')
+    expect(el('#llm-key-status').textContent).toBe('Key saved')
+    expect(optionLabels(harness)).not.toContain('GPT-5.4 Mini')
+    expect(optionLabels(harness)).toContain('Opus Name')
+    expect(el('[data-llm-priority-provider="openai"]').hidden).toBe(true)
+  })
+
+  it('persists provider order without changing each provider model or refreshing the catalog', async () => {
+    const backend = createBackend()
+    backend.aiStatus.mockImplementation(async (id = 'anthropic') => ({
+      configured: true, provider: id === 'openai' ? { id, displayName: 'OpenAI' } : provider,
+    }))
+    const openAiModel = {
+      id: 'gpt-6-luna', displayName: 'GPT-6 Luna', provider: 'openai' as const,
+      deprecated: false, superseded: false, pricing: null,
+    }
+    backend.aiListModels.mockImplementation(async (_refresh, preferred) => ({
+      ...modelList,
+      models: [...modelList.models, openAiModel],
+      defaultModelId: preferred === 'openai' ? openAiModel.id : modelList.defaultModelId,
+      providerDefaultModelIds: { anthropic: 'model-haiku', openai: openAiModel.id },
+    }))
+    const harness = await activated(backend)
+    const { el, storage } = harness
+    const claude = el('[data-llm-priority-provider="anthropic"]')
+    const openai = el('[data-llm-priority-provider="openai"]')
+    const list = el('#llm-provider-priority-list')
+    const handle = el('[data-llm-priority-handle="openai"]')
+    claude.bounds = { ...claude.bounds, top: 100, bottom: 140, y: 100 }
+    openai.bounds = { ...openai.bounds, top: 150, bottom: 190, y: 150 }
+
+    expect(list.children).toEqual([claude, openai])
+    el('#llm-model-select').value = 'model-opus'
+    el('#llm-model-select').dispatch('change')
+    el('#llm-model-select-openai').value = openAiModel.id
+    el('#llm-model-select-openai').dispatch('change')
+    const listRequests = backend.aiListModels.mock.calls.length
+    expect(handle.dispatch('pointerdown', { pointerId: 1, button: 0, clientX: 20, clientY: 170 }).preventDefault).toHaveBeenCalledOnce()
+    expect(handle.setPointerCapture).toHaveBeenCalledWith(1)
+    handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 120 })
+    expect(claude.dataset.dropTarget).toBe('true')
+    handle.dispatch('pointerup', { pointerId: 1, clientX: 20, clientY: 120 })
+    await settle()
+
+    expect(list.children).toEqual([openai, claude])
+    expect(openai.dataset.dragging).toBeUndefined()
+    expect(claude.dataset.dropTarget).toBeUndefined()
+    expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBe('openai')
+    expect(backend.aiListModels).toHaveBeenCalledTimes(listRequests)
+    expect(optionLabels(harness)[0]).toBe('Automatic: Haiku Name')
+    expect(optionLabels(harness, 'openai')[0]).toBe('Automatic: GPT-6 Luna')
+    expect(el('#llm-model-select').value).toBe('model-opus')
+    expect(el('#llm-model-select-openai').value).toBe(openAiModel.id)
+    expect(readTestModelIds(storage as unknown as Storage)).toEqual({ anthropic: 'model-opus', openai: openAiModel.id })
+
+    const reopened = await activated(backend, storage)
+    expect(reopened.el('#llm-provider-priority-list').dataset.firstProvider).toBe('openai')
+    openai.bounds = { ...openai.bounds, top: 100, bottom: 140, y: 100 }
+    claude.bounds = { ...claude.bounds, top: 150, bottom: 190, y: 150 }
+    handle.dispatch('pointerdown', { pointerId: 2, button: 0, clientX: 20, clientY: 120 })
+    handle.dispatch('pointermove', { pointerId: 2, clientX: 20, clientY: 170 })
+    handle.dispatch('pointerup', { pointerId: 2, clientX: 20, clientY: 170 })
+    await settle()
+    expect(list.children).toEqual([claude, openai])
+    expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBe('anthropic')
+    expect(optionLabels(harness)[0]).toBe('Automatic: Haiku Name')
+    expect(readTestModelIds(storage as unknown as Storage)).toEqual({ anthropic: 'model-opus', openai: openAiModel.id })
+    expect(backend.aiListModels).toHaveBeenCalledTimes(listRequests + 1)
+  })
+
+  it.each(['pointercancel', 'lostpointercapture', 'outside', 'other pointer'])(
+    'keeps the provider order when a drag ends with %s', async (ending) => {
+      const backend = createBackend()
+      backend.aiStatus.mockImplementation(async (id = 'anthropic') => ({
+        configured: true, provider: { id, displayName: id === 'openai' ? 'OpenAI' : 'Claude' },
+      }))
+      const { el, storage } = await activated(backend)
+      const claude = el('[data-llm-priority-provider="anthropic"]')
+      const openai = el('[data-llm-priority-provider="openai"]')
+      const handle = el('[data-llm-priority-handle="openai"]')
+      claude.bounds = { ...claude.bounds, top: 100, bottom: 140, y: 100 }
+      handle.dispatch('pointerdown', { pointerId: 1, button: 0, clientX: 20, clientY: 170 })
+      handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 120 })
+      if (ending === 'outside') {
+        handle.dispatch('pointerup', { pointerId: 1, clientX: 500, clientY: 120 })
+      } else if (ending === 'other pointer') {
+        handle.dispatch('pointerup', { pointerId: 2, clientX: 20, clientY: 120 })
+        expect(openai.dataset.dragging).toBe('true')
+        handle.dispatch('pointercancel', { pointerId: 1 })
+      } else {
+        handle.dispatch(ending, { pointerId: 1 })
+      }
+      expect(el('#llm-provider-priority-list').children).toEqual([claude, openai])
+      expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBeNull()
+      expect(openai.dataset.dragging).toBeUndefined()
+      expect(claude.dataset.dropTarget).toBeUndefined()
+    },
+  )
+
+  it('starts priority dragging only from a handle with the main pointer button', async () => {
+    const backend = createBackend()
+    backend.aiStatus.mockImplementation(async (id = 'anthropic') => ({ configured: true, provider: { id, displayName: id } }))
+    const { el, storage } = await activated(backend)
+    const row = el('[data-llm-priority-provider="openai"]')
+    const handle = el('[data-llm-priority-handle="openai"]')
+    row.dispatch('pointerdown', { pointerId: 1, button: 0, clientX: 20, clientY: 20 })
+    handle.dispatch('pointerdown', { pointerId: 1, button: 2, clientX: 20, clientY: 20 })
+    el('#llm-model-select-openai').dispatch('pointerdown', { pointerId: 1, button: 0 })
+    expect(handle.setPointerCapture).not.toHaveBeenCalled()
+    expect(row.dataset.dragging).toBeUndefined()
+    expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBeNull()
   })
 
   it('says when a saved key could not be verified', async () => {
     const backend = createBackend()
     backend.aiSaveKey.mockResolvedValue({ verified: false })
     const { input, el } = await activated(backend)
+    el('#llm-connect-key').dispatch('click')
     input.value = 'key'
     el('#llm-save-key').dispatch('click')
     await settle()
@@ -547,6 +842,7 @@ describe('LLM key entry', () => {
     const backend = createBackend()
     backend.aiSaveKey.mockRejectedValue(new Error('The provider rejected this key (401).'))
     const { input, el } = await activated(backend)
+    el('#llm-connect-key').dispatch('click')
     input.value = 'bad-key'
     el('#llm-save-key').dispatch('click')
     await settle()
@@ -583,6 +879,7 @@ describe('LLM key entry', () => {
 
   it('hides the key field behind Replace once a key is saved', async () => {
     const { el, input, root } = await activated(configuredBackend())
+    el('#llm-manage-keys').dispatch('click')
     const entry = el('#llm-key-entry')
     const replace = el('#llm-replace-key')
     expect(entry.hidden).toBe(true)
@@ -623,30 +920,20 @@ describe('LLM key entry', () => {
     expect(entry.hidden).toBe(true)
   })
 
-  it('keeps the key field up with no saved key and when the status is unknown', async () => {
+  it('offers Connect with no saved key and when the status is unknown', async () => {
     const { el } = await activated()
-    expect(el('#llm-key-entry').hidden).toBe(false)
+    expect(el('#llm-key-entry').hidden).toBe(true)
+    expect(el('#llm-connect-key').hidden).toBe(false)
     expect(el('#llm-replace-key').hidden).toBe(true)
+    el('#llm-connect-key').dispatch('click')
+    expect(el('#llm-key-entry').hidden).toBe(false)
+    el('#llm-cancel-replace-key').dispatch('click')
+    expect(el('#llm-key-entry').hidden).toBe(true)
 
     const backend = createBackend()
     backend.aiStatus.mockRejectedValue(new Error('disk error'))
     const failed = await activated(backend)
-    expect(failed.el('#llm-key-entry').hidden).toBe(false)
-  })
-
-  it('moves focus off the key field when the status finds a saved key', async () => {
-    const backend = configuredBackend()
-    const status = deferred<AiStatus>()
-    backend.aiStatus.mockReturnValueOnce(status.promise)
-    const { input, el, root, controller } = createHarness(backend)
-    controller.activate()
-    input.focus()
-
-    status.resolve({ configured: true, provider })
-    await settle()
-
-    expect(el('#llm-key-entry').hidden).toBe(true)
-    expect(root.ownerDocument.activeElement).toBe(el('#llm-replace-key'))
+    expect(failed.el('#llm-connect-key').hidden).toBe(false)
   })
 
   it('reports a failed status request', async () => {
@@ -661,6 +948,7 @@ describe('LLM key entry', () => {
 
   it('drops a typed key and transient message when the dialog closes', async () => {
     const { input, el, controller } = await activated()
+    el('#llm-connect-key').dispatch('click')
     input.value = ''
     el('#llm-save-key').dispatch('click')
     input.value = 'half-typed'
@@ -680,6 +968,7 @@ describe('LLM key removal', () => {
     const harness = await activated(backend, storage)
     const { el } = harness
     const dialog = el('#clear-llm-key-dialog')
+    el('#llm-manage-keys').dispatch('click')
 
     el('#llm-clear-key').dispatch('click')
     await Promise.resolve()
@@ -696,11 +985,11 @@ describe('LLM key removal', () => {
     expect(el('#llm-key-status').textContent).toBe('No key saved')
     expect(el('#llm-clear-key').hidden).toBe(true)
     expect(el('#llm-model-select').disabled).toBe(true)
-    expect(el('#llm-model-notes').text()).toContain('Add a key to load models.')
-    expect(optionLabels(harness)).toEqual(['Default (newest Haiku)', 'model-opus'])
-    expect(storage.getItem(LLM_MODEL_STORAGE_KEY)).toBe('model-opus')
-    expect(el('#llm-key-entry').hidden).toBe(false)
-    expect(harness.root.ownerDocument.activeElement).toBe(harness.input)
+    expect(el('#llm-model-notes').text()).toContain('Connect a provider to choose a model.')
+    expect(optionLabels(harness)).toEqual(['Automatic', 'model-opus (key removed)'])
+    expect(readTestModelIds(storage as unknown as Storage).anthropic).toBe('model-opus')
+    expect(el('#llm-key-entry').hidden).toBe(true)
+    expect(harness.root.ownerDocument.activeElement).toBe(el('#llm-connect-key'))
   })
 
   it('cancels from the button, the backdrop, and Escape', async () => {
@@ -708,6 +997,7 @@ describe('LLM key removal', () => {
     const { el, controller, root } = await activated(backend)
     const dialog = el('#clear-llm-key-dialog')
     const remove = el('#llm-clear-key')
+    el('#llm-manage-keys').dispatch('click')
 
     remove.dispatch('click')
     el('#cancel-clear-llm-key').dispatch('click')
@@ -721,6 +1011,7 @@ describe('LLM key removal', () => {
     remove.dispatch('click')
     expect(controller.handleEscape()).toBe(true)
     expect(dialog.hidden).toBe(true)
+    expect(controller.handleEscape()).toBe(true)
     expect(controller.handleEscape()).toBe(false)
 
     await settle()
@@ -731,7 +1022,9 @@ describe('LLM key removal', () => {
     const backend = configuredBackend()
     backend.aiClearKey.mockRejectedValue(new Error('read-only file'))
     const harness = await activated(backend)
+    harness.el('#llm-manage-keys').dispatch('click')
     harness.el('#llm-clear-key').dispatch('click')
+    await settle()
     harness.el('#clear-llm-key-form').dispatch('submit')
     await settle()
 
@@ -766,9 +1059,10 @@ describe('LLM stale responses and re-renders', () => {
   it('ignores an older status response after a save', async () => {
     const backend = createBackend()
     const status = deferred<AiStatus>()
+    const { input, el, controller } = await activated(backend)
+    el('#llm-connect-key').dispatch('click')
     backend.aiStatus.mockReturnValueOnce(status.promise)
-    const { input, el, controller } = createHarness(backend)
-    controller.activate()
+    void controller.activate()
     input.value = 'key'
     el('#llm-save-key').dispatch('click')
     await settle()
@@ -793,8 +1087,8 @@ describe('LLM stale responses and re-renders', () => {
     list.resolve(modelList)
     await settle()
 
-    expect(optionLabels(harness)).toEqual(['Default (newest Haiku)'])
-    expect(harness.el('#llm-model-notes').text()).toContain('Add a key to load models.')
+    expect(optionLabels(harness)).toEqual(['Automatic'])
+    expect(harness.el('#llm-model-notes').text()).toContain('Connect a provider to choose a model.')
   })
 
   it('ignores an older usage response', async () => {
@@ -856,7 +1150,7 @@ describe('LLM stale responses and re-renders', () => {
 
     expect(root.querySelector('#llm-api-key')).toBe(input)
     expect(input.value).toBe('half-typed')
-    expect(backend.aiStatus).toHaveBeenCalledOnce()
+    expect(backend.aiStatus).toHaveBeenCalledTimes(2)
     expect(backend.aiListModels).toHaveBeenCalledOnce()
     expect(backend.aiUsage).toHaveBeenCalledOnce()
   })
@@ -869,6 +1163,7 @@ describe('LLM key visibility', () => {
 
   it('toggles the typed key between masked and plain text', async () => {
     const harness = await activated()
+    harness.el('#llm-connect-key').dispatch('click')
     const toggle = harness.el('#llm-toggle-key')
     expect(inputType(harness)).toBe('password')
     expect(toggleIcon(harness)).toBe('eye')
@@ -891,6 +1186,7 @@ describe('LLM key visibility', () => {
 
   it('masks again after a successful save', async () => {
     const harness = await activated()
+    harness.el('#llm-connect-key').dispatch('click')
     harness.el('#llm-toggle-key').dispatch('click')
     harness.input.value = 'typed-key'
 
@@ -901,10 +1197,11 @@ describe('LLM key visibility', () => {
     expect(inputType(harness)).toBe('password')
   })
 
-  it('stays revealed after a failed save so the key can be corrected', async () => {
+  it('masks the key after a failed save while keeping it editable', async () => {
     const backend = createBackend()
     backend.aiSaveKey.mockRejectedValueOnce(new Error('The API key was rejected.'))
     const harness = await activated(backend)
+    harness.el('#llm-connect-key').dispatch('click')
     harness.el('#llm-toggle-key').dispatch('click')
     harness.input.value = 'typed-key'
 
@@ -912,11 +1209,12 @@ describe('LLM key visibility', () => {
     await settle()
 
     expect(harness.input.value).toBe('typed-key')
-    expect(inputType(harness)).toBe('text')
+    expect(inputType(harness)).toBe('password')
   })
 
   it('masks again when the dialog closes', async () => {
     const harness = await activated()
+    harness.el('#llm-connect-key').dispatch('click')
     harness.el('#llm-toggle-key').dispatch('click')
 
     harness.controller.dialogClosed()
@@ -926,6 +1224,50 @@ describe('LLM key visibility', () => {
 })
 
 describe('LLM model selection', () => {
+  it('shows only the connected provider and preserves its model across disconnect and reconnect', async () => {
+    const backend = createBackend()
+    backend.aiStatus.mockImplementation(async (id = 'anthropic') => ({
+      configured: id === 'openai', provider: { id, displayName: id === 'openai' ? 'OpenAI' : 'Claude' },
+    }))
+    const current = {
+      id: 'gpt-current', displayName: 'Current model', provider: 'openai' as const,
+      deprecated: false, superseded: false, pricing: null,
+    }
+    const older = { ...current, id: 'gpt-older', displayName: 'Older model', superseded: true }
+    backend.aiListModels.mockResolvedValue({
+      ...modelList, models: [current, older], defaultModelId: current.id,
+      providerDefaultModelIds: { openai: current.id },
+    })
+    const storage = new MemoryStorage()
+    saveTestModelId(storage as unknown as Storage, 'openai', older.id)
+    saveTestModelId(storage as unknown as Storage, 'anthropic', 'model-opus')
+    const harness = await activated(backend, storage)
+    const { el } = harness
+    expect(el('[data-llm-priority-provider="anthropic"]').hidden).toBe(true)
+    expect(el('[data-llm-priority-provider="openai"]').hidden).toBe(false)
+    const handle = el('[data-llm-priority-handle="openai"]')
+    handle.dispatch('pointerdown', { pointerId: 1, button: 0, clientX: 20, clientY: 20 })
+    handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 120 })
+    handle.dispatch('pointerup', { pointerId: 1, clientX: 20, clientY: 120 })
+    expect(handle.setPointerCapture).not.toHaveBeenCalled()
+    expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBeNull()
+    expect(optionLabels(harness, 'openai')).toEqual(['Automatic: Current model', 'Current model', 'Older model'])
+    expect(el('#llm-model-select-openai').value).toBe(older.id)
+
+    el('#llm-clear-key-openai').dispatch('click')
+    el('#clear-llm-key-form').dispatch('submit')
+    await settle()
+    expect(readTestModelIds(storage as unknown as Storage)).toEqual({ anthropic: 'model-opus', openai: older.id })
+    expect(el('#llm-provider-priority').hidden).toBe(true)
+
+    const reopened = await activated(backend, storage)
+    expect(reopened.el('#llm-model-select-openai').value).toBe(older.id)
+    reopened.el('#llm-model-select-openai').value = ''
+    reopened.el('#llm-model-select-openai').dispatch('change')
+    expect(readTestModelIds(storage as unknown as Storage)).toEqual({ anthropic: 'model-opus' })
+    expect(optionLabels(reopened, 'openai')).not.toContain('Older model')
+  })
+
   it('needs a key before it requests or enables anything', async () => {
     const storage = new MemoryStorage()
     storage.setItem(LLM_MODEL_STORAGE_KEY, 'model-opus')
@@ -934,7 +1276,7 @@ describe('LLM model selection', () => {
     expect(harness.backend.aiListModels).not.toHaveBeenCalled()
     expect(harness.el('#llm-model-select').disabled).toBe(true)
     expect(harness.el('#llm-refresh-models').disabled).toBe(true)
-    expect(harness.el('#llm-model-notes').text()).toBe('Add a key to load models.')
+    expect(harness.el('#llm-model-notes').text()).toBe('Connect a provider to choose a model.')
     expect(harness.el('#llm-model-select').value).toBe('model-opus')
 
     harness.el('#llm-refresh-models').dispatch('click')
@@ -946,7 +1288,7 @@ describe('LLM model selection', () => {
     const harness = await activated(configuredBackend())
 
     expect(optionLabels(harness)).toEqual([
-      'Default (newest Haiku): Haiku Name',
+      'Automatic: Haiku Name',
       'Opus Name',
       'Haiku Name',
       'Old Name (deprecated)',
@@ -971,7 +1313,7 @@ describe('LLM model selection', () => {
     const select = harness.el('#llm-model-select')
     expect(optionLabels(harness)).not.toContain('Older Name')
 
-    storage.setItem(LLM_MODEL_STORAGE_KEY, 'model-older')
+    saveTestModelId(storage as unknown as Storage, 'anthropic', 'model-older')
     select.value = 'model-older'
     select.dispatch('change')
 
@@ -992,14 +1334,12 @@ describe('LLM model selection', () => {
 
     select.value = 'model-opus'
     select.dispatch('change')
-    expect(storage.getItem(LLM_MODEL_STORAGE_KEY)).toBe('model-opus')
-    expect(readSelectedLlmModel(storage as unknown as Storage)).toBe('model-opus')
+    expect(readTestModelIds(storage as unknown as Storage).anthropic).toBe('model-opus')
     expect(harness.el('#llm-model-notes').text()).toBe('')
 
     select.value = ''
     select.dispatch('change')
-    expect(storage.getItem(LLM_MODEL_STORAGE_KEY)).toBeNull()
-    expect(readSelectedLlmModel(storage as unknown as Storage)).toBeNull()
+    expect(readTestModelIds(storage as unknown as Storage).anthropic).toBeUndefined()
     expect(harness.el('#llm-model-notes').text()).toBe('')
   })
 
@@ -1011,7 +1351,7 @@ describe('LLM model selection', () => {
     expect(optionLabels(harness)).toContain('model-gone (no longer listed)')
     expect(harness.el('#llm-model-select').value).toBe('model-gone')
     expect(harness.el('#llm-model-notes').text()).toContain('model-gone is no longer in the model list.')
-    expect(storage.getItem(LLM_MODEL_STORAGE_KEY)).toBe('model-gone')
+    expect(readTestModelIds(storage as unknown as Storage).anthropic).toBe('model-gone')
   })
 
   it('does not call a pin unlisted while the list is empty', async () => {
@@ -1026,7 +1366,7 @@ describe('LLM model selection', () => {
     })
     const harness = await activated(backend, storage)
 
-    expect(optionLabels(harness)).toEqual(['Default (newest Haiku)', 'model-opus'])
+    expect(optionLabels(harness)).toEqual(['Automatic', 'model-opus'])
     expect(harness.el('#llm-model-select').value).toBe('model-opus')
     expect(harness.el('#llm-model-notes').text()).toBe('Could not load the model list: provider unavailable')
     expect(harness.el('#llm-refresh-models').textContent).toBe('Retry')
@@ -1039,7 +1379,7 @@ describe('LLM model selection', () => {
 
     expect(optionLabels(harness)).toContain('Opus Name')
     expect(harness.el('#llm-model-notes').text())
-      .toBe('Could not refresh the model list: HTTP 503. Showing the cached list.')
+      .toBe('Could not refresh the model list: HTTP 503. Available models are shown below.')
     expect(harness.el('#llm-refresh-models').textContent).toBe('Retry')
 
     harness.el('#llm-refresh-models').dispatch('click')
@@ -1068,8 +1408,8 @@ describe('LLM model selection', () => {
     backend.aiListModels.mockResolvedValue({ ...modelList, defaultModelId: null })
     const harness = await activated(backend)
 
-    expect(optionLabels(harness)[0]).toBe('Default (newest Haiku)')
-    expect(harness.el('#llm-model-notes').text()).toBe('No Haiku model is available. Choose a model to generate tests.')
+    expect(optionLabels(harness)[0]).toBe('Automatic')
+    expect(harness.el('#llm-model-notes').text()).toBe('No automatic model is available. Choose a model to generate tests.')
   })
 
   it('does not rebuild unchanged options, which would close an open dropdown', async () => {
@@ -1127,7 +1467,7 @@ describe('LLM usage refresh after a generation', () => {
 
     expect(backend.aiUsage).toHaveBeenCalledTimes(2)
     expect(root.querySelector('#llm-usage-body').text()).toContain('3 requests')
-    expect(backend.aiStatus).toHaveBeenCalledOnce()
+    expect(backend.aiStatus).toHaveBeenCalledTimes(2)
     expect(backend.aiListModels).toHaveBeenCalledOnce()
   })
 
@@ -1253,7 +1593,7 @@ describe('LLM usage', () => {
   }
 
   function part(harness: Harness, className: string): FakeElement {
-    const match = harness.el('#llm-usage-body').children.find((child) => child.className === className)
+    const match = harness.el('#llm-usage-body').children.find((child) => child.className.split(' ').includes(className))
     if (!match) {
       throw new Error(`Missing usage part: ${className}`)
     }
@@ -1264,6 +1604,16 @@ describe('LLM usage', () => {
   const pressed = (bar: FakeElement): string | undefined => bar.attributes.get('aria-pressed')
   const modelRows = (harness: Harness): string[] =>
     part(harness, 'llm-usage-models').children.map((row) => row.text())
+
+  function filter(harness: Harness, label: string, value: string): void {
+    const controls = part(harness, 'llm-usage-filters')
+    const groupLabel = label === 'Compare' ? 'Compare usage' : 'Usage measure'
+    const group = controls.children.find((child) => child.getAttribute('aria-label') === groupLabel)
+    const buttonLabel = value === 'model' ? 'Models' : 'Requests'
+    const button = group?.children.find((child) => child.textContent === buttonLabel)
+    if (!button) throw new Error(`Missing usage filter button: ${buttonLabel}`)
+    button.dispatch('click')
+  }
 
   async function usageText(summary: AiUsageSummary): Promise<string> {
     const backend = createBackend()
@@ -1336,21 +1686,20 @@ describe('LLM usage', () => {
     expect(all.every((bar) => bar.tagName === 'button')).toBe(true)
     expect(all.map(pressed).filter((value) => value === 'true')).toHaveLength(1)
     expect(pressed(all[13])).toBe('true')
-    expect(all[13].attributes.get('aria-label')).toBe('Today: $2.00, 3 requests')
-    expect(all[13].title).toBe('Today: $2.00, 3 requests')
-    expect(all[12].attributes.get('aria-label')).toBe('Oct 27: $1.00, 1 request')
-    expect(all[13].children[0].style.height).toBe('100%')
-    expect(all[12].children[0].style.height).toBe('50%')
+    expect(all[13].attributes.get('aria-label')).toBe('Today: $2.00, 3 requests\nClaude: $2.00')
+    expect(all[13].title).toBe('Today: $2.00, 3 requests\nClaude: $2.00')
+    expect(all[12].attributes.get('aria-label')).toBe('Oct 27: $1.00, 1 request\nClaude: $1.00')
+    expect(all[13].children[0].children[0].style.height).toBe('100%')
+    expect(all[12].children[0].children[0].style.height).toBe('50%')
     expect(all[0].attributes.get('aria-label')).toBe('Oct 15: $0.00, 0 requests')
-    expect(all[0].children[0].className).toContain('is-empty')
-    expect(all[0].children[0].style.height).toBeUndefined()
+    expect(all[0].children[0].children[0].className).toContain('is-empty')
   })
 
-  it('keeps a priced-out bucket visible with the minimum bar height', async () => {
+  it('marks an unpriced bucket separately from zero requests', async () => {
     const backend = createBackend()
     backend.aiUsage.mockResolvedValue(usageOf(totals({ requests: 1, unpricedRequests: 1 })))
     const harness = await activated(backend)
-    expect(bars(harness)[0].children[0].style.height).toBe('6%')
+    expect(bars(harness)[0].children[0].children[0].className).toContain('is-unpriced')
   })
 
   it('labels only the first and last bucket on the axis', async () => {
@@ -1360,6 +1709,7 @@ describe('LLM usage', () => {
 
   it('selects a bucket from its bar, and the headline and models follow', async () => {
     const harness = await withDayUsage()
+    filter(harness, 'Compare', 'model')
     bars(harness)[12].dispatch('click')
 
     expect(pressed(bars(harness)[12])).toBe('true')
@@ -1391,6 +1741,7 @@ describe('LLM usage', () => {
     const list = deferred<AiModelList>()
     backend.aiListModels.mockReturnValueOnce(list.promise)
     const harness = await withDayUsage(backend)
+    filter(harness, 'Compare', 'model')
     expect(modelRows(harness)).toEqual(['model-opus 2 requests $1.50', 'model-haiku 1 request $0.5000'])
 
     list.resolve(modelList)
@@ -1405,7 +1756,7 @@ describe('LLM usage', () => {
     expect(modelRows(harness)).toEqual(['model-unlisted 1 request $1.00'])
   })
 
-  it('shares by requests when a bucket has no cost at all', async () => {
+  it('compares model request shares when charting requests for an unpriced bucket', async () => {
     const backend = createBackend()
     const unpriced = (requests: number) => totals({ requests, unpricedRequests: requests })
     backend.aiUsage.mockResolvedValue({
@@ -1417,6 +1768,8 @@ describe('LLM usage', () => {
       }],
     })
     const harness = await activated(backend)
+    filter(harness, 'Compare', 'model')
+    filter(harness, 'Measure', 'requests')
     const rows = part(harness, 'llm-usage-models').children
 
     expect(rows.map((row) => row.children[0].textContent)).toEqual(['b', 'a'])
@@ -1468,7 +1821,7 @@ describe('LLM usage', () => {
       expect(bars(harness)).toHaveLength(8)
       expect(pressed(bars(harness)[7])).toBe('true')
       expect(part(harness, 'llm-usage-headline').children[0].textContent).toBe('This week')
-      expect(bars(harness)[6].attributes.get('aria-label')).toBe('Week of Oct 19: $1.00, 1 request')
+      expect(bars(harness)[6].attributes.get('aria-label')).toBe('Week of Oct 19: $1.00, 1 request\nOther models: $1.00')
       expect(harness.el('#llm-usage-body').attributes.get('aria-labelledby')).toBe('llm-usage-week-tab')
     })
 
@@ -1583,7 +1936,7 @@ describe('LLM usage', () => {
     const backend = createBackend()
     backend.aiUsage.mockResolvedValue({ ...emptyUsage, allTime: totals({ requests: 1, costUsd: 1 }) })
     const harness = await activated(backend)
-    expect(harness.el('#llm-usage-body').text()).toBe('')
+    expect(harness.el('#llm-usage-body').text()).toContain('No matching usage in this period.')
     expect(harness.el('#llm-usage-all-time').textContent).toBe('All time $1.00')
   })
 })
@@ -1602,8 +1955,10 @@ describe('LLM key storage note', () => {
     expect(harness.el('#llm-key-note').hidden).toBe(true)
   })
 
-  it('is shown when no key is saved', async () => {
+  it('shows the storage note when the user opens key entry', async () => {
     const harness = await activated()
+    expect(harness.el('#llm-key-note').hidden).toBe(true)
+    harness.el('#llm-connect-key').dispatch('click')
     expect(harness.el('#llm-key-note').hidden).toBe(false)
   })
 })

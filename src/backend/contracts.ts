@@ -221,6 +221,8 @@ export type TestRunProgress =
 
 export type TestRunProgressHandler = (progress: TestRunProgress) => void
 
+export type AiProviderId = 'anthropic' | 'openai'
+
 export interface AiProviderInfo {
   id: string
   displayName: string
@@ -229,7 +231,7 @@ export interface AiProviderInfo {
 /** Whether an AI provider credential is stored. The key itself never leaves native code. */
 export interface AiStatus {
   configured: boolean
-  /** The current provider, reported even when no key is stored. */
+  /** The requested provider, or the first connected provider for aggregate status. */
   provider: AiProviderInfo
 }
 
@@ -245,6 +247,7 @@ export interface AiKeySaveResult {
 
 export interface AiModel {
   id: string
+  provider?: AiProviderId
   displayName: string
   deprecated: boolean
   /** A newer model of the same line exists. It stays usable as an existing pin. */
@@ -264,6 +267,7 @@ export interface AiModelPricing {
 export interface AiModelList {
   models: AiModel[]
   defaultModelId: string | null
+  providerDefaultModelIds?: Partial<Record<AiProviderId, string>>
   fetchedAt: number | null
   /** The refresh failed; `models` is the cached list. */
   error: string | null
@@ -271,6 +275,8 @@ export interface AiModelList {
 
 export interface AiGenerateRequest {
   selectedModelId: string | null
+  preferredProvider?: AiProviderId
+  providerModelIds?: Partial<Record<AiProviderId, string>>
   problemTitle: string
   problemContent: string
   /** The snippet signature that identifies the method under test. */
@@ -558,11 +564,12 @@ export interface BackendClient {
   buildUpdate(): Promise<UpdateBuild>
   /** Install the staged build and restart into it. */
   applyUpdate(): Promise<void>
-  aiStatus(): Promise<AiStatus>
+  aiStatus(provider?: AiProviderId): Promise<AiStatus>
   /** Rejects when the provider rejects the key, which is then not saved. */
-  aiSaveKey(apiKey: string): Promise<AiKeySaveResult>
-  aiClearKey(): Promise<void>
-  aiListModels(refresh: boolean): Promise<AiModelList>
+  aiSaveKey(apiKey: string, provider?: AiProviderId): Promise<AiKeySaveResult>
+  aiClearKey(provider?: AiProviderId): Promise<void>
+  aiTestKey(provider: AiProviderId): Promise<void>
+  aiListModels(refresh: boolean, preferredProvider?: AiProviderId): Promise<AiModelList>
   aiGenerateTests(
     request: AiGenerateRequest,
     onProgress?: AiProgressHandler,

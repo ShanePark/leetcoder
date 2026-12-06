@@ -130,6 +130,8 @@ describe('review test run status', () => {
 })
 
 class FakeNode {
+  id = ''
+  tabIndex = 0
   hidden = false
   textContent = ''
   className = ''
@@ -141,6 +143,7 @@ class FakeNode {
   readonly dataset: Record<string, string> = {}
   readonly children: FakeNode[] = []
   readonly listeners = new Map<string, (event: unknown) => void>()
+  readonly attributes = new Map<string, string>()
 
   constructor(private readonly doc: FakeDocument, readonly tagName = 'div') {}
 
@@ -162,6 +165,18 @@ class FakeNode {
 
   replaceChildren(...nodes: FakeNode[]): void {
     this.children.splice(0, this.children.length, ...nodes)
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value)
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name)
+  }
+
+  querySelector(selector: string): FakeNode | null {
+    return this.children.find((node) => `#${node.id}` === selector) ?? null
   }
 
   focus(): void {
@@ -224,12 +239,64 @@ const request = (extra: Partial<AiReviewModelRequest> = {}): AiReviewModelReques
 const flush = (): Promise<void> => new Promise((resolve) => queueMicrotask(resolve))
 
 describe('review model dialog', () => {
+  const mixedCatalog: AiModelList = {
+    ...catalog,
+    models: [...catalog.models,
+      model('gpt-6-luna', { provider: 'openai', pricing: pricing(0.1, 0.5) }),
+      model('gpt-6.2-sol', { provider: 'openai', pricing: pricing(2, 10) }),
+      model('gpt-6.2-astra', { provider: 'openai', pricing: pricing(5, 25) }),
+    ],
+  }
+
+  it('shows only one provider at a time and submits the selected provider model', async () => {
+    const { dialog, element, radios, submit, document } = setup()
+    const choice = dialog.show(request({ models: mixedCatalog }))
+    const tabs = () => element('#ai-review-model-provider-tabs').children
+    expect(element('#ai-review-model-provider-tabs').hidden).toBe(false)
+    expect(tabs().map((tab) => tab.textContent)).toEqual(['Claude', 'OpenAI'])
+    // The cheapest available model opens its provider's tab.
+    expect(radios().map((radio) => radio.value)).toEqual(['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra'])
+    expect(tabs()[1].attributes.get('aria-selected')).toBe('true')
+    tabs()[0].dispatch('click')
+    expect(radios().map((radio) => radio.value)).toEqual(['small', 'mid', 'large'])
+    const mid = radios()[1]
+    mid.checked = true
+    element('#ai-review-model-list').dispatch('change', { target: mid })
+    tabs()[1].dispatch('click')
+    expect(element('#ai-review-model-provider').textContent).toBe('OpenAI')
+    expect(document.activeElement).toBe(tabs()[1])
+    tabs()[0].dispatch('click')
+    expect(radios().find((radio) => radio.checked)?.value).toBe('mid')
+    expect(element('#ai-review-model-provider').textContent).toBe('Claude')
+    submit()
+    await expect(choice).resolves.toEqual({ modelId: 'mid' })
+  })
+
+  it('opens the remembered provider and supports keyboard tab switching without a request', async () => {
+    const storage = new MemoryStorage()
+    storage.setItem(LLM_REVIEW_MODEL_STORAGE_KEY, 'gpt-6.2-sol')
+    const { dialog, element, radios, submit } = setup(storage)
+    const choice = dialog.show(request({ models: mixedCatalog }))
+    expect(radios().find((radio) => radio.checked)?.value).toBe('gpt-6.2-sol')
+    const tabs = () => element('#ai-review-model-provider-tabs').children
+    const preventDefault = vi.fn()
+    tabs()[1].dispatch('keydown', { key: 'ArrowLeft', preventDefault })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(tabs()[0].attributes.get('aria-selected')).toBe('true')
+    expect(dialog.isOpen).toBe(true)
+    tabs()[0].dispatch('keydown', { key: 'End', preventDefault })
+    expect(radios().find((radio) => radio.checked)?.value).toBe('gpt-6.2-sol')
+    submit()
+    await expect(choice).resolves.toEqual({ modelId: 'gpt-6.2-sol' })
+  })
+
   it('shows the file, provider, test run status, and current models with prices', async () => {
     const { dialog, element, radios, document } = setup()
     void dialog.show(request())
     await flush()
 
     expect(element('#ai-review-model-dialog').hidden).toBe(false)
+    expect(element('#ai-review-model-provider-tabs').hidden).toBe(true)
     expect(element('#ai-review-model-title').textContent).toBe('Review code')
     expect(element('#ai-review-model-file').textContent).toBe('Q1TwoSum.java')
     expect(element('#ai-review-model-provider').textContent).toBe('Claude')

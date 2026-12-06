@@ -23,7 +23,7 @@ import type { UpdatePhase } from '../update-controller'
 export interface LlmSettingsPanel {
   /** The tab became visible. Not called for overlay re-renders. */
   activate: () => void
-  /** The settings dialog closed. */
+  /** The AI panel became hidden. */
   dialogClosed: () => void
   /** Close a confirmation owned by the tab; true when one was open. */
   handleEscape: () => boolean
@@ -195,7 +195,6 @@ export class OverlayController {
     this.settingsDialogFocusTarget = null
     this.renderSettingsDialog()
     this.syncLlmSettingsVisibility()
-    this.llmSettings?.dialogClosed()
     this.restoreFocus(target, '#app-menu-button')
   }
 
@@ -461,18 +460,17 @@ export class OverlayController {
       case 'keymap':
         return this.shortcutsPlatform === 'macos' ? '#shortcuts-macos-tab' : '#shortcuts-linux-tab'
       case 'llm':
-        return this.root.querySelector<HTMLElement>('#llm-key-entry')?.hidden ? '#llm-replace-key' : '#llm-api-key'
+        return '#settings-llm-nav'
     }
   }
 
   /** Activate the LLM tab only on the transition to visible, never on a re-render. */
   private syncLlmSettingsVisibility(): void {
     const visible = this.settingsDialogOpen && this.settingsSection === 'llm'
-    const becameVisible = visible && !this.llmSettingsVisible
+    if (visible === this.llmSettingsVisible) return
     this.llmSettingsVisible = visible
-    if (becameVisible) {
-      this.llmSettings?.activate()
-    }
+    if (visible) this.llmSettings?.activate()
+    else this.llmSettings?.dialogClosed()
   }
 
   private activeElement(): FocusableElement | null {

@@ -108,6 +108,19 @@ pub(super) struct ToolUse {
     pub input: Option<Value>,
 }
 
+impl ToolUse {
+    pub(super) fn from_response(name: String, input: Option<Value>, stopped: bool) -> Self {
+        Self {
+            index: None,
+            name,
+            initial_input: Value::Null,
+            json: String::new(),
+            stopped,
+            input,
+        }
+    }
+}
+
 /// What a streamed message has said so far.
 #[derive(Debug, Default)]
 pub(super) struct MessageStream {

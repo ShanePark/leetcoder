@@ -464,14 +464,14 @@ describe('browser preview AI usage', () => {
   it('reports totals with unpriced requests, without needing a key', async () => {
     const summary = await createDevMockBackend().aiUsage([0])
     expect(summary.allTime).toMatchObject({
-      requests: 14, unpricedRequests: 2, approximateRequests: 1, refusedRequests: 1,
+      requests: 19, unpricedRequests: 2, approximateRequests: 1, refusedRequests: 1,
     })
-    expect(summary.allTime.costUsd).toBeCloseTo(0.181)
+    expect(summary.allTime.costUsd).toBeCloseTo(0.2992)
     expect(summary.skippedLines).toBe(0)
     expect(summary.buckets).toHaveLength(1)
     expect(summary.buckets[0].totals).toEqual(summary.allTime)
     expect(summary.buckets[0].perModel.map((row) => row.model)).toEqual([
-      'claude-haiku-5', 'claude-opus-5-5', 'claude-sonnet-4-5', 'claude-sonnet-5-5',
+      'claude-haiku-5', 'claude-opus-5-5', 'claude-sonnet-4-5', 'claude-sonnet-5-5', 'gpt-6.2-astra', 'gpt-6.2-sol',
     ])
   })
 
@@ -480,10 +480,10 @@ describe('browser preview AI usage', () => {
     const summary = await createDevMockBackend().aiUsage([now - 4 * day, now - day / 2])
 
     expect(summary.buckets.map((bucket) => bucket.startMs)).toEqual([now - 4 * day, now - day / 2])
-    expect(summary.buckets[0].totals).toMatchObject({ requests: 3, approximateRequests: 1 })
-    expect(summary.buckets[1].totals.requests).toBe(3)
-    expect(summary.buckets[1].perModel).toHaveLength(3)
-    expect(summary.allTime.requests).toBe(14)
+    expect(summary.buckets[0].totals).toMatchObject({ requests: 5, approximateRequests: 1 })
+    expect(summary.buckets[1].totals.requests).toBe(4)
+    expect(summary.buckets[1].perModel).toHaveLength(4)
+    expect(summary.allTime.requests).toBe(19)
   })
 
   it('has several days of data for the day chart', async () => {
@@ -499,7 +499,7 @@ describe('browser preview AI usage', () => {
     await backend.aiClearKey()
     const summary = await backend.aiUsage([Date.now() - 1])
     expect(summary.buckets[0].totals.requests).toBe(1)
-    expect(summary.allTime.requests).toBe(15)
+    expect(summary.allTime.requests).toBe(20)
     expect(summary.buckets[0].perModel.map((row) => row.model)).toContain(servedModel)
   })
 })

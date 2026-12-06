@@ -86,6 +86,7 @@ pub fn run() {
             ai::ai_status,
             ai::ai_save_key,
             ai::ai_clear_key,
+            ai::ai_test_key,
             ai::ai_list_models,
             ai::ai_generate_tests,
             ai::ai_review_code,

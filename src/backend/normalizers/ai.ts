@@ -5,6 +5,7 @@ import type {
   AiModel,
   AiModelList,
   AiModelPricing,
+  AiProviderId,
   AiProblemHelp,
   AiProgress,
   AiRequestUsage,
@@ -67,9 +68,21 @@ export function normalizeAiModelList(value: unknown): AiModelList {
   ) {
     throw new Error('The AI model list response was invalid.')
   }
+  const defaults = value.providerDefaultModelIds
+  const providerDefaultModelIds: Partial<Record<AiProviderId, string>> = {}
+  if (defaults !== undefined) {
+    if (!isRecord(defaults) || Array.isArray(defaults)) throw new Error('The AI model defaults response was invalid.')
+    for (const provider of ['anthropic', 'openai'] as const) {
+      const id = defaults[provider]
+      if (id === undefined) continue
+      if (!isNonEmptyString(id)) throw new Error('The AI model defaults response was invalid.')
+      providerDefaultModelIds[provider] = id
+    }
+  }
   return {
     models: value.models.map(normalizeAiModel),
     defaultModelId: value.defaultModelId,
+    ...(defaults === undefined ? {} : { providerDefaultModelIds }),
     fetchedAt: value.fetchedAt,
     error: value.error,
   }
@@ -80,6 +93,7 @@ function normalizeAiModel(value: unknown): AiModel {
     !isRecord(value)
     || !isNonEmptyString(value.id)
     || !isNonEmptyString(value.displayName)
+    || (value.provider !== undefined && value.provider !== 'anthropic' && value.provider !== 'openai')
     || typeof value.deprecated !== 'boolean'
     || typeof value.superseded !== 'boolean'
   ) {
@@ -87,6 +101,7 @@ function normalizeAiModel(value: unknown): AiModel {
   }
   return {
     id: value.id,
+    ...(value.provider === undefined ? {} : { provider: value.provider }),
     displayName: value.displayName,
     deprecated: value.deprecated,
     superseded: value.superseded,

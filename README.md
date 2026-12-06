@@ -50,7 +50,7 @@ You write the solution yourself; the app takes care of everything around it.
   **Run selected**, follow progress, stop execution, and inspect results and
   output. A verdict line tops the test list, and a draggable split separates the
   list from the output. Compiler diagnostics also appear while editing.
-- **AI tests:** with a Claude API key, **Fill test** writes the examples into a
+- **AI tests:** with a Claude or OpenAI API key, **Fill test** writes the examples into a
   bare `test()`, and **Add case** turns a pasted failing case, time-limit
   result, or described stress case into the next `testN()` method.
 - **AI review:** **AI review** reviews the open solution with a model you choose,
@@ -135,9 +135,20 @@ falls back to JDK 11.
    another attempt with the same test harness.
 3. Run the class or an individual test and inspect results in **Tests**.
 4. Optionally choose **AI review** and ask follow-up questions in **Review**.
-   Add a Claude API key in the LLM settings first.
+   In **Settings → AI → API keys → Manage**, connect Claude, OpenAI, or both. Paste an API key into
+   its provider card, save it, then use **Test connection** to check model
+   access without starting a generation. Choose a test-generation model for
+   each connected provider and drag to set which provider is used first. Choose
+   a review or help model from its provider tab when opening those actions.
+   **Usage** compares local requests, token counts, and costs. Select a provider
+   or model in the chart legend to see its usage.
 5. Review diffs in **Git**, select files, choose **Commit** or **Commit & Push**,
    and confirm.
+
+AI keys are stored in separate files in the app config directory. On macOS and
+Linux, file permissions allow only the current user to read and write them.
+Existing key files continue to work. Keys saved only in Keychain need to be
+registered once again in **Settings → AI**.
 
 ## Development
 

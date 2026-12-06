@@ -1,14 +1,240 @@
 /* ---------------------------------------------------------------- */
-/* LLM settings                                                      */
+/* AI settings                                                       */
 /* ---------------------------------------------------------------- */
 
-/* Usage takes the height the fixed sections leave. Only a window too short for
-   its floor scrolls the panel. The gutter keeps a scrollbar off the text, and
-   sits in the content padding so the sections still line up with the heading. */
 .llm-settings-panel {
   margin-right: -12px;
+  overflow: hidden;
+}
+
+.llm-ai-heading {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding-right: 12px;
+}
+
+.llm-ai-content {
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 0 12px 4px 0;
   overflow-y: auto;
+}
+
+.llm-ai-content[hidden],
+.llm-preferences[hidden],
+.llm-key-management[hidden] {
+  display: none;
+}
+
+.llm-providers {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.llm-provider-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.llm-provider-heading,
+.llm-provider-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.llm-provider-name {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.llm-provider-heading .llm-link {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+.llm-provider-buttons {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.llm-provider-buttons .text-button {
+  padding: 0 2px;
+  font-size: 12px;
+}
+
+.llm-provider-buttons .llm-remove-key:hover:not(:disabled) {
+  color: var(--red);
+}
+
+.llm-provider-card[data-configured="true"] .llm-key-status {
+  color: var(--green);
+}
+
+.llm-key-status {
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.llm-key-entry {
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.llm-key-entry[hidden] {
+  display: none;
+}
+
+.llm-key-entry .rename-file-input {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.llm-key-entry .rename-file-input:focus {
+  border-color: var(--accent);
+}
+
+.llm-preferences,
+.llm-key-management {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.llm-preference-line,
+.llm-generation-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.llm-preference-line {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.llm-preference-label {
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.llm-preference-line .llm-model-select {
+  width: min(150px, 50%);
+}
+
+.llm-generation-heading .shortcuts-group-title {
+  margin: 0;
+}
+
+.llm-priority-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.llm-priority-provider {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 94px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 4px 8px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.llm-priority-provider[hidden],
+.llm-priority-grip[hidden] {
+  display: none;
+}
+
+.llm-priority-handle {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+}
+
+.llm-priority-provider[data-sortable="true"] .llm-priority-handle {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.llm-priority-provider[data-sortable="true"] .llm-priority-handle:hover {
+  background: var(--surface-3);
+}
+
+.llm-priority-provider[data-dragging="true"] {
+  opacity: 0.55;
+}
+
+.llm-priority-provider[data-dragging="true"] .llm-priority-handle {
+  cursor: grabbing;
+}
+
+.llm-priority-provider[data-drop-target="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.llm-priority-grip {
+  padding-right: 3px;
+  color: var(--text-dim);
+  font-size: 16px;
+  letter-spacing: -3px;
+  line-height: 1;
+}
+
+.llm-priority-name {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.llm-priority-model {
+  min-width: 0;
+}
+
+.llm-priority-model .llm-notes:not(:empty) {
+  padding: 3px 6px 2px;
+}
+
+.llm-billing-links {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 14px;
 }
 
 .llm-settings-section {
@@ -24,21 +250,8 @@
 }
 
 .llm-usage-section {
-  flex: 1 1 0;
-  min-height: 258px;
-}
-
-.llm-key-label-row {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.llm-key-label-row .llm-link {
-  flex: 0 0 auto;
-  font-size: 12px;
+  flex: 1 0 auto;
+  min-height: 250px;
 }
 
 .llm-key-row {
@@ -118,8 +331,18 @@
 
 .llm-link {
   color: var(--accent);
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+
+.llm-link:hover {
   text-decoration: underline;
-  text-underline-offset: 2px;
+}
+
+.llm-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 2px;
 }
 
 .llm-usage-heading,
@@ -135,6 +358,15 @@
 .llm-usage-heading .llm-link {
   flex: 0 0 auto;
   font-size: 12px;
+}
+
+.llm-usage-heading {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.llm-usage-controls {
+  flex: 1 1 260px;
 }
 
 .llm-usage-controls[hidden] {
@@ -160,18 +392,37 @@
   min-height: 0;
   flex: 1 1 0;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .llm-usage-body > * {
   flex: 0 0 auto;
 }
 
-.llm-usage-headline {
-  display: flex;
+.llm-usage-headline,
+.llm-usage-period-summary {
+  display: grid;
   min-width: 0;
-  flex-direction: column;
-  gap: 2px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.llm-usage-headline .llm-usage-label,
+.llm-usage-period-summary .llm-usage-label {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.llm-usage-bucket-value,
+.llm-usage-period-value {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.llm-usage-headline .llm-usage-detail,
+.llm-usage-period-summary .llm-usage-detail {
+  grid-column: 1 / -1;
 }
 
 .llm-usage-label,
@@ -187,7 +438,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.llm-usage-cost {
+.llm-usage-bucket-value {
   overflow-wrap: anywhere;
   color: var(--text);
   font-size: 22px;
@@ -321,5 +572,21 @@
 @media (max-height: 700px) {
   .llm-settings-panel {
     gap: 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  .llm-provider-actions {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .llm-key-entry .llm-key-row {
+    flex-wrap: wrap;
+  }
+
+  .llm-key-entry .llm-key-field {
+    flex-basis: 100%;
   }
 }

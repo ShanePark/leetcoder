@@ -1,7 +1,6 @@
 # AI test generation: design notes
 
-Status: **implemented and uncommitted; not yet run against the real API.** This file
-is the durable record of the discussion. Update it whenever a decision changes.
+This file records the design and API behavior of test generation, review, and help.
 
 ## Goal
 
@@ -16,9 +15,10 @@ assertThat(minMoves(new int[] {2, 1, 3})).isEqualTo(3);
 assertThat(minMoves(new int[] {4, 4, 5})).isEqualTo(2);
 ```
 
-A new LLM settings tab holds the API key and model choice and shows usage and
-cost. Claude API is the only provider for now. The design must leave room for
-others later, including OAuth-based ones.
+Settings → AI manages the Claude and OpenAI connections, test-generation models,
+review language, and local usage. Connecting one provider is sufficient. When
+both are connected, the model pickers include models from both. Test connection
+reads the chosen provider's model list without generating tokens.
 
 Not in scope: keyboard shortcut, languages other than Java, generating solution
 code, and OAuth scaffolding.
@@ -27,16 +27,16 @@ code, and OAuth scaffolding.
 
 | ID | Decision | Rationale |
 | --- | --- | --- |
-| D1 | Store the API key in a file with mode 0600 in the app config directory. | No new dependency and no keychain prompts after rebuilds. Accepted risk: the file is not encrypted, so other processes of the same user and backups can read it. |
+| D1 | Store each key separately in the app config directory with atomic writes and mode 0600 on Unix. | The owner chose file storage to avoid Keychain prompts after rebuilds. Files are readable by the same user and their backups. |
 | D2 | Usage comes from an in-app ledger only, with a link to the Console for billed totals and balance. | Usage and cost APIs need an admin credential and are unavailable to individual accounts. |
-| D3 | The newest model of each line is selectable in settings. With no explicit choice the app uses the newest Haiku, currently Haiku 5.5, and follows new releases. An explicit choice stays pinned, even after a newer version leaves it out of the picker. | Requested by the owner, who first asked for every model and narrowed this after seeing the 13-entry list, then moved the default from Sonnet to Haiku because this task needs little inference. |
+| D3 | Automatic test generation uses the first connected provider with an available model. Each provider has its own model selection. The order starts with Claude, then OpenAI, and can be changed in Settings when both are connected. If a saved model leaves its catalog, generation can use that provider's default. | Each provider's automatic model favors lower cost. A generation sends to one provider. |
 | D4 | The button only fills a bare stub, and is hidden for anything else. | Cannot destroy written tests or spend money by accident. Undo restores the stub, so regenerating still works. |
 | D5 | The button follows the open file, not the displayed problem, and appears only when the two match and the problem has its description. | The header can show problem A while file B is open. The button sends no LeetCode request, so without that description it has nothing to read examples from. |
-| D6 | No model IDs or prices are hardcoded in the app. | Both change over time. Requested by the owner. |
-| D7 | No provider trait yet. The `AiProvider` enum (one variant today) names the provider: its `id` scopes persisted data and its `display_name` reaches the UI through `AiStatus.provider` (`AiProviderInfo`). Plain functions return neutral types, and the facade gains a `match` on `AiProvider` with the second provider. Persisted formats are fixed now. | Frontend and native ship in one binary, so code can change freely later. Only stored data is expensive to change. Native async trait methods are not dyn-compatible, so a trait would add cost with one implementation. UI copy reads the provider's name instead of hardcoding it. |
+| D6 | The provider API supplies model availability. The OpenAI picker shows up to three available models, favoring GPT-6 Luna, GPT-6.2 Sol, and GPT-6.2 Astra. The full catalog still resolves existing model choices. | The picker stays small and scoped to the account. |
+| D7 | The native facade routes the request by the selected model and sends it using the matching key. OpenAI uses the Responses API with storage disabled. | Prompts, output validation, streaming events, and usage accounting are shared. |
 | D8 | Send only: problem `content`, non-test method headers from the current document, the snippet signature to identify the entry point, `Ps` signatures, and fixed helper examples. No method bodies, path, repository name, or Git data. | The solution body is unnecessary and could bias expected values. Headers from the document survive a renamed method. |
 | D9 | `effort` is `low` where the model supports it, confirmed by measuring a sample with a real key during implementation. | Sample calls spend real money, so they need the owner's approval. |
-| D10 | Prices come from the LiteLLM JSON only. See [Price source](#price-source). | Structured and current. The other sources add risk or nothing today. |
+| D10 | Prices come from the LiteLLM cache, with official Standard rates for supported OpenAI models missing from it. See [Price source](#price-source). | A new model can have a usable price before the external catalog is updated. |
 | D11 | The button sits in `.code-toolbar`, not the daily header. | It acts on the open file. The header can track another problem and disappears while loading or after a failed fetch. This replaces the owner's first idea, by the owner's choice. |
 | D12 | No refusal fallback. A refusal shows a message and leaves the buffer untouched. | This workload is unlikely to be refused, a dynamic model list cannot tell which models accept the `fallbacks` parameter, and per-attempt pricing adds complexity. |
 | D13 | Code review deliberately sends the whole open source file and, when it was run on exactly that source, the latest test results. D8 still holds for test generation. | A review is about the solution itself, so it cannot work from headers. Results from older source would describe code that no longer exists. No path, repository name, or Git data is sent. |
@@ -95,7 +95,7 @@ one. A missing price is acceptable.
 | --- | --- |
 | LiteLLM JSON (3.2 MB) | **Chosen.** Structured, keyed by API model ID with a provider field, and was current on the release days checked. Third-party data, mitigated by range checks and the "estimate" label. Its data can churn just after a launch. |
 | models.dev JSON (6 MB) | Adds nothing today: its Anthropic rows are a subset of LiteLLM's with equal prices. Prices are per MTok where LiteLLM's are per token, so a gap filler risks a 1e6 unit error. |
-| Official pricing doc | Authoritative, but a human-facing table with no format contract. A column change can produce wrong numbers without an error, and each provider needs a parser. |
+| [Official OpenAI pricing](https://developers.openai.com/api/docs/pricing?latest-pricing=standard) | A small, verified set of Standard rates fills OpenAI cache gaps. The app does not scrape the human-facing table. |
 | Repo-hosted manifest | A scheduled workflow republishing the same data. |
 | Cross-checking two sources | No useful action exists on disagreement for a display-only number. |
 | Depending on ccusage | Rejected. It is a CLI with no pricing-only interface, and it reads these same sources: embedded snapshots refreshed daily, replaced at runtime by LiteLLM, models.dev for gaps, plus a hand-written table and user overrides. |
@@ -104,12 +104,12 @@ Policy:
 
 - Refresh at most every 24 hours, without `ETag` or `gzip`, using a read capped by
   `chunk()`. It runs in the background and never blocks a call.
-- Look up the exact model ID where `litellm_provider` is `anthropic`. No fuzzy
-  matching.
+- Look up exact model IDs in cached price rows first. When a matching OpenAI
+  Standard rate is available, use it for missing aliases and dated snapshots.
 - Accept a price only when it is finite and between $0.001 and $1000 per MTok, and
   cache read does not exceed input. Otherwise that model's price is unknown. Bad
   data never replaces the last good copy.
-- Cache all `anthropic` rows and never evict them, so old ledger entries can still
+- Keep previously cached prices, so old ledger entries can still
   be estimated after a model leaves the list.
 - No price never blocks a call. The owner chose not to label amounts as estimates
   or show the price date, since the Console holds the billed totals.
@@ -123,15 +123,16 @@ so `models.rs` and `commands.rs` stay untouched and `lib.rs` needs one block.
 
 | Data or state | Owner | Location |
 | --- | --- | --- |
-| API key | Native | `ai-credentials.json` in the config directory |
+| API keys | Native | `ai-credentials.json` for Claude and `ai-credentials-openai.json` for OpenAI in the app config directory |
 | Usage ledger | Native | `ai-usage.jsonl` in the data directory |
-| Model and price caches | Native | `ai-models-anthropic.json` and `ai-prices.json` in the cache directory |
-| Selected model | Frontend | `localStorage` through the injected `storage`, provider-scoped key, passed as an argument |
-| Default and pin resolution | Native | One pure function returning the served model and a fell-back flag; the default-line rule stays in `claude.rs` |
+| Model and price caches | Native | `ai-models-anthropic.json`, `ai-models-openai.json`, and `ai-prices.json` in the cache directory |
+| Selected test models | Frontend | `leetcoder.ai-test-model.<provider>` in `localStorage`. An older global selection migrates to its provider and puts that provider first. |
+| First automatic test provider | Frontend | `leetcoder.ai-test-provider` in `localStorage`, sent for automatic test requests |
+| Default and pin resolution | Native | Each provider has its own catalog and default. The facade resolves the model within its provider. |
 | In-progress state | Frontend controller | Not `state.busy` |
 
-- `src-tauri/src/ai.rs` plus `ai/claude.rs`, `ai/prices.rs`, `ai/ledger.rs`,
-  `ai/key_store.rs`. Feature functions take `base_url` and
+- `src-tauri/src/ai.rs` plus `ai/claude.rs`, `ai/openai.rs`, `ai/prices.rs`, `ai/ledger.rs`,
+  `ai/key_store.rs`. Feature functions take injectable API endpoints and
   `AiPaths {config, data, cache}`. `AppHandle` stays in the command wrappers.
 - `src/app/ai-controller.ts`: request flow, injected and unit-testable like
   `createUpdateController`.
@@ -148,10 +149,11 @@ commands.
 
 | Native command (`BackendClient` method) | Arguments | Result |
 | --- | --- | --- |
-| `ai_status` (`aiStatus`) | none | `AiStatus` |
-| `ai_save_key` (`aiSaveKey`) | `apiKey` | `AiKeySaveResult`. A 401 is an error and the key is not saved. |
-| `ai_clear_key` (`aiClearKey`) | none | nothing |
-| `ai_list_models` (`aiListModels`) | `refresh` | `AiModelList` |
+| `ai_status` (`aiStatus`) | optional `provider` | `AiStatus` |
+| `ai_save_key` (`aiSaveKey`) | `apiKey`, optional `provider` | `AiKeySaveResult`. An authentication or permission error leaves any saved key intact. |
+| `ai_clear_key` (`aiClearKey`) | optional `provider` | nothing |
+| `ai_test_key` (`aiTestKey`) | `provider` | nothing on success |
+| `ai_list_models` (`aiListModels`) | `refresh`, optional `preferredProvider` | `AiModelList` |
 | `ai_generate_tests` (`aiGenerateTests`) | `request`, `onProgress` channel | `AiGenerateResult` |
 | `ai_review_code` (`reviewAiCode`) | `request`, `onProgress` channel, `onEvent` channel | `AiReviewResult` |
 | `ai_usage` (`aiUsage`) | `bucketStartsMs`: ascending, at most 64 | `AiUsageSummary` |
@@ -160,15 +162,18 @@ commands.
 interface AiProviderInfo { id: string; displayName: string }
 interface AiStatus { configured: boolean; provider: AiProviderInfo } // provider even without a key
 interface AiKeySaveResult { verified: boolean }
-interface AiModel { id: string; displayName: string; deprecated: boolean; superseded: boolean }
+interface AiModel { id: string; provider: 'anthropic' | 'openai'; displayName: string; deprecated: boolean; superseded: boolean }
 interface AiModelList {
   models: AiModel[]
   defaultModelId: string | null
+  providerDefaultModelIds?: Partial<Record<'anthropic' | 'openai', string>>
   fetchedAt: number | null
   error: string | null // refresh failed; `models` is the cached list
 }
 interface AiGenerateRequest {
   selectedModelId: string | null
+  preferredProvider?: 'anthropic' | 'openai' // first provider during automatic routing
+  providerModelIds?: Partial<Record<'anthropic' | 'openai', string>>
   problemTitle: string
   problemContent: string
   entryPoint: string | null // snippet signature, null for a design problem
@@ -226,6 +231,9 @@ These are fixed now because they are expensive to change later.
 
 ### Key handling
 
+- Credential operations use the provider's config file. Existing files remain
+  readable. Keys saved only in Keychain need to be entered once again through
+  Settings → AI, and earlier Keychain entries remain available in Keychain Access.
 - Write with a temp file in the same directory, explicit 0600 on Unix, and
   `persist`. Do not copy the repository code that preserves existing permissions.
 - `ApiKey` newtype with a redacted `Debug` and no `Serialize`.
@@ -483,7 +491,7 @@ loaded problem, which has a description) whatever the state of `test()`, has no
 shortcut, and waits for any running AI request or app operation. One in-flight flag
 covers generation, review, and review follow-ups.
 
-- A click reads the key status first; without a key it opens the LLM settings as
+- A click reads the key status first; without a key it opens the AI settings as
   generation does. Otherwise it reads the cached model list (`ai_list_models` with
   `refresh: false`, so no catalog request) and opens the "Review code" dialog.
   Nothing is sent until Review is chosen; Cancel, Escape, or a backdrop click sends
@@ -656,7 +664,7 @@ covers generation, review, and review follow-ups.
   follows the stream only while it is scrolled within 48px of its end. The result's
   `answer` replaces the streamed text, and later deltas are ignored.
 - A truncated answer keeps its text with a cut-off note; a refusal shows a declined
-  note. An error, or a missing key (which opens the LLM settings), removes the turn
+  note. An error, or a missing key (which opens the AI settings), removes the turn
   and puts the question back in the composer, ahead of any newer draft. A fallback
   model shows the review's error toast.
 - Code changes. A follow-up may offer one change, and only when the latest
@@ -711,7 +719,7 @@ covers generation, review, and review follow-ups.
 
 ### Response language
 
-LLM settings has a "Review language" select, English (the default) or Korean,
+AI settings has a "Review language" select, English (the default) or Korean,
 stored under `leetcoder.llm-response-language`; choosing English removes the key.
 The review request sends it as `language` (native defaults to English when it is
 absent). All prose is written in that language; `verdict` stays the English enum.
@@ -758,11 +766,9 @@ another line automatically. If no Haiku exists, ask the user to choose.
 
 ### Settings tab
 
-- The panel does not scroll at the default dialog size. The key and model sections
-  keep their height and Usage takes the rest, where only the by-model list scrolls.
-  A window too short for Usage's minimum height scrolls the panel.
-- No key: password field and Save, with the storage note while the field is visible.
-  Model select disabled with "Add a key to load models". Usage stays visible.
+- AI has separate Settings and Usage tabs. Open Manage in Settings to view or
+  change API keys. A typed key clears when leaving that page.
+- An unconnected provider offers Connect, then a password field and Save.
 - Save calls `/v1/models`: a 401 is not saved and shows inline; a network failure
   saves with "couldn't verify".
 - Saved: "Key saved" with Replace and Remove, and no key field. Remove sits behind a
@@ -774,14 +780,18 @@ another line automatically. If no Haiku exists, ask the user to choose.
   back.
 - All whitespace in a pasted key is removed, since keys never contain any.
 - A link beside the key label opens the provider's key page.
-- First model option: "Default (newest Haiku)", naming the model it resolves to.
-- "Review language" sits below Model and works without a key. See
+- Each connected provider has a test-generation model selector. The Automatic
+  option names that provider's catalog default. Drag the provider name or grip to
+  change the order when both are connected. Review and help pickers use a tab per
+  available provider.
+- "Review language" sits below Test generation and works without a key. See
   [Response language](#response-language).
 - Usage has Day and Week tabs with 14 and 8 local-time buckets, and weeks
   start on Monday. The tab's request replaces the shown data only when it responds.
-  A headline shows the selected bucket's cost and counts, a bar chart of cost per
-  bucket selects it, and a list shows its cost by model. Refreshing keeps the tab and
-  bucket. The Console link is the way to see billed totals.
+  Compare providers or models, then click a legend entry to isolate its series.
+  Click the same entry again to restore the comparison. Change the metric between
+  cost, requests, and tokens, and select a bar to inspect that interval. The
+  all-time cost covers the complete local ledger. The provider dashboards show billed totals.
 - Empty states: "No usage yet". Catalog failure keeps the cached list with Retry.
 - `renderSettingsDialog` reruns on every overlay render, so it must not rebuild the
   input.
@@ -790,7 +800,7 @@ another line automatically. If no Haiku exists, ask the user to choose.
 
 | Situation | Behavior |
 | --- | --- |
-| No key | Button stays visible. A click makes no call and opens the LLM settings tab with the key field focused, with no error toast. |
+| No key | Button stays visible. A click makes no call and opens the AI settings tab with its navigation item focused, with no error toast. |
 | No file open, a non-Java file such as `.kt`, or a file name with no `Q<number>` | Button hidden. |
 | `test()` missing or filled | Button hidden. A message and no API call if it changes during the status check. |
 | No `content` | Button hidden. |

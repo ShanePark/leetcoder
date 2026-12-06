@@ -1,4 +1,5 @@
 import { shortcutLabel } from '../shortcuts'
+import { AI_PROVIDERS, AI_PROVIDER_NAMES } from './ai-providers'
 
 export interface ShellViewOptions {
   appVersion: string
@@ -9,6 +10,60 @@ export interface ShellViewOptions {
   maxBottomPanelHeight: number
   minGitFileListWidth: number
   maxGitFileListWidth: number
+}
+
+function aiProviderCard(provider: 'anthropic' | 'openai'): string {
+  const openai = provider === 'openai'
+  const suffix = openai ? '-openai' : ''
+  const name = AI_PROVIDER_NAMES[provider]
+  const keysUrl = openai ? 'https://platform.openai.com/api-keys' : 'https://platform.claude.com/settings/keys'
+  return `
+    <section class="llm-provider-card" data-provider="${provider}" aria-labelledby="llm-provider-title${suffix}">
+      <div class="llm-provider-heading">
+        <h4 id="llm-provider-title${suffix}" class="llm-provider-name">${name}</h4>
+        <a id="llm-keys-link${suffix}" class="llm-link" href="${keysUrl}" target="_blank" rel="noreferrer noopener">Get API key</a>
+      </div>
+      <div class="llm-provider-actions">
+        <p id="llm-key-status${suffix}" class="llm-key-status" role="status">Checking connection…</p>
+        <div class="llm-provider-buttons">
+          <button id="llm-connect-key${suffix}" class="secondary-button" type="button" hidden>Connect</button>
+          <button id="llm-test-key${suffix}" class="secondary-button" type="button" hidden>Test connection</button>
+          <button id="llm-replace-key${suffix}" class="text-button" type="button" hidden>Replace</button>
+          <button id="llm-clear-key${suffix}" class="text-button llm-remove-key" type="button" hidden>Remove</button>
+        </div>
+      </div>
+      <div id="llm-key-entry${suffix}" class="llm-key-entry" hidden>
+        <label class="sr-only" for="llm-api-key${suffix}">${name} API key</label>
+        <div class="llm-key-row">
+          <div class="llm-key-field">
+            <input id="llm-api-key${suffix}" class="rename-file-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="llm-key-note${suffix}">
+            <button id="llm-toggle-key${suffix}" class="icon-button llm-key-toggle" type="button" aria-label="Show API key" aria-pressed="false" title="Show API key"></button>
+          </div>
+          <button id="llm-save-key${suffix}" class="primary-button" type="button">Save key</button>
+          <button id="llm-cancel-replace-key${suffix}" class="text-button" type="button" hidden>Cancel</button>
+        </div>
+      </div>
+      <p id="llm-key-message${suffix}" class="llm-message" role="status" aria-live="polite" hidden></p>
+      <p id="llm-key-note${suffix}" class="shortcuts-note" hidden>Stored in a local file readable by your account.</p>
+    </section>
+  `
+}
+
+function aiTestModelRow(provider: 'anthropic' | 'openai'): string {
+  const suffix = provider === 'openai' ? '-openai' : ''
+  const name = AI_PROVIDER_NAMES[provider]
+  return `
+    <li class="llm-priority-provider" data-llm-priority-provider="${provider}" hidden>
+      <div class="llm-priority-handle" data-llm-priority-handle="${provider}">
+        <span class="llm-priority-grip" data-llm-priority-grip="${provider}" aria-hidden="true" hidden>⋮⋮</span>
+        <span class="llm-priority-name">${name}</span>
+      </div>
+      <div class="llm-priority-model">
+        <select id="llm-model-select${suffix}" class="rename-file-input llm-model-select" aria-label="${name} test generation model"></select>
+        <div id="llm-model-notes${suffix}" class="llm-notes" role="status" aria-live="polite"></div>
+      </div>
+    </li>
+  `
 }
 
 export function renderShellView(root: HTMLElement, options: ShellViewOptions): void {
@@ -252,7 +307,7 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
             <nav class="settings-nav" aria-label="Settings sections" role="tablist" aria-orientation="vertical">
               <button id="settings-appearance-nav" class="settings-nav-item" type="button" role="tab" aria-controls="settings-appearance-panel">Appearance</button>
               <button id="settings-keymap-nav" class="settings-nav-item" type="button" role="tab" aria-controls="settings-keymap-panel">Keymap</button>
-              <button id="settings-llm-nav" class="settings-nav-item" type="button" role="tab" aria-controls="settings-llm-panel">LLM</button>
+              <button id="settings-llm-nav" class="settings-nav-item" type="button" role="tab" aria-controls="settings-llm-panel">AI</button>
             </nav>
             <div class="settings-content">
               <section id="settings-appearance-panel" class="settings-panel" role="tabpanel" aria-labelledby="settings-appearance-nav">
@@ -288,63 +343,69 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
                 <p class="shortcuts-note">App commands use Alt on Linux and Cmd on macOS. Standard editor shortcuts such as Ctrl+C, Ctrl+V, and Ctrl+Z remain available on Linux.</p>
               </section>
               <section id="settings-llm-panel" class="settings-panel llm-settings-panel" role="tabpanel" aria-labelledby="settings-llm-nav" hidden>
-                <div class="settings-panel-heading">
-                  <h3 class="settings-panel-title">LLM</h3>
+                <div class="llm-ai-heading">
+                  <h3 class="settings-panel-title">AI</h3>
+                  <div class="shortcuts-platform-tabs" role="tablist" aria-label="AI sections">
+                    <button id="llm-settings-tab" class="shortcuts-platform-tab is-active" type="button" role="tab" aria-controls="llm-settings-content" aria-selected="true">Settings</button>
+                    <button id="llm-usage-tab" class="shortcuts-platform-tab" type="button" role="tab" aria-controls="llm-usage-content" aria-selected="false" tabindex="-1">Usage</button>
+                  </div>
                 </div>
-                <section class="llm-settings-section" aria-label="API key">
-                  <div class="llm-key-label-row">
-                    <label class="shortcuts-group-title" for="llm-api-key">Claude API key</label>
-                    <a id="llm-keys-link" class="llm-link" href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer noopener">Create or manage keys</a>
-                  </div>
-                  <div id="llm-key-entry" class="llm-key-row">
-                    <div class="llm-key-field">
-                      <input id="llm-api-key" class="rename-file-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
-                      <button id="llm-toggle-key" class="icon-button llm-key-toggle" type="button" aria-label="Show API key" aria-pressed="false" title="Show API key"></button>
+                <div id="llm-settings-content" class="llm-ai-content" role="tabpanel" aria-labelledby="llm-settings-tab">
+                  <div id="llm-ai-preferences" class="llm-preferences">
+                    <section class="llm-settings-section" aria-labelledby="llm-model-title">
+                      <div class="llm-generation-heading">
+                        <h4 id="llm-model-title" class="shortcuts-group-title">Test generation</h4>
+                        <button id="llm-refresh-models" class="secondary-button" type="button">Refresh</button>
+                      </div>
+                      <div id="llm-model-status" class="llm-notes" role="status" aria-live="polite"></div>
+                      <div id="llm-provider-priority" hidden>
+                        <ol id="llm-provider-priority-list" class="llm-priority-list" aria-label="Provider priority">
+                          ${AI_PROVIDERS.map(aiTestModelRow).join('')}
+                        </ol>
+                        <p id="llm-provider-priority-status" class="sr-only" role="status" aria-live="polite"></p>
+                      </div>
+                    </section>
+                    <div class="llm-preference-line">
+                      <label id="llm-language-title" class="llm-preference-label" for="llm-language-select">Review language</label>
+                      <select id="llm-language-select" class="rename-file-input llm-model-select">
+                        <option value="english">English</option>
+                        <option value="korean" lang="ko">한국어</option>
+                      </select>
                     </div>
-                    <button id="llm-save-key" class="primary-button" type="button">Save</button>
-                    <button id="llm-cancel-replace-key" class="secondary-button" type="button" hidden>Cancel</button>
-                  </div>
-                  <div class="llm-key-row">
-                    <p id="llm-key-status" class="settings-description llm-key-status"></p>
-                    <button id="llm-replace-key" class="secondary-button" type="button" hidden>Replace</button>
-                    <button id="llm-clear-key" class="secondary-button" type="button" hidden>Remove</button>
-                  </div>
-                  <p id="llm-key-message" class="llm-message" role="status" aria-live="polite" hidden></p>
-                  <p id="llm-key-note" class="shortcuts-note">Stored unencrypted in a file only your account can read.</p>
-                </section>
-                <section class="llm-settings-section" aria-labelledby="llm-model-title">
-                  <h4 id="llm-model-title" class="shortcuts-group-title">Model</h4>
-                  <label class="sr-only" for="llm-model-select">Model</label>
-                  <div class="llm-key-row">
-                    <select id="llm-model-select" class="rename-file-input llm-model-select"></select>
-                    <button id="llm-refresh-models" class="secondary-button" type="button">Refresh</button>
-                  </div>
-                  <div id="llm-model-notes" class="llm-notes" role="status" aria-live="polite"></div>
-                </section>
-                <section class="llm-settings-section" aria-labelledby="llm-language-title">
-                  <h4 id="llm-language-title" class="shortcuts-group-title">Review language</h4>
-                  <label class="sr-only" for="llm-language-select">Review language</label>
-                  <div class="llm-key-row">
-                    <select id="llm-language-select" class="rename-file-input llm-model-select">
-                      <option value="english">English</option>
-                      <option value="korean" lang="ko">한국어</option>
-                    </select>
-                  </div>
-                </section>
-                <section class="llm-settings-section llm-usage-section" aria-labelledby="llm-usage-title">
-                  <div class="llm-usage-heading">
-                    <h4 id="llm-usage-title" class="shortcuts-group-title">Usage</h4>
-                    <a id="llm-console-link" class="llm-link" href="https://platform.claude.com/usage" target="_blank" rel="noreferrer noopener">Open Console</a>
-                  </div>
-                  <div id="llm-usage-controls" class="llm-usage-controls" hidden>
-                    <div class="shortcuts-platform-tabs" role="tablist" aria-label="Usage period">
-                      <button id="llm-usage-day-tab" class="shortcuts-platform-tab" type="button" role="tab" aria-controls="llm-usage-body">Day</button>
-                      <button id="llm-usage-week-tab" class="shortcuts-platform-tab" type="button" role="tab" aria-controls="llm-usage-body">Week</button>
+                    <div class="llm-preference-line">
+                      <span class="llm-preference-label">API keys</span>
+                      <button id="llm-manage-keys" class="secondary-button" type="button" aria-label="Manage API keys">Manage</button>
                     </div>
-                    <span id="llm-usage-all-time" class="llm-usage-all-time"></span>
                   </div>
-                  <div id="llm-usage-body" class="llm-usage-body" role="tabpanel"></div>
-                </section>
+                  <section id="llm-key-management" class="llm-key-management" aria-labelledby="llm-key-management-title" hidden>
+                    <div class="llm-generation-heading">
+                      <h4 id="llm-key-management-title" class="shortcuts-group-title">API keys</h4>
+                      <button id="llm-back-to-preferences" class="text-button" type="button">Back</button>
+                    </div>
+                    <div class="llm-providers" aria-label="AI providers">
+                      ${AI_PROVIDERS.map(aiProviderCard).join('')}
+                    </div>
+                  </section>
+                </div>
+                <div id="llm-usage-content" class="llm-ai-content" role="tabpanel" aria-labelledby="llm-usage-tab" hidden>
+                  <section class="llm-settings-section llm-usage-section" aria-labelledby="llm-usage-title">
+                    <h4 id="llm-usage-title" class="sr-only">Usage</h4>
+                    <div class="llm-usage-heading">
+                      <div id="llm-usage-controls" class="llm-usage-controls" hidden>
+                        <div class="shortcuts-platform-tabs" role="tablist" aria-label="Usage period">
+                          <button id="llm-usage-day-tab" class="shortcuts-platform-tab" type="button" role="tab" aria-controls="llm-usage-body">Day</button>
+                          <button id="llm-usage-week-tab" class="shortcuts-platform-tab" type="button" role="tab" aria-controls="llm-usage-body">Week</button>
+                        </div>
+                        <span id="llm-usage-all-time" class="llm-usage-all-time"></span>
+                      </div>
+                      <div class="llm-billing-links" aria-label="Provider usage dashboards">
+                        <a id="llm-console-link" class="llm-link" href="https://platform.claude.com/usage" target="_blank" rel="noreferrer noopener" aria-label="Claude usage dashboard">Claude ↗</a>
+                        <a id="llm-console-link-openai" class="llm-link" href="https://platform.openai.com/usage" target="_blank" rel="noreferrer noopener" aria-label="OpenAI usage dashboard">OpenAI ↗</a>
+                      </div>
+                    </div>
+                    <div id="llm-usage-body" class="llm-usage-body" role="tabpanel"></div>
+                  </section>
+                </div>
               </section>
             </div>
           </div>
@@ -412,8 +473,9 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
           <h2 id="ai-review-model-title" class="rename-file-title">Review code</h2>
           <p id="ai-review-model-message" class="discard-git-message">Sends <code id="ai-review-model-file"></code> and the problem description to <span id="ai-review-model-provider">the model</span> for <span id="ai-review-model-purpose">a review</span>.</p>
           <p id="ai-review-model-test-run" class="ai-review-model-test-run" data-state="omitted"></p>
+          <div id="ai-review-model-provider-tabs" class="ai-review-provider-tabs" role="tablist" aria-label="Model provider" hidden></div>
           <fieldset class="ai-review-model-fieldset">
-            <legend class="ai-review-model-legend">Model</legend>
+            <legend class="sr-only">Model</legend>
             <div id="ai-review-model-list" class="ai-review-model-options"></div>
           </fieldset>
           <div class="rename-file-actions">

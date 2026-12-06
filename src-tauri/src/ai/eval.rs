@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 
-use super::{generate_tests, ledger, AiGenerateRequest, AiPaths, AiRequestUsage, API_BASE_URL};
+use super::{generate_tests, ledger, AiGenerateRequest, AiPaths, AiRequestUsage, API_ENDPOINTS};
 use crate::leetcode::parse_problem_detail;
 use crate::models::DailyProblem;
 
@@ -243,7 +243,7 @@ fn generate_case(paths: &AiPaths, case: &GenerateCase) -> CaseResult {
         ..paths.clone()
     };
     let reply = tauri::async_runtime::block_on(generate_tests(
-        API_BASE_URL,
+        API_ENDPOINTS,
         &call_paths,
         &case.request,
         &|_| {},

@@ -29,7 +29,7 @@ describe('LLM settings wiring in the app', () => {
     await vi.waitFor(() => {
       expect(root.querySelector('#llm-key-status').textContent).toBe('No key saved')
     })
-    expect(backend.aiStatus).toHaveBeenCalledOnce()
+    expect(backend.aiStatus.mock.calls).toEqual([['anthropic'], ['openai']])
     expect(backend.aiUsage).toHaveBeenCalledOnce()
     expect(backend.aiListModels).not.toHaveBeenCalled()
 

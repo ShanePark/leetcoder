@@ -12,8 +12,8 @@ use super::key_store::ApiKey;
 use super::prices::PriceCache;
 use super::stream::{MessageStream, SseParser, StreamUpdate, ToolUse};
 use super::{
-    now_ms, prompt, write_cache_file, AiGenerateRequest, AiModel, AiProblemHelp, AiReview,
-    AiReviewFollowUpRequest, AiReviewMode, AiReviewRequest, DAY_MS,
+    now_ms, prompt, write_cache_file, AiGenerateRequest, AiModel, AiProblemHelp, AiProvider,
+    AiReview, AiReviewFollowUpRequest, AiReviewMode, AiReviewRequest, DAY_MS,
 };
 
 const API_VERSION: &str = "2026-10-21";
@@ -26,7 +26,6 @@ const MAX_MODEL_PAGES: usize = 100;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 64 * 1024;
 const MAX_ERROR_TYPE_CHARS: usize = 64;
-const CATALOG_FILE: &str = "ai-models-anthropic.json";
 const DEFAULT_LINE: &str = "haiku";
 const USER_AGENT: &str = "leetcoder/0.1";
 
@@ -205,7 +204,7 @@ pub(super) struct CatalogModel {
 
 impl CatalogModel {
     /// Requests always use structured output, so only these models can serve one.
-    fn is_listed(&self) -> bool {
+    pub(super) fn is_listed(&self) -> bool {
         self.lifecycle != "retired"
             && self
                 .capabilities
@@ -320,18 +319,19 @@ pub(super) async fn fetch_models(
     Err(ApiError::Malformed)
 }
 
-fn catalog_path(cache_dir: &Path) -> PathBuf {
-    cache_dir.join(CATALOG_FILE)
+pub(super) fn catalog_path(cache_dir: &Path, provider: AiProvider) -> PathBuf {
+    cache_dir.join(format!("ai-models-{}.json", provider.id()))
 }
 
-pub(super) fn load_catalog(cache_dir: &Path) -> Option<Catalog> {
-    let bytes = fs::read(catalog_path(cache_dir)).ok()?;
+pub(super) fn load_catalog(cache_dir: &Path, provider: AiProvider) -> Option<Catalog> {
+    let bytes = fs::read(catalog_path(cache_dir, provider)).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
 /// An empty list is kept out of the cache, since it would unpin every model.
 pub(super) fn store_catalog(
     cache_dir: &Path,
+    provider: AiProvider,
     models: Vec<CatalogModel>,
 ) -> Result<Catalog, String> {
     if models.is_empty() {
@@ -342,34 +342,25 @@ pub(super) fn store_catalog(
         models,
     };
     let bytes = serde_json::to_vec(&catalog).map_err(|error| error.to_string())?;
-    write_cache_file(&catalog_path(cache_dir), &bytes)?;
+    write_cache_file(&catalog_path(cache_dir, provider), &bytes)?;
     Ok(catalog)
 }
 
-pub(super) async fn refresh_catalog(
-    base_url: &str,
-    cache_dir: &Path,
-    key: &ApiKey,
-) -> Result<Catalog, String> {
-    let models = fetch_models(base_url, key)
-        .await
-        .map_err(|error| error.to_string())?;
-    store_catalog(cache_dir, models)
-}
-
-pub(super) fn listed_models(models: &[CatalogModel], prices: &PriceCache) -> Vec<AiModel> {
+pub(super) fn listed_models(
+    models: &[CatalogModel],
+    prices: &PriceCache,
+    provider: AiProvider,
+) -> Vec<AiModel> {
     models
         .iter()
         .filter(|model| model.is_listed())
         .map(|model| AiModel {
             id: model.id.clone(),
+            provider,
             display_name: model.display_name.clone(),
             deprecated: model.lifecycle == "deprecated",
             superseded: is_superseded(model, models),
-            pricing: prices
-                .models
-                .get(&model.id)
-                .map(|cached| cached.prices.into()),
+            pricing: prices.lookup(&model.id).map(|cached| cached.prices.into()),
         })
         .collect()
 }
@@ -420,6 +411,7 @@ pub(super) struct ResolvedModel {
 pub(super) fn resolve_model(
     models: Option<&[CatalogModel]>,
     pinned: Option<&str>,
+    default: fn(&[CatalogModel]) -> Option<&CatalogModel>,
 ) -> Option<ResolvedModel> {
     let Some(models) = models else {
         return pinned.map(|pinned| ResolvedModel {
@@ -438,7 +430,7 @@ pub(super) fn resolve_model(
             });
         }
     }
-    default_model(models).map(|model| ResolvedModel {
+    default(models).map(|model| ResolvedModel {
         served: model.id.clone(),
         fell_back: pinned.is_some(),
     })

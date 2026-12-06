@@ -329,6 +329,7 @@ export function createBackend(): BackendHarness {
     aiStatus: vi.fn().mockResolvedValue({ configured: false, provider: { id: 'anthropic', displayName: 'Claude' } }),
     aiSaveKey: vi.fn().mockResolvedValue({ verified: true }),
     aiClearKey: vi.fn().mockResolvedValue(undefined),
+    aiTestKey: vi.fn().mockResolvedValue(undefined),
     aiListModels: vi.fn().mockResolvedValue({ models: [], defaultModelId: null, fetchedAt: null, error: null }),
     aiGenerateTests: vi.fn().mockResolvedValue({ outcome: 'ok', statements: [], servedModel: '', fellBack: false }),
     reviewAiCode: vi.fn().mockResolvedValue({

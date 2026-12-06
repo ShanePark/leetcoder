@@ -124,7 +124,7 @@ function setup(api: Partial<AiControllerApi> = {}, ui: Partial<AiControllerUi> =
       content: '<p>Two Sum</p>',
     }),
     readContext: () => ({ stub: 'bare', methodHeaders: ['int f()'], canAddCase: true }),
-    selectedModelId: () => null,
+    testModelIds: () => ({}),
     psSignatures: () => [],
     applyStatements: vi.fn(() => ({ ok: true }) as never),
     applyCaseStatements: vi.fn(() => ({ ok: true, methodName: 'test2' }) as never),
@@ -348,8 +348,8 @@ describe('review follow-up flow', () => {
       { chooseReviewModel: vi.fn(() => choice.promise) },
     )
     const reviewing = controller.review()
-    await vi.waitFor(() => {
-      expect(controller.askFollowUp(storedReview(), 'Q')).resolves.toBe(false)
+    await vi.waitFor(async () => {
+      await expect(controller.askFollowUp(storedReview(), 'Q')).resolves.toBe(false)
     })
     choice.resolve({ modelId: 'model-picked' })
     await vi.waitFor(() => {

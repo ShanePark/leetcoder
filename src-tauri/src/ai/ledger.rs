@@ -115,7 +115,7 @@ fn is_approximate(record: &UsageRecord) -> bool {
     };
     non_default(&record.inference_geo, &["global", "not_available"])
         || non_default(&record.speed, &["standard"])
-        || non_default(&record.service_tier, &["standard"])
+        || non_default(&record.service_tier, &["standard", "default"])
 }
 
 fn class_cost(tokens: u64, price: Option<f64>) -> Option<f64> {
@@ -186,7 +186,7 @@ pub(super) fn summarize(
     for record in records {
         let prices = record
             .prices
-            .or_else(|| cache.models.get(&record.model).map(|cached| cached.prices));
+            .or_else(|| cache.lookup(&record.model).map(|cached| cached.prices));
         let cost = prices.and_then(|prices| cost_usd(record, &prices));
         add_record(&mut all_time, record, cost);
         let started = bucket_starts_ms.partition_point(|start| *start <= record.ts);
@@ -214,5 +214,38 @@ pub(super) fn summarize(
             .collect(),
         all_time,
         skipped_lines,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn unpriced_openai_history_uses_official_rates_and_default_tier() {
+        let mut record: UsageRecord = serde_json::from_value(json!({
+            "ts": 100,
+            "provider": "openai",
+            "model": "gpt-6.2-sol",
+            "inputTokens": 1_000,
+            "outputTokens": 200,
+            "cacheReadTokens": 500,
+            "serviceTier": "default"
+        }))
+        .unwrap();
+        let summary = summarize(&[record.clone()], 0, &PriceCache::default(), &[0]);
+        assert!((summary.all_time.cost_usd - 0.00405).abs() < 1e-12);
+        assert_eq!(summary.all_time.unpriced_requests, 0);
+        assert_eq!(summary.all_time.approximate_requests, 0);
+
+        record.prices = Some(Prices {
+            input: 1.0,
+            output: 5.0,
+            cache_read: Some(0.05),
+            cache_write: None,
+        });
+        let summary = summarize(&[record], 0, &PriceCache::default(), &[0]);
+        assert!((summary.all_time.cost_usd - 0.002025).abs() < 1e-12);
     }
 }

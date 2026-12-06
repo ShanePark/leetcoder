@@ -2,11 +2,16 @@ use reqwest::header::HeaderValue;
 use serde_json::{json, Value};
 use std::fmt;
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tempfile::NamedTempFile;
 
-const KEY_FILE: &str = "ai-credentials.json";
+use super::AiProvider;
+
+static CREDENTIALS_LOCK: Mutex<()> = Mutex::new(());
+const UNREADABLE: &str = "The saved API key could not be read. Save the key again.";
 
 /// An API key. It deliberately implements neither `Serialize` nor `Display`, so
 /// it can only leave this type through `expose`.
@@ -39,22 +44,27 @@ impl fmt::Debug for ApiKey {
     }
 }
 
-fn key_path(config_dir: &Path) -> PathBuf {
-    config_dir.join(KEY_FILE)
+fn key_path(config_dir: &Path, provider: AiProvider) -> PathBuf {
+    config_dir.join(match provider {
+        AiProvider::Anthropic => "ai-credentials.json",
+        AiProvider::OpenAi => "ai-credentials-openai.json",
+    })
 }
 
-/// Parse errors from `serde_json` can quote the input, so they are replaced with
-/// a fixed message rather than passed along.
-pub(super) fn load(config_dir: &Path) -> Result<Option<ApiKey>, String> {
-    const UNREADABLE: &str = "The saved API key could not be read. Save the key again.";
-    let bytes = match fs::read(key_path(config_dir)) {
+// JSON parse errors may quote the input, so they never leave this boundary.
+pub(super) fn load(config_dir: &Path, provider: AiProvider) -> Result<Option<ApiKey>, String> {
+    let _guard = CREDENTIALS_LOCK
+        .lock()
+        .map_err(|_| UNREADABLE.to_string())?;
+    let bytes = match fs::read(key_path(config_dir, provider)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(UNREADABLE.to_string()),
     };
     let document: Value = serde_json::from_slice(&bytes).map_err(|_| UNREADABLE.to_string())?;
     let raw = document
-        .pointer("/anthropic/apiKey")
+        .get(provider.id())
+        .and_then(|entry| entry.get("apiKey"))
         .and_then(Value::as_str)
         .ok_or_else(|| UNREADABLE.to_string())?;
     ApiKey::new(raw)
@@ -62,10 +72,13 @@ pub(super) fn load(config_dir: &Path) -> Result<Option<ApiKey>, String> {
         .map_err(|_| UNREADABLE.to_string())
 }
 
-pub(super) fn save(config_dir: &Path, key: &ApiKey) -> Result<(), String> {
+pub(super) fn save(config_dir: &Path, provider: AiProvider, key: &ApiKey) -> Result<(), String> {
+    let _guard = CREDENTIALS_LOCK
+        .lock()
+        .map_err(|_| UNREADABLE.to_string())?;
     let failed = |error: std::io::Error| format!("Could not save the API key: {error}");
     fs::create_dir_all(config_dir).map_err(failed)?;
-    let document = json!({ "anthropic": { "kind": "apiKey", "apiKey": key.expose() } });
+    let document = json!({ provider.id(): { "kind": "apiKey", "apiKey": key.expose() } });
     let mut temporary = NamedTempFile::new_in(config_dir).map_err(failed)?;
     #[cfg(unix)]
     {
@@ -80,15 +93,110 @@ pub(super) fn save(config_dir: &Path, key: &ApiKey) -> Result<(), String> {
         .map_err(failed)?;
     temporary.flush().map_err(failed)?;
     temporary
-        .persist(key_path(config_dir))
+        .persist(key_path(config_dir, provider))
         .map_err(|error| failed(error.error))?;
     Ok(())
 }
 
-pub(super) fn clear(config_dir: &Path) -> Result<(), String> {
-    match fs::remove_file(key_path(config_dir)) {
+pub(super) fn clear(config_dir: &Path, provider: AiProvider) -> Result<(), String> {
+    let _guard = CREDENTIALS_LOCK
+        .lock()
+        .map_err(|_| UNREADABLE.to_string())?;
+    match fs::remove_file(key_path(config_dir, provider)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("Could not remove the API key: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_keys_are_saved_replaced_and_removed_independently() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        save(
+            path,
+            AiProvider::Anthropic,
+            &ApiKey::new("claude-secret").unwrap(),
+        )
+        .unwrap();
+        save(
+            path,
+            AiProvider::OpenAi,
+            &ApiKey::new("openai-secret").unwrap(),
+        )
+        .unwrap();
+        save(
+            path,
+            AiProvider::OpenAi,
+            &ApiKey::new("openai-replacement").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            load(path, AiProvider::Anthropic).unwrap().unwrap().expose(),
+            "claude-secret"
+        );
+        assert_eq!(
+            load(path, AiProvider::OpenAi).unwrap().unwrap().expose(),
+            "openai-replacement"
+        );
+        clear(path, AiProvider::Anthropic).unwrap();
+        clear(path, AiProvider::Anthropic).unwrap();
+        assert!(load(path, AiProvider::Anthropic).unwrap().is_none());
+        assert_eq!(
+            load(path, AiProvider::OpenAi).unwrap().unwrap().expose(),
+            "openai-replacement"
+        );
+    }
+
+    #[test]
+    fn existing_claude_file_is_read_without_migration_or_network() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join("ai-credentials.json"),
+            br#"{"anthropic":{"kind":"apiKey","apiKey":"legacy-secret"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            load(root.path(), AiProvider::Anthropic)
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "legacy-secret"
+        );
+        assert!(load(root.path(), AiProvider::OpenAi).unwrap().is_none());
+    }
+
+    #[test]
+    fn malformed_key_files_cannot_echo_the_secret_in_errors() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            key_path(root.path(), AiProvider::OpenAi),
+            b"secret-invalid-json",
+        )
+        .unwrap();
+        let error = load(root.path(), AiProvider::OpenAi).unwrap_err();
+        assert_eq!(error, UNREADABLE);
+        assert!(!error.contains("secret-invalid-json"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_and_replaced_provider_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        for provider in [AiProvider::Anthropic, AiProvider::OpenAi] {
+            for key in ["first-secret", "second-secret"] {
+                save(root.path(), provider, &ApiKey::new(key).unwrap()).unwrap();
+                let mode = fs::metadata(key_path(root.path(), provider))
+                    .unwrap()
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o777, 0o600);
+            }
+        }
     }
 }

@@ -252,22 +252,29 @@ export function createBackendClient(
       await invoke<unknown>('apply_update')
     },
 
-    async aiStatus() {
-      const response = await invoke<unknown>('ai_status')
+    async aiStatus(provider) {
+      const response = await invoke<unknown>('ai_status', provider ? { provider } : undefined)
       return normalizeAiStatus(response)
     },
 
-    async aiSaveKey(apiKey) {
-      const response = await invoke<unknown>('ai_save_key', { apiKey })
+    async aiSaveKey(apiKey, provider) {
+      const response = await invoke<unknown>('ai_save_key', provider ? { apiKey, provider } : { apiKey })
       return normalizeAiKeySaveResult(response)
     },
 
-    async aiClearKey() {
-      await invoke<unknown>('ai_clear_key')
+    async aiClearKey(provider) {
+      await invoke<unknown>('ai_clear_key', provider ? { provider } : undefined)
     },
 
-    async aiListModels(refresh) {
-      const response = await invoke<unknown>('ai_list_models', { refresh })
+    async aiTestKey(provider) {
+      await invoke<unknown>('ai_test_key', { provider })
+    },
+
+    async aiListModels(refresh, preferredProvider) {
+      const response = await invoke<unknown>('ai_list_models', {
+        refresh,
+        ...(preferredProvider ? { preferredProvider } : {}),
+      })
       return normalizeAiModelList(response)
     },
 

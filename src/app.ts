@@ -73,7 +73,8 @@ import {
 } from './app/tabs-view'
 import { TestRunController } from './app/test-run-controller'
 import { ToastController } from './app/toast-controller'
-import { LlmSettingsController, readLlmResponseLanguage, readSelectedLlmModel } from './app/llm-settings-controller'
+import { LlmSettingsController, readLlmResponseLanguage } from './app/llm-settings-controller'
+import { readPreferredTestProvider, readTestModelIds } from './app/ai-providers'
 import {
   aiButtonMode,
   aiFillMayTakeFocus,
@@ -710,7 +711,8 @@ export class LeetcoderApp {
         }),
         headerProblem: () => this.state.dailyProblem,
         readContext: () => this.editor.aiTestContext(),
-        selectedModelId: () => readSelectedLlmModel(this.storage),
+        testModelIds: () => readTestModelIds(this.storage),
+        preferredTestProvider: () => readPreferredTestProvider(this.storage),
         psSignatures: () => psSignatures(this.psLibraryMetadata),
         applyStatements: (statements) => this.editor.applyAiTests(statements),
         applyCaseStatements: (statements) => this.editor.applyAiCaseTest(statements),

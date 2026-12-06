@@ -132,8 +132,43 @@
 /* ---------------------------------------------------------------- */
 
 .ai-review-model-dialog {
-  width: min(460px, 100%);
+  width: min(560px, 100%);
   max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.ai-review-provider-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.ai-review-provider-tabs[hidden] {
+  display: none;
+}
+
+.ai-review-provider-tab {
+  flex: 1;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ai-review-provider-tab[aria-selected='true'] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.ai-review-provider-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* Long solution file names wrap rather than run past the dialog edge. */
@@ -179,22 +214,9 @@
   border: 0;
 }
 
-.ai-review-model-legend {
-  margin-bottom: 6px;
-  padding: 0;
-  color: var(--text-dim);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-/* Same grouped-row list as the theme picker; the chosen row is tinted and checked. */
 .ai-review-model-options {
   display: flex;
-  max-height: min(320px, 45vh);
   flex-direction: column;
-  overflow-y: auto;
   border-radius: var(--radius-md);
   background: var(--surface-2);
 }
@@ -204,11 +226,11 @@
   position: relative;
   display: flex;
   min-width: 0;
-  min-height: 48px;
+  min-height: 44px;
   flex: none;
   align-items: center;
   gap: 12px;
-  padding: 8px 14px;
+  padding: 10px 12px;
   cursor: pointer;
   transition: background-color 120ms ease;
 }
@@ -256,11 +278,12 @@
 }
 
 .ai-review-model-copy {
-  display: flex;
+  display: grid;
   min-width: 0;
   flex: 1;
-  flex-direction: column;
-  gap: 2px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 8px;
 }
 
 .ai-review-model-name {
@@ -279,7 +302,7 @@
 
 .ai-review-model-price {
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -292,6 +315,12 @@
   color: var(--text-faint);
   font-size: 12px;
   line-height: 1.5;
+}
+
+@media (max-width: 560px) {
+  .ai-review-model-copy {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

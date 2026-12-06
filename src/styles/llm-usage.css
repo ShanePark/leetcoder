@@ -1,0 +1,153 @@
+.llm-usage-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 4px 0 6px;
+}
+
+.llm-usage-segments {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-2);
+}
+
+.llm-usage-segment {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.llm-usage-segment[aria-pressed="true"] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.llm-usage-segment:hover,
+.llm-usage-legend-item:hover {
+  color: var(--text);
+}
+
+.llm-usage-segment:focus-visible,
+.llm-usage-legend-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.llm-usage-period-summary {
+  margin-bottom: 4px;
+}
+
+.llm-usage-period-value {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.llm-usage-chart-scale {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.llm-usage-comparison-chart {
+  height: 84px;
+  background: repeating-linear-gradient(to top, transparent 0, transparent calc(50% - 1px), var(--border) 50%, transparent calc(50% + 1px));
+}
+
+.llm-usage-comparison-chart .llm-usage-bar {
+  padding-top: 0;
+}
+
+.llm-usage-stack {
+  display: flex;
+  width: 100%;
+  max-width: 26px;
+  height: 100%;
+  flex-direction: column-reverse;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 0;
+}
+
+.llm-usage-stack .llm-usage-bar-mark {
+  width: 100%;
+  max-width: none;
+  flex-shrink: 0;
+  border-radius: 0;
+  opacity: 0.65;
+}
+
+.llm-usage-stack .llm-usage-bar-mark:last-child {
+  border-radius: 3px 3px 0 0;
+}
+
+.llm-usage-stack .llm-usage-bar-mark.is-unpriced {
+  min-height: 3px;
+  background-image: repeating-linear-gradient(135deg, transparent 0, transparent 2px, #0005 2px, #0005 4px);
+}
+
+.llm-usage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin: 2px 0 6px;
+}
+
+.llm-usage-legend-item {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  cursor: pointer;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.llm-usage-legend-item[aria-pressed="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.llm-usage-legend-item[data-muted="true"] {
+  opacity: 0.45;
+}
+
+.llm-usage-legend-item[data-muted="true"]:hover {
+  opacity: 0.8;
+}
+
+.llm-usage-swatch {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 2px;
+}
+
+.llm-usage-body > .llm-usage-breakdown {
+  min-height: 0;
+  flex: 0 0 auto;
+  margin: 2px 0 3px;
+  padding: 0;
+  overflow: visible;
+}
