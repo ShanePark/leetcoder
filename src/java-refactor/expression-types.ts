@@ -33,6 +33,43 @@ function promotedNumericType(types: readonly (string | null)[]): string | null {
   return 'int'
 }
 
+function setCollectorName(
+  source: string,
+  node: JavaSyntaxNode,
+  declarations: readonly JavaDeclaration[],
+): 'toSet' | undefined {
+  const arguments_ = node.getChild('ArgumentList')
+  const collector = arguments_ ? expressionChildren(arguments_) : []
+  if (collector.length !== 1 || collector[0].name !== 'MethodInvocation') return undefined
+  const factory = collector[0]
+  const factoryArguments = factory.getChild('ArgumentList')
+  if (methodInvocationName(source, factory) !== 'toSet'
+    || factory.getChild('TypeArguments')
+    || !factoryArguments || expressionChildren(factoryArguments).length !== 0
+    || descendants(factory).some((candidate) => candidate.type.isError)) return undefined
+  const receiver = methodInvocationReceiverText(source, factory)
+  if (receiver === 'java.util.stream.Collectors') return 'toSet'
+  if (receiver !== 'Collectors' || declarationAt(declarations, receiver, factory.from)
+    || declarations.some((declaration) => declaration.kind === 'field' && declaration.name === receiver
+      && declaration.scopeStart <= factory.from && factory.to <= declaration.scopeEnd)) return undefined
+  let root = node
+  while (root.parent) root = root.parent
+  const conflictingType = descendants(root, (candidate) => (
+    ['ClassDeclaration', 'InterfaceDeclaration', 'EnumDeclaration', 'RecordDeclaration'].includes(candidate.name)
+  )).some((candidate) => {
+    const definition = candidate.getChild('Definition')
+    return definition !== null && source.slice(definition.from, definition.to) === receiver
+  })
+  const conflictingImport = descendants(root, (candidate) => candidate.name === 'ImportDeclaration')
+    .some((candidate) => {
+      if (candidate.getChild('static')) return false
+      const imported = descendants(candidate, (part) => part.name === 'Identifier')
+        .map((part) => source.slice(part.from, part.to)).join('.')
+      return imported.endsWith('.Collectors') && imported !== 'java.util.stream.Collectors'
+    })
+  return conflictingType || conflictingImport ? undefined : 'toSet'
+}
+
 
 function knownMethodReturnType(
   source: string,
@@ -61,7 +98,13 @@ function knownMethodReturnType(
       return promotedNumericType(argumentTypes)
     }
   }
-  if (receiverType && receiverText !== '') return javaLibraryReturnType(receiverType, name)
+  if (receiverType && receiverText !== '') {
+    const argumentList = node.getChild('ArgumentList')
+    if ((name === 'stream' || name === 'parallelStream')
+      && (!argumentList || expressionChildren(argumentList).length !== 0)) return null
+    return javaLibraryReturnType(receiverType, name, name === 'collect'
+      ? setCollectorName(source, node, declarations) : undefined)
+  }
   return null
 }
 

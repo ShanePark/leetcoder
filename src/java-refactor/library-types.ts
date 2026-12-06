@@ -56,9 +56,18 @@ export function javaLibraryMayUnbox(name: string): boolean {
  * Boxed elements become primitives because solutions use collection elements
  * as plain numbers.
  */
-export function javaLibraryReturnType(receiverType: string, name: string): string | null {
+export function javaLibraryReturnType(receiverType: string, name: string, collector?: 'toSet'): string | null {
   const base = simpleTypeName(receiverType)
   const generics = typeArguments(receiverType)
+  const rawType = receiverType.replace(/<.*>/gs, '').trim()
+  if (/^(?:java\.util\.)?(?:Collection|List|Set|Queue|Deque|ArrayList|LinkedList|HashSet|LinkedHashSet|TreeSet|Stack|Vector|ArrayDeque|PriorityQueue)$/.test(rawType)
+    && (name === 'stream' || name === 'parallelStream')) {
+    return generics[0] ? `java.util.stream.Stream<${generics[0]}>` : 'java.util.stream.Stream'
+  }
+  if (rawType === 'java.util.stream.Stream' && name === 'collect' && collector === 'toSet') {
+    const element = generics[0]
+    return element && !element.startsWith('?') ? `Set<${element}>` : null
+  }
   if (base === 'String') {
     if (name === 'length' || name === 'hashCode' || name === 'indexOf' || name === 'compareTo') return 'int'
     if (name === 'charAt') return 'char'
@@ -84,6 +93,10 @@ export function javaLibraryReturnType(receiverType: string, name: string): strin
   } else if (/Set$/.test(base) && (name === 'remove' || name === 'add')) {
     return 'boolean'
   } else if (/Map$/.test(base)) {
+    if (name === 'values') {
+      if (!/^(?:java\.util\.)?(?:Map|HashMap|LinkedHashMap|TreeMap|SortedMap|NavigableMap|WeakHashMap|IdentityHashMap|EnumMap)$/.test(rawType)) return null
+      return generics[1] ? `Collection<${generics[1]}>` : 'Collection'
+    }
     if (MAP_VALUE_METHODS.has(name)) element = generics[1]
     else if (/Key$/.test(name)) element = generics[0]
   } else if (ELEMENT_METHODS.has(name)) {

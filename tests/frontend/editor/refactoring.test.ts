@@ -7,6 +7,7 @@ import {
   inlineJavaField,
   introduceJavaVariable,
   isIntroduceVariableShortcut,
+  javaAutoImports,
   planJavaVariableInsertion,
 } from '../../../src/editor'
 import { runEditorCommand, mutableEditorView, javaState, applyUndo } from './helpers'
@@ -204,6 +205,109 @@ describe('Introduce Variable', () => {
     }
 }`)
     }
+  })
+
+  it.each([
+    ['Map<Integer, Integer>', 'Collection<Integer>'],
+    ['HashMap<String, List<Integer>>', 'Collection<List<Integer>>'],
+    ['java.util.TreeMap<String, ? extends Number>', 'Collection<? extends Number>'],
+    ['Map<String, ? super Integer>', 'Collection<? super Integer>'],
+    ['Map', 'Collection'],
+    ['CustomMap<Integer, Integer>', 'var'],
+    ['Unknown', 'var'],
+  ])('introduces the values of %s with type %s', (mapType, resultType) => {
+    const expression = 'map.values()'
+    const source = `class S {
+    void f(${mapType} map) {
+        ${expression};
+    }
+}`
+    const from = source.indexOf(expression)
+    const state = runEditorCommand(
+      javaState(source).update({ selection: { anchor: from + expression.length } }).state,
+      introduceJavaVariable,
+    )
+
+    expect(state.doc.toString()).toContain(`${resultType} values = ${expression};`)
+    expect(state.sliceDoc(state.selection.main.from, state.selection.main.to)).toBe('values')
+  })
+
+  it.each([
+    ['map.values()', 'Collection<Integer>', 'Collection'],
+    ['map.values().stream().collect(Collectors.toSet())', 'Set<Integer>', 'Set'],
+  ])('imports the type of %s and keeps its declaration and usage selected in one undoable edit', (expression, type, imported) => {
+    const source = `import java.util.HashMap;
+import java.util.Map;
+
+class S {
+    int[] validArrangement(int[][] pairs) {
+        Map<Integer, Integer> map = new HashMap<>();
+        for (int[] pair : pairs) {
+            map.put(pair[0], pair[1]);
+        }
+        consume(${expression});
+        return null;
+    }
+}`
+    const from = source.indexOf(expression)
+    const initial = EditorState.create({
+      doc: source,
+      extensions: [java(), history(), javaAutoImports, EditorState.allowMultipleSelections.of(true)],
+    })
+    const state = runEditorCommand(
+      initial.update({ selection: { anchor: from, head: from + expression.length } }).state,
+      introduceJavaVariable,
+    )
+    const transformed = state.doc.toString()
+
+    expect(transformed).toContain(`import java.util.${imported};`)
+    expect(transformed).toContain(`        ${type} values = ${expression};\n        consume(values);`)
+    expect(state.selection.ranges.map((range) => state.sliceDoc(range.from, range.to)))
+      .toEqual(['values', 'values'])
+    expect(applyUndo(state).state.doc.toString()).toBe(source)
+  })
+
+  it.each([
+    ['Map<Integer, Integer>', 'map.values().stream().collect(Collectors.toSet())', 'Set<Integer>'],
+    ['HashMap<String, List<Integer>>', 'map.values().stream().collect(Collectors.toSet())', 'Set<List<Integer>>'],
+    ['java.util.Map<String, Integer>', 'map.values().parallelStream().collect(java.util.stream.Collectors.toSet())', 'Set<Integer>'],
+    ['Map<String, ? extends Number>', 'map.values().stream().collect(Collectors.toSet())', 'var'],
+    ['Map<String, ? super Integer>', 'map.values().stream().collect(Collectors.toSet())', 'var'],
+    ['Map', 'map.values().stream().collect(Collectors.toSet())', 'var'],
+    ['CustomMap<String, Integer>', 'map.values().stream().collect(Collectors.toSet())', 'var'],
+    ['Map<String, Integer>', 'map.values().stream().collect(customCollector())', 'var'],
+    ['Map<String, Integer>', 'map.values().stream().collect(CustomCollectors.toSet())', 'var'],
+    ['Map<String, Integer>', 'map.values().stream().collect(Collectors.toSet(1))', 'var'],
+    ['Map<String, Integer>', 'map.values().stream().map(v -> v.toString()).collect(Collectors.toSet())', 'var'],
+  ])('infers %s collected with %s as %s', (mapType, expression, expectedType) => {
+    const source = `class S {
+    void f(${mapType} map) {
+        ${expression};
+    }
+}`
+    const from = source.indexOf(expression)
+    const state = runEditorCommand(
+      javaState(source).update({ selection: { anchor: from + expression.length } }).state,
+      introduceJavaVariable,
+    )
+    expect(state.doc.toString()).toContain(`${expectedType} values = ${expression};`)
+    expect(state.sliceDoc(state.selection.main.from, state.selection.main.to)).toBe('values')
+  })
+
+  it.each([
+    ['import other.Collectors;\n', ''],
+    ['', '    static class Collectors { static Object toSet() { return null; } }\n'],
+    ['', '    Object Collectors;\n'],
+  ])('keeps collector type inference conservative for shadowed names', (imports, member) => {
+    const expression = 'map.values().stream().collect(Collectors.toSet())'
+    const source = `${imports}class S {
+${member}    void f(Map<Integer, Integer> map) {
+        ${expression};
+    }
+}`
+    const from = source.indexOf(expression)
+    const plan = planJavaVariableInsertion(source, from, from + expression.length)
+    expect(plan?.type).toBe('var')
   })
 
   it('keeps an enclosing call together when the caret follows it', () => {

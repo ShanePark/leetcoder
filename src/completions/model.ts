@@ -78,6 +78,7 @@ export const JAVA_TYPE_IMPORTS: Readonly<Record<string, string>> = {
   Arrays: 'java.util.Arrays',
   BigDecimal: 'java.math.BigDecimal',
   BigInteger: 'java.math.BigInteger',
+  Collection: 'java.util.Collection',
   Collections: 'java.util.Collections',
   Collectors: 'java.util.stream.Collectors',
   Comparator: 'java.util.Comparator',
