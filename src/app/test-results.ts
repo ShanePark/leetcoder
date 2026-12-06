@@ -330,6 +330,21 @@ export function relevantTestStackFrames(details: string | null | undefined): str
     .slice(0, 4)
 }
 
+/** The failing call inside this test, which can differ from the exception's throw site. */
+export function failedTestInvocationLocation(test: TestCaseResult): { file: string; line: number } | null {
+  if (test.status !== 'failed' && test.status !== 'error') return null
+  const method = /^([$\w]+)(?:\s*\(|\s*\[|$)/.exec(test.name.trim())?.[1]
+  if (!method) return null
+  for (const entry of test.details?.split(/\r?\n/) ?? []) {
+    const frame = /^\s*at\s+(?:[^\s/]+\/)?([$\w.]+)\.([$\w]+)\(([^():]+):(\d+)\)\s*$/.exec(entry)
+    if (!frame || frame[2] !== method || (test.className && frame[1] !== test.className)) continue
+    if (!test.className && (!test.file || !sourcePathsMatch(test.file, frame[3]))) continue
+    const line = validSourceLine(Number(frame[4]))
+    if (line !== null) return { file: frame[3], line }
+  }
+  return null
+}
+
 /**
  * Every test stays visible. For a finished run the list is bucketed so the
  * actionable rows come first (failed, then errors, then passed, then

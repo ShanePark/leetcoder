@@ -4,6 +4,7 @@ import {
   charDiffSegments,
   conciseTestFailureMessage,
   defaultVisibleTests,
+  failedTestInvocationLocation,
   filterTestDiagnostics,
   normalizeTestPhase,
   presentTestResult,
@@ -173,7 +174,7 @@ export function renderTestResults(
     callbacks.onSelectTest,
   ))
   for (const test of visibleTests) {
-    list.append(renderTestTreeItem(test, selectedTestKey, callbacks.onSelectTest))
+    list.append(renderTestTreeItem(test, selectedTestKey, model.selectedPath, callbacks))
   }
   if (isRunning && result.tests.length === 0) {
     const empty = document.createElement('div')
@@ -287,10 +288,11 @@ function renderRunItem(
 function renderTestTreeItem(
   test: TestCaseResult,
   selectedTestKey: string | null,
-  onSelectTest: (key: string, focus: boolean) => void,
+  selectedPath: string | null,
+  callbacks: TestResultsViewCallbacks,
 ): HTMLButtonElement {
   const key = testResultKey(test)
-  const item = treeItem(`test-tree-item test-row-${test.status}`, key, selectedTestKey === key, onSelectTest)
+  const item = treeItem(`test-tree-item test-row-${test.status}`, key, selectedTestKey === key, callbacks.onSelectTest)
   item.append(statusIcon(test.status))
   const name = document.createElement('span')
   name.className = 'test-name'
@@ -298,11 +300,22 @@ function renderTestTreeItem(
   item.append(name)
   const facts = document.createElement('span')
   facts.className = 'test-tree-facts'
+  const location = failedTestInvocationLocation(test)
+  const labels: string[] = location ? [`line ${location.line}`] : []
   if (test.durationMs !== null && test.durationMs !== undefined) {
-    facts.textContent = formatDuration(test.durationMs)
+    labels.push(formatDuration(test.durationMs))
   }
+  facts.textContent = labels.join(' · ')
   item.setAttribute('aria-label', `${test.displayName || test.name}, ${testStatusLabel(test.status)}${facts.textContent ? `, ${facts.textContent}` : ''}`)
-  if (test.className) {
+  if (location) {
+    const matchesCurrentFile = selectedPath !== null && sourcePathsMatch(selectedPath, location.file)
+    item.title = [test.className, `${sourceBasename(location.file)}:${location.line}`,
+      ...(matchesCurrentFile ? ['Double-click to reveal this test call in the editor'] : [])]
+      .filter(Boolean).join('\n')
+    if (matchesCurrentFile) {
+      item.addEventListener('dblclick', () => callbacks.onRevealLocation(location.line))
+    }
+  } else if (test.className) {
     item.title = test.className
   }
   item.append(facts)

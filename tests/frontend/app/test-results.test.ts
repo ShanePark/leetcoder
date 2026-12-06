@@ -14,8 +14,40 @@ import {
   testResultBannerMessage,
 } from '../../../src/app'
 import type { TestCaseResult, TestDiagnostic } from '../../../src/backend'
+import { failedTestInvocationLocation } from '../../../src/app/test-results'
 
 describe('test failure and diagnostic presentation helpers', () => {
+  it('finds the active test call after implementation and framework frames', () => {
+    const test: TestCaseResult = {
+      name: 'test()', className: 'shane.leetcode.Q2097', status: 'error',
+      file: 'Q2097.java', line: 47,
+      details: 'java.util.NoSuchElementException: No value present\n'
+        + '    at java.base/java.util.Optional.orElseThrow(Optional.java:377)\n'
+        + '    at shane.leetcode.Q2097.findRoot(Q2097.java:47)\n'
+        + '    at shane.leetcode.Q2097.validArrangement(Q2097.java:29)\n'
+        + '    at org.junit.internal.TestHelper.test(TestHelper.java:99)\n'
+        + '    at other.Q2097.test(Q2097.java:70)\n'
+        + '    at shane.leetcode.Q2097.test(Q2097.java:18)',
+    }
+    expect(failedTestInvocationLocation(test)).toEqual({ file: 'Q2097.java', line: 18 })
+    expect(failedTestInvocationLocation({ ...test, status: 'passed' })).toBeNull()
+    expect(failedTestInvocationLocation({ ...test, details: 'at shane.leetcode.Q2097.findRoot(Q2097.java:47)' })).toBeNull()
+  })
+
+  it('matches parameterized method names and preserves unknown test locations', () => {
+    const test: TestCaseResult = {
+      name: 'checksPair(int, int)[2]', className: 'example.Q1', status: 'failed',
+      details: '    at app/example.Q1.checksPair(Q1.java:22)',
+    }
+    expect(failedTestInvocationLocation(test)).toEqual({ file: 'Q1.java', line: 22 })
+    expect(failedTestInvocationLocation({ ...test, className: undefined, file: 'src/Q1.java' }))
+      .toEqual({ file: 'Q1.java', line: 22 })
+    expect(failedTestInvocationLocation({ ...test, className: undefined, file: 'src/Other.java' })).toBeNull()
+    expect(failedTestInvocationLocation({ ...test, name: '[2] custom display name' })).toBeNull()
+    expect(failedTestInvocationLocation({ ...test, details: 'at example.Q1.checksPair(Q1.java:0)' })).toBeNull()
+    expect(failedTestInvocationLocation({ ...test, details: undefined })).toBeNull()
+  })
+
   it('labels stopped and timed-out runs with their termination reason', () => {
     const stopped = {
       success: false,

@@ -24,6 +24,7 @@ class FakeClassList {
 }
 
 class FakeElement {
+  readonly listeners = new Map<string, (event: unknown) => void>()
   readonly children: FakeElement[] = []
   readonly attributes = new Map<string, string>()
   readonly dataset: Record<string, string> = {}
@@ -70,7 +71,9 @@ class FakeElement {
     this.attributes.delete(name)
   }
 
-  addEventListener(_type: string, _listener: (event: unknown) => void): void {}
+  addEventListener(type: string, listener: (event: unknown) => void): void {
+    this.listeners.set(type, listener)
+  }
 
   querySelector<T extends FakeElement = FakeElement>(selector: string): T | null {
     return this.querySelectorAll<T>(selector)[0] ?? null
@@ -168,7 +171,11 @@ function model(testResult: TestResult | null, overrides: Partial<TestResultsView
   }
 }
 
-function render(testResult: TestResult | null, overrides: Partial<TestResultsViewModel> = {}): FakeRoot {
+function render(
+  testResult: TestResult | null,
+  overrides: Partial<TestResultsViewModel> = {},
+  onRevealLocation = vi.fn(),
+): FakeRoot {
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
     value: new FakeDocument(),
@@ -176,7 +183,7 @@ function render(testResult: TestResult | null, overrides: Partial<TestResultsVie
   const root = new FakeRoot()
   renderTestResults(root as unknown as HTMLElement, model(testResult, overrides), {
     onSelectTest: vi.fn(),
-    onRevealLocation: vi.fn(),
+    onRevealLocation,
   })
   return root
 }
@@ -226,6 +233,40 @@ describe('test result termination display', () => {
 })
 
 describe('run summary in the test list', () => {
+  it('shows and reveals the failing test call while retaining the exception location in details', () => {
+    const test = {
+      name: 'test()', className: 'example.Q1', status: 'error' as const, durationMs: 25,
+      file: 'Q1.java', line: 47,
+      details: 'at example.Q1.findRoot(Q1.java:47)\n'
+        + 'at example.Q1.validArrangement(Q1.java:29)\n'
+        + 'at example.Q1.test(Q1.java:18)',
+    }
+    const onRevealLocation = vi.fn()
+    const root = render(
+      finished(false, 'test', { total: 1, failed: 1, errors: 1 }, [test]),
+      { selectedTestKey: 'example.Q1:test()' },
+      onRevealLocation,
+    )
+    const row = root.querySelector('.test-row-error')!
+    expect(row.querySelector('.test-tree-facts')?.textContent).toBe('line 18 · 25ms')
+    expect(row.getAttribute('aria-label')).toBe('test(), error, line 18 · 25ms')
+    expect(row.title).toContain('Q1.java:18')
+    expect(root.querySelector('.result-location')?.textContent).toContain('Q1.java:47')
+    row.listeners.get('dblclick')?.({})
+    expect(onRevealLocation).toHaveBeenCalledWith(18)
+  })
+
+  it('keeps a row without the active test frame free of a guessed line or navigation', () => {
+    const root = render(finished(false, 'test', { total: 1, failed: 1 }, [{
+      name: 'test()', className: 'example.Q1', status: 'failed', durationMs: 25,
+      file: 'Q1.java', line: 47,
+      details: 'at example.Q1.findRoot(Q1.java:47)',
+    }]))
+    const row = root.querySelector('.test-row-failed')!
+    expect(row.querySelector('.test-tree-facts')?.textContent).toBe('25ms')
+    expect(row.listeners.has('dblclick')).toBe(false)
+  })
+
   it('leads the list with a passed verdict, test count, and duration', () => {
     const root = render(finished(true, 'test', { total: 2, passed: 2, durationMs: 91 }, [
       { name: 'first', status: 'passed', durationMs: 40 },

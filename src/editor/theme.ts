@@ -32,6 +32,8 @@ export const leetcoderTheme = EditorView.theme({
     color: editorPalette.text,
     backgroundColor: editorPalette.background,
     fontSize: '14px',
+  },
+  '&.cm-editor': {
     height: '100%',
   },
   '.cm-content': {
