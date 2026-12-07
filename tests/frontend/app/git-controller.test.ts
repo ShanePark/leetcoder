@@ -83,18 +83,21 @@ describe('GitController', () => {
     expect(controller.state.diffLoading).toBe(false)
   })
 
-  it('selects files that appear between refreshes while keeping explicit unchecks', async () => {
+  it('selects new files and keeps an explicit uncheck made during refresh', async () => {
+    const nextStatus = deferred<unknown>()
     const backend: GitBackendClient = {
       listGitChanges: vi.fn()
         .mockResolvedValueOnce(' M Q1.java\n M Q2.java')
-        .mockResolvedValueOnce(' M Q1.java\n M Q2.java\n?? Q3.java'),
+        .mockReturnValueOnce(nextStatus.promise),
       getGitDiff: vi.fn().mockResolvedValue(''),
     }
     const { controller } = harness(backend)
 
     await controller.refreshStatus()
+    const refresh = controller.refreshStatus()
     controller.toggleFile('Q1.java', false)
-    await controller.refreshStatus()
+    nextStatus.resolve(' M Q1.java\n M Q2.java\n?? Q3.java')
+    await refresh
 
     expect(controller.state.selectedPaths).toEqual(['Q2.java', 'Q3.java'])
   })

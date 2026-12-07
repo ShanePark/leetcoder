@@ -22,7 +22,7 @@ describe('Git selection indexing', () => {
 
 
 describe('Git selection controls', () => {
-  it('reflects empty, partial, all, cleared and busy selection in the heading checkbox', () => {
+  it('keeps selection available during refresh and disables it when busy or empty', () => {
     const elements = new Map<string, { disabled: boolean; checked?: boolean; indeterminate?: boolean }>()
     const root = { querySelector: (selector: string) => {
       if (!elements.has(selector)) elements.set(selector, { disabled: false })
@@ -46,12 +46,14 @@ describe('Git selection controls', () => {
     git.selectedPaths = []
     update()
     expect(checkbox).toMatchObject({ checked: false, indeterminate: false, disabled: false })
-    for (const state of ['busy', 'loading'] as const) {
-      git[state] = true
-      update()
-      expect(checkbox.disabled).toBe(true)
-      git[state] = false
-    }
+    git.loading = true
+    update()
+    expect(checkbox.disabled).toBe(false)
+    git.loading = false
+    git.busy = true
+    update()
+    expect(checkbox.disabled).toBe(true)
+    git.busy = false
     model.busy = true
     update()
     expect(checkbox.disabled).toBe(true)

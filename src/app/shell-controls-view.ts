@@ -124,8 +124,8 @@ export class ShellControlsView {
     this.root.querySelectorAll<HTMLInputElement>('.problem-lookup-input').forEach((input) => {
       input.disabled = busy || this.state.dailyLoading
     })
-    this.root.querySelectorAll<HTMLInputElement>('.git-file-checkbox').forEach((checkbox) => {
-      checkbox.disabled = busy || this.state.git.busy || this.state.git.loading
+    this.root.querySelectorAll<HTMLInputElement>('.git-file-row .git-file-checkbox').forEach((checkbox) => {
+      checkbox.disabled = busy || this.state.git.busy
     })
     this.root.querySelectorAll<HTMLButtonElement>('.git-file-button').forEach((button) => {
       button.disabled = busy || this.state.git.busy

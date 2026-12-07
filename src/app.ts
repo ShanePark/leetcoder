@@ -637,6 +637,10 @@ export class LeetcoderApp {
         const file = this.selectedFile()
         if (file) void this.fileOperationsController.duplicateFile(file)
       },
+      discardChanges: () => {
+        const path = this.state.selectedPath
+        if (path) this.fileDialogs.openEditorDiscardDialog(path, this.editor.view.contentDOM)
+      },
       deleteFile: () => {
         const file = this.selectedFile()
         if (file) this.fileDialogs.openDeleteFileDialog(file, this.editor.view.contentDOM)

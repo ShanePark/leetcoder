@@ -132,6 +132,29 @@ describe('file dialog orchestration', () => {
     expect(dom.document.activeElement).toBe(dom.root.querySelector('#git-tab'))
   })
 
+  it('confirms only the editor path and returns focus there on cancellation or completion', async () => {
+    const origin = dom.document.createElement('div')
+    const focusTarget = origin as unknown as HTMLElement
+    h.state.git.rowSelectedPaths = [file.path, 'another.java']
+
+    h.controller.openEditorDiscardDialog(file.path, focusTarget)
+    expect(renderDiscardGitDialog).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      files: [{ path: file.path }],
+    }))
+    expect(h.operations.discardGitChanges).not.toHaveBeenCalled()
+    await Promise.resolve()
+    expect(dom.document.activeElement).toBe(dom.root.querySelector('#cancel-discard-git'))
+    dom.root.querySelector('#cancel-discard-git').dispatch('click')
+    expect(dom.document.activeElement).toBe(origin)
+    expect(h.operations.discardGitChanges).not.toHaveBeenCalled()
+
+    h.controller.openEditorDiscardDialog(file.path, focusTarget)
+    dom.root.querySelector('#discard-git-form').dispatch('submit', { preventDefault: vi.fn() })
+    expect(h.operations.discardGitChanges).toHaveBeenCalledExactlyOnceWith(file.path)
+    await Promise.resolve()
+    expect(dom.document.activeElement).toBe(origin)
+  })
+
   it('confirms a snapshot of all highlighted rows when the clicked row is highlighted', () => {
     const changes = ['Q1.java', 'Q2.java', 'Q3.java'].map((path) => ({
       path, status: 'M', staged: false, additions: null, deletions: null,

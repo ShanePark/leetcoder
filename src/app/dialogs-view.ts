@@ -35,7 +35,7 @@ export interface SettingsDialogRenderOptions {
 }
 
 export interface DiscardGitDialogRenderOptions {
-  files: GitChangedFile[] | null
+  files: ReadonlyArray<Pick<GitChangedFile, 'path'>> | null
   busy: boolean
   gitBusy: boolean
 }

@@ -1,6 +1,9 @@
+import { isolateHistory } from '@codemirror/commands'
+import { javaLanguage } from '@codemirror/lang-java'
 import { syntaxTree } from '@codemirror/language'
-import type { EditorState, Range } from '@codemirror/state'
-import { Decoration, type DecorationSet, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'
+import { type ChangeSpec, type EditorState, type Range, Transaction } from '@codemirror/state'
+import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'
+import { iconFor } from '../icons'
 import { isJavaTestMethod } from './test-markers'
 
 type JavaSyntaxNode = ReturnType<typeof syntaxTree>['topNode']
@@ -31,44 +34,120 @@ function inLocalHarness(source: string, node: JavaSyntaxNode): boolean {
   return false
 }
 
-/** Debug output statements outside tests and `main`, in document order. */
-export function findJavaDebugOutput(state: EditorState): JavaDebugOutput[] {
+function debugStatements(state: EditorState, tree = syntaxTree(state)): JavaSyntaxNode[] {
   const source = state.doc.toString()
-  const outputs: JavaDebugOutput[] = []
-  syntaxTree(state).iterate({
+  const statements: JavaSyntaxNode[] = []
+  tree.iterate({
     enter: (node) => {
       if (node.name !== 'ExpressionStatement') return
       const statement = node.node
       if (isDebugCall(state, statement) && !inLocalHarness(source, statement)) {
-        outputs.push({ from: statement.from, to: statement.to })
+        statements.push(statement)
       }
       return false
     },
   })
-  return outputs
+  return statements
 }
 
-class DebugOutputLabel extends WidgetType {
-  eq(): boolean {
-    return true
+/** Debug output statements outside tests and `main`, in document order. */
+export function findJavaDebugOutput(state: EditorState): JavaDebugOutput[] {
+  return debugStatements(state).map(({ from, to }) => ({ from, to }))
+}
+
+function inStatementList(statement: JavaSyntaxNode): boolean {
+  return statement.parent?.name === 'Block' || statement.parent?.name === 'SwitchBlock'
+}
+
+function removeStatementRange(state: EditorState, from: number, to: number): ChangeSpec {
+  const first = state.doc.lineAt(from)
+  const last = state.doc.lineAt(to)
+  const prefix = state.sliceDoc(first.from, from)
+  const before = prefix.trimEnd()
+  const after = state.sliceDoc(to, last.to).trimStart()
+  if (!before && !after) return { from: first.from, to: Math.min(last.to + 1, state.doc.length) }
+  if (!after) return { from: first.from + before.length, to: last.to }
+  return { from, to: !before || before.length < prefix.length ? last.to - after.length : to }
+}
+
+export function removeJavaDebugOutput(
+  view: Pick<EditorView, 'state' | 'dispatch'>,
+  target?: JavaDebugOutput,
+  anchor = target?.to,
+): void {
+  const { state } = view
+  if (state.readOnly) return
+  const tree = syntaxTree(state)
+  const completeTree = !target && tree.length < state.doc.length ? javaLanguage.parser.parse(state.doc.toString()) : tree
+  const outputs = debugStatements(state, completeTree)
+  const selected = target ? outputs.filter(({ from, to }) => from === target.from && to === target.to) : outputs
+  const changes: ChangeSpec[] = []
+  for (let index = 0; index < selected.length; index += 1) {
+    const statement = selected[index]
+    const { from } = statement
+    let { to } = statement
+    if (!inStatementList(statement)) {
+      // A direct branch, loop, or label still needs a body after the call is removed.
+      changes.push({ from, to, insert: '{}' })
+      continue
+    }
+    // Calls on the same line can together occupy the whole line.
+    for (; index + 1 < selected.length; index += 1) {
+      const next = selected[index + 1]
+      if (next.from > state.doc.lineAt(to).to || !inStatementList(next) || state.sliceDoc(to, next.from).trim()) break
+      to = next.to
+    }
+    changes.push(removeStatementRange(state, from, to))
+  }
+  if (!changes.length) return
+  if (anchor !== undefined) {
+    // History restores the pre-edit cursor, so anchor it to the clicked widget.
+    view.dispatch({ selection: { anchor }, annotations: Transaction.addToHistory.of(false) })
+  }
+  view.dispatch({ changes, userEvent: 'delete.debug', annotations: isolateHistory.of('full') })
+}
+
+function debugDeleteButton(view: EditorView, output: JavaDebugOutput, all: boolean): HTMLButtonElement {
+  const button = view.dom.ownerDocument.createElement('button')
+  button.type = 'button'
+  button.className = 'cm-debug-output-delete'
+  button.append(iconFor(all ? 'debugDeleteAll' : 'debugDelete'))
+  button.title = all ? 'Delete all debug statements in this file' : 'Delete this debug statement'
+  button.setAttribute('aria-label', button.title)
+  button.addEventListener('click', () => {
+    removeJavaDebugOutput(view, all ? undefined : output, output.to)
+    view.focus()
+  })
+  return button
+}
+
+class DebugOutputControls extends WidgetType {
+  constructor(private readonly output: JavaDebugOutput) {
+    super()
   }
 
-  toDOM(): HTMLElement {
+  eq(other: DebugOutputControls): boolean {
+    return this.output.from === other.output.from && this.output.to === other.output.to
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const document = view.dom.ownerDocument
+    const actions = document.createElement('span')
+    actions.className = 'cm-debug-output-actions'
     const label = document.createElement('span')
     label.className = 'cm-debug-output-label'
     label.textContent = 'debug'
     label.title = 'Debug output: remove it before you submit'
-    return label
+    actions.append(label, debugDeleteButton(view, this.output, false), debugDeleteButton(view, this.output, true))
+    return actions
   }
 }
 
 const debugLine = Decoration.line({ class: 'cm-debug-output-line' })
-const debugLabel = Decoration.widget({ widget: new DebugOutputLabel(), side: 1 })
 
 function buildDebugOutputDecorations(state: EditorState): DecorationSet {
   const decorations: Range<Decoration>[] = []
   const tinted = new Set<number>()
-  const labelled = new Set<number>()
   for (const output of findJavaDebugOutput(state)) {
     const last = state.doc.lineAt(output.to)
     for (let line = state.doc.lineAt(output.from).number; line <= last.number; line += 1) {
@@ -76,10 +155,8 @@ function buildDebugOutputDecorations(state: EditorState): DecorationSet {
       tinted.add(line)
       decorations.push(debugLine.range(state.doc.line(line).from))
     }
-    if (!labelled.has(last.number)) {
-      labelled.add(last.number)
-      decorations.push(debugLabel.range(last.to))
-    }
+    const controls = Decoration.widget({ widget: new DebugOutputControls(output), side: 1 })
+    decorations.push(controls.range(output.to))
   }
   return Decoration.set(decorations, true)
 }

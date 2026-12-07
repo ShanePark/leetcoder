@@ -26,6 +26,30 @@ export interface GitPanelViewCallbacks {
   onContextMenu: (file: GitChangedFile, x: number, y: number) => void
 }
 
+interface GitFileRow {
+  file: GitChangedFile
+  row: HTMLDivElement
+  checkbox: HTMLInputElement
+  fileButton: HTMLButtonElement
+}
+
+interface GitFileListRender {
+  rows: GitFileRow[]
+  emptyText: string | null
+  callbacks: GitPanelViewCallbacks
+}
+
+const fileListRenders = new WeakMap<HTMLElement, GitFileListRender>()
+
+function sameGitFile(a: GitChangedFile, b: GitChangedFile): boolean {
+  return a.path === b.path
+    && a.status === b.status
+    && a.staged === b.staged
+    && a.additions === b.additions
+    && a.deletions === b.deletions
+    && a.originalPath === b.originalPath
+}
+
 export function selectedGitFiles(
   files: readonly GitChangedFile[],
   selectedPaths: ReadonlySet<string>,
@@ -77,105 +101,7 @@ export function renderGitPanel(
   }
 
   const selectedPaths = new Set(git.selectedPaths)
-  const rowSelectedPaths = new Set(git.rowSelectedPaths)
-  const list = requiredElement<HTMLElement>(root, '#git-file-list')
-  // Rebuilding the rows would drop focus to the page, where the list's own
-  // keys (select all, clear) no longer reach it, so focus moves to the new row.
-  const focus = focusedGitRow(list)
-  let refocus: HTMLButtonElement | HTMLInputElement | null = null
-  list.innerHTML = ''
-  if (git.loading && git.files.length === 0) {
-    const loading = document.createElement('div')
-    loading.className = 'git-empty git-loading'
-    loading.textContent = 'Loading…'
-    list.append(loading)
-  } else if (git.files.length === 0) {
-    const empty = document.createElement('div')
-    empty.className = 'git-empty'
-    empty.textContent = 'No changes'
-    list.append(empty)
-  } else {
-    for (const file of git.files) {
-      const row = document.createElement('div')
-      row.className = 'git-file-row'
-      row.dataset.path = file.path
-      row.classList.toggle('is-active', file.path === git.activePath)
-      row.classList.toggle('is-selected', selectedPaths.has(file.path))
-      row.classList.toggle('is-row-selected', rowSelectedPaths.has(file.path))
-      row.title = file.path
-      const checkbox = document.createElement('input')
-      checkbox.type = 'checkbox'
-      checkbox.className = 'git-file-checkbox'
-      checkbox.checked = selectedPaths.has(file.path)
-      checkbox.setAttribute('aria-label', `Select ${file.path} for commit`)
-      checkbox.disabled = busy || git.busy || git.loading
-      checkbox.addEventListener('change', () => {
-        callbacks.onToggleFile(file.path, checkbox.checked)
-      })
-      const fileButton = document.createElement('button')
-      fileButton.type = 'button'
-      fileButton.className = 'git-file-button'
-      fileButton.disabled = busy || git.busy
-      // Shift-click would otherwise extend the page's text selection.
-      fileButton.addEventListener('mousedown', (event) => {
-        if (event.shiftKey) event.preventDefault()
-      })
-      fileButton.addEventListener('click', (event) => {
-        // Not every engine focuses a clicked button; the list keys need it.
-        fileButton.focus()
-        callbacks.onSelectFile(file.path, {
-          toggle: event.ctrlKey || event.metaKey,
-          range: event.shiftKey,
-        })
-      })
-      const statusBadge = document.createElement('span')
-      statusBadge.className = `git-file-status git-file-status-${normalizeGitStatusLabel(file.status)}`
-      statusBadge.textContent = gitStatusGlyph(file.status)
-      statusBadge.setAttribute('aria-label', file.status)
-      const fileName = document.createElement('span')
-      fileName.className = 'git-file-name'
-      fileName.textContent = gitFileName(file.path)
-      fileButton.append(statusBadge, fileName)
-      const dirPath = gitDirectoryPath(file.path)
-      if (dirPath) {
-        const filePath = document.createElement('span')
-        filePath.className = 'git-file-path'
-        // The LRM guards keep punctuation from flipping when direction:rtl
-        // is used to ellipsize the head of the path instead of the tail.
-        filePath.textContent = `‎${dirPath}‎`
-        filePath.title = dirPath
-        fileButton.append(filePath)
-      }
-      const stats = document.createElement('span')
-      stats.className = 'git-file-stats'
-      if (file.additions !== null) {
-        const additions = document.createElement('span')
-        additions.className = 'git-additions'
-        additions.textContent = `+${file.additions}`
-        stats.append(additions)
-      }
-      if (file.deletions !== null) {
-        const deletions = document.createElement('span')
-        deletions.className = 'git-deletions'
-        deletions.textContent = `−${file.deletions}`
-        stats.append(deletions)
-      }
-      fileButton.append(stats)
-      row.append(checkbox, fileButton)
-      if (focus?.path === file.path) {
-        refocus = focus.checkbox ? checkbox : fileButton
-      }
-      row.addEventListener('contextmenu', (event) => {
-        event.preventDefault()
-        callbacks.onContextMenu(file, event.clientX, event.clientY)
-      })
-      list.append(row)
-    }
-  }
-  if (focus) {
-    const target = refocus && !refocus.disabled ? refocus : list
-    target.focus()
-  }
+  renderGitFileList(requiredElement(root, '#git-file-list'), model, callbacks, selectedPaths)
 
   const activeFile = git.files.find((file) => file.path === git.activePath)
   const diffFile = requiredElement<HTMLElement>(root, '#git-diff-file')
@@ -220,6 +146,121 @@ export function renderGitPanel(
   syncGitProgressOverlay(root, model.commitPushInProgress === true, model.operationLabel)
 }
 
+function renderGitFileList(
+  list: HTMLElement,
+  { busy, git }: GitPanelViewModel,
+  callbacks: GitPanelViewCallbacks,
+  selectedPaths: ReadonlySet<string>,
+): void {
+  let rendered = fileListRenders.get(list)
+  const emptyText = git.files.length > 0 ? null
+    : git.loading && git.loadedRepoPath === null ? 'Loading…' : 'No changes'
+  let focus: ReturnType<typeof focusedGitRow> = null
+  if (!rendered || rendered.emptyText !== emptyText
+    || rendered.rows.length !== git.files.length
+    || rendered.rows.some(({ file }, index) => !sameGitFile(file, git.files[index]))) {
+    focus = focusedGitRow(list)
+    const next: GitFileListRender = { rows: [], emptyText, callbacks }
+    if (emptyText !== null) {
+      const empty = document.createElement('div')
+      empty.className = emptyText === 'Loading…' ? 'git-empty git-loading' : 'git-empty'
+      empty.textContent = emptyText
+      list.replaceChildren(empty)
+    } else {
+      next.rows = git.files.map((file) => createGitFileRow(file, next))
+      list.replaceChildren(...next.rows.map(({ row }) => row))
+    }
+    rendered = next
+    fileListRenders.set(list, rendered)
+  }
+  rendered.callbacks = callbacks
+  const rowSelectedPaths = new Set(git.rowSelectedPaths)
+  const disabled = busy || git.busy
+  let refocus: HTMLButtonElement | HTMLInputElement | null = null
+  for (const { file, row, checkbox, fileButton } of rendered.rows) {
+    const selected = selectedPaths.has(file.path)
+    row.classList.toggle('is-active', file.path === git.activePath)
+    row.classList.toggle('is-selected', selected)
+    row.classList.toggle('is-row-selected', rowSelectedPaths.has(file.path))
+    if (checkbox.checked !== selected) checkbox.checked = selected
+    if (checkbox.disabled !== disabled) checkbox.disabled = disabled
+    if (fileButton.disabled !== disabled) fileButton.disabled = disabled
+    if (focus?.path === file.path) refocus = focus.checkbox ? checkbox : fileButton
+  }
+  if (focus) {
+    const target = refocus && !refocus.disabled ? refocus : list
+    target.focus({ preventScroll: true })
+  }
+}
+
+function createGitFileRow(file: GitChangedFile, render: GitFileListRender): GitFileRow {
+  const row = document.createElement('div')
+  row.className = 'git-file-row'
+  row.dataset.path = file.path
+  row.title = file.path
+  const checkbox = document.createElement('input')
+  checkbox.type = 'checkbox'
+  checkbox.className = 'git-file-checkbox'
+  checkbox.setAttribute('aria-label', `Select ${file.path} for commit`)
+  checkbox.addEventListener('change', () => {
+    render.callbacks.onToggleFile(file.path, checkbox.checked)
+  })
+  const fileButton = document.createElement('button')
+  fileButton.type = 'button'
+  fileButton.className = 'git-file-button'
+  // Shift-click would otherwise extend the page's text selection.
+  fileButton.addEventListener('mousedown', (event) => {
+    if (event.shiftKey) event.preventDefault()
+  })
+  fileButton.addEventListener('click', (event) => {
+    // Not every engine focuses a clicked button; the list keys need it.
+    fileButton.focus()
+    render.callbacks.onSelectFile(file.path, {
+      toggle: event.ctrlKey || event.metaKey,
+      range: event.shiftKey,
+    })
+  })
+  const statusBadge = document.createElement('span')
+  statusBadge.className = `git-file-status git-file-status-${normalizeGitStatusLabel(file.status)}`
+  statusBadge.textContent = gitStatusGlyph(file.status)
+  statusBadge.setAttribute('aria-label', file.status)
+  const fileName = document.createElement('span')
+  fileName.className = 'git-file-name'
+  fileName.textContent = gitFileName(file.path)
+  fileButton.append(statusBadge, fileName)
+  const dirPath = gitDirectoryPath(file.path)
+  if (dirPath) {
+    const filePath = document.createElement('span')
+    filePath.className = 'git-file-path'
+    // The LRM guards keep punctuation from flipping when direction:rtl
+    // is used to ellipsize the head of the path instead of the tail.
+    filePath.textContent = `‎${dirPath}‎`
+    filePath.title = dirPath
+    fileButton.append(filePath)
+  }
+  const stats = document.createElement('span')
+  stats.className = 'git-file-stats'
+  if (file.additions !== null) {
+    const additions = document.createElement('span')
+    additions.className = 'git-additions'
+    additions.textContent = `+${file.additions}`
+    stats.append(additions)
+  }
+  if (file.deletions !== null) {
+    const deletions = document.createElement('span')
+    deletions.className = 'git-deletions'
+    deletions.textContent = `−${file.deletions}`
+    stats.append(deletions)
+  }
+  fileButton.append(stats)
+  row.append(checkbox, fileButton)
+  row.addEventListener('contextmenu', (event) => {
+    event.preventDefault()
+    render.callbacks.onContextMenu(file, event.clientX, event.clientY)
+  })
+  return { file, row, checkbox, fileButton }
+}
+
 /** Update commit controls without rebuilding the file list or diff. */
 export function updateGitCommitControls(
   root: HTMLElement,
@@ -229,9 +270,12 @@ export function updateGitCommitControls(
   const { busy, git } = model
   const selectedFiles = selectedGitFiles(git.files, selectedPaths)
   const selectAll = requiredElement<HTMLInputElement>(root, '#git-select-all-checkbox')
-  selectAll.checked = git.files.length > 0 && selectedFiles.length === git.files.length
-  selectAll.indeterminate = selectedFiles.length > 0 && selectedFiles.length < git.files.length
-  selectAll.disabled = busy || git.busy || git.loading || git.files.length === 0
+  const allChecked = git.files.length > 0 && selectedFiles.length === git.files.length
+  const someChecked = selectedFiles.length > 0 && selectedFiles.length < git.files.length
+  const selectionDisabled = busy || git.busy || git.files.length === 0
+  if (selectAll.checked !== allChecked) selectAll.checked = allChecked
+  if (selectAll.indeterminate !== someChecked) selectAll.indeterminate = someChecked
+  if (selectAll.disabled !== selectionDisabled) selectAll.disabled = selectionDisabled
   const input = requiredElement<HTMLInputElement>(root, '#git-commit-message')
   const defaultMessage = defaultGitCommitMessage(selectedFiles)
   input.placeholder = defaultMessage || 'Enter a commit message'
@@ -240,8 +284,8 @@ export function updateGitCommitControls(
     || (!git.commitMessage.trim() && !defaultMessage)
   requiredElement<HTMLButtonElement>(root, '#git-commit').disabled = commitDisabled
   requiredElement<HTMLButtonElement>(root, '#git-commit-push').disabled = commitDisabled
-  requiredElement<HTMLButtonElement>(root, '#git-select-all').disabled = busy || git.busy || git.loading || git.files.length === 0
-  requiredElement<HTMLButtonElement>(root, '#git-select-none').disabled = busy || git.busy || git.loading || git.selectedPaths.length === 0
+  requiredElement<HTMLButtonElement>(root, '#git-select-all').disabled = selectionDisabled
+  requiredElement<HTMLButtonElement>(root, '#git-select-none').disabled = selectionDisabled || git.selectedPaths.length === 0
 }
 
 function requiredElement<T extends HTMLElement>(root: HTMLElement, selector: string): T {

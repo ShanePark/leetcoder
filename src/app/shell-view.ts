@@ -282,6 +282,7 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
         <button id="editor-run-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Run All Tests</button>
         <button id="editor-duplicate-action" class="file-context-menu-item file-context-menu-item-neutral" type="button" role="menuitem">Duplicate Code</button>
         <div class="editor-context-menu-separator" role="separator"></div>
+        <button id="editor-discard-action" class="file-context-menu-item" type="button" role="menuitem">Discard Changes</button>
         <button id="editor-delete-action" class="file-context-menu-item" type="button" role="menuitem">Delete File</button>
       </div>
       <div id="rename-file-dialog" class="dialog-backdrop" hidden>

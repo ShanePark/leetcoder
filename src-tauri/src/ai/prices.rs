@@ -95,6 +95,7 @@ fn official_openai_price(model: &str) -> Option<Prices> {
         "gpt-6-luna" => (0.1, 0.5, 0.01),
         "gpt-6.2-sol" | "gpt-6.1-sol" => (2.0, 10.0, 0.1),
         "gpt-6.2-astra" => (8.0, 40.0, 0.4),
+        "gpt-6.1-terra" => (1.0, 5.0, 0.05),
         "gpt-6-astra" => (10.0, 50.0, 1.0),
         "gpt-6-sol" => (2.0, 10.0, 0.2),
         "gpt-5.6-sol" => (5.0, 30.0, 0.5),
@@ -258,6 +259,7 @@ mod tests {
             ("gpt-6-luna", 0.1, 0.5, 0.01),
             ("gpt-6.2-sol", 2.0, 10.0, 0.1),
             ("gpt-6.2-astra-2026-11-05", 8.0, 40.0, 0.4),
+            ("gpt-6.1-terra", 1.0, 5.0, 0.05),
         ] {
             let resolved = cache.lookup(model).unwrap();
             assert_eq!(resolved.prices.input, input);

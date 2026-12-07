@@ -139,6 +139,7 @@ function harness(overrides: Partial<FileOperationsState> = {}): Harness {
     listProblemFiles: vi.fn().mockResolvedValue([]),
     readProblemFile: vi.fn().mockResolvedValue('restored source'),
     createProblemFile: vi.fn().mockResolvedValue(undefined),
+    listGitChanges: vi.fn().mockResolvedValue([]),
     discardGitChanges: vi.fn().mockResolvedValue(undefined),
     showInFileManager: vi.fn().mockResolvedValue(undefined),
     deleteProblemFile: vi.fn().mockResolvedValue(undefined),
@@ -344,6 +345,36 @@ describe('FileOperationsController', () => {
     expect(h.state.selectedPath).toBe(original.path)
     expect(h.document.endGitDiscard).toHaveBeenCalledTimes(1)
     expect(h.messages.at(-1)?.message).toBe(`Discarded changes to ${destination.name}.`)
+  })
+
+  it('looks up Git changes after pending edits are saved and discards only the editor path', async () => {
+    const target = file('src/main/java/easy/Q1.java')
+    const h = harness({ files: [target], selectedPath: target.path })
+    const save = deferred<boolean>()
+    h.document.flushPendingSave.mockReturnValue(save.promise)
+    h.backend.listGitChanges = vi.fn().mockResolvedValue([
+      { path: 'Q2.java', status: 'modified', indexStatus: '.', worktreeStatus: 'M' },
+      { path: target.path, status: 'modified', indexStatus: '.', worktreeStatus: 'M' },
+    ])
+
+    const operation = h.controller.discardGitChanges(target.path)
+    expect(h.backend.listGitChanges).not.toHaveBeenCalled()
+    save.resolve(true)
+    await operation
+
+    expect(h.backend.listGitChanges).toHaveBeenCalledExactlyOnceWith(repoPath)
+    expect(h.backend.discardGitChanges).toHaveBeenCalledExactlyOnceWith(repoPath, target.path)
+    expect(h.document.applySavedSource).toHaveBeenCalledExactlyOnceWith('restored source')
+    expect(h.document.endGitDiscard).toHaveBeenCalledOnce()
+  })
+
+  it('leaves the editor content alone if Git reports no change for that path', async () => {
+    const h = harness()
+    await h.controller.discardGitChanges('Q1.java')
+    expect(h.backend.discardGitChanges).not.toHaveBeenCalled()
+    expect(h.document.applySavedSource).not.toHaveBeenCalled()
+    expect(h.messages.at(-1)?.message).toBe('No Git changes to discard for Q1.java.')
+    expect(h.document.endGitDiscard).toHaveBeenCalledOnce()
   })
 
   it('discards a batch sequentially under one autosave guard and operation', async () => {

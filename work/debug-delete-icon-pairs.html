@@ -1,0 +1,134 @@
+<style>
+  #debug-delete-icon-pairs {
+    color-scheme: light dark;
+    --editor-bg: light-dark(#ffffff, #141416);
+    --editor-edge: light-dark(#e8e8eb, #303034);
+    --editor-text: light-dark(#18181b, #ededef);
+    --editor-muted: light-dark(#6b6b73, #a1a1a8);
+    --editor-amber: light-dark(#a16207, #fbbf24);
+    --editor-tint: light-dark(rgb(234 179 8 / .16), rgb(251 191 36 / .13));
+    --editor-red: light-dark(#be123c, #fb7185);
+    --editor-red-tint: light-dark(rgb(190 18 60 / .1), rgb(251 113 133 / .13));
+    --editor-method: light-dark(#9b245e, #f0a6ca);
+  }
+  #debug-delete-icon-pairs .pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  #debug-delete-icon-pairs figure { margin: 0; min-width: 0; }
+  #debug-delete-icon-pairs figcaption { margin: 0 0 6px; font-weight: 500; }
+  #debug-delete-icon-pairs .editor-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 48px;
+    padding: 7px 8px;
+    box-sizing: border-box;
+    border: 1px solid var(--editor-edge);
+    border-radius: 8px;
+    color: var(--editor-text);
+    background: linear-gradient(var(--editor-tint), var(--editor-tint)) padding-box, var(--editor-bg);
+    box-shadow: inset 2px 0 var(--editor-amber);
+    font: 13px/1.45 ui-monospace, 'JetBrains Mono', Consolas, monospace;
+  }
+  #debug-delete-icon-pairs .line-number { color: var(--editor-muted); }
+  #debug-delete-icon-pairs code { color: inherit; white-space: nowrap; font: inherit; padding: 0; background: transparent; }
+  #debug-delete-icon-pairs .method { color: var(--editor-method); }
+  #debug-delete-icon-pairs .actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    font: 11px/1.2 system-ui, sans-serif;
+  }
+  #debug-delete-icon-pairs .badge,
+  #debug-delete-icon-pairs .existing {
+    padding: 1px 5px;
+    border: 1px solid;
+    border-radius: 4px;
+  }
+  #debug-delete-icon-pairs .badge { color: var(--editor-amber); }
+  #debug-delete-icon-pairs .existing { font-weight: 600; }
+  #debug-delete-icon-pairs .single { color: var(--editor-red); }
+  #debug-delete-icon-pairs .all { color: var(--editor-muted); }
+  #debug-delete-icon-pairs .existing.single {
+    background: var(--editor-red-tint);
+    border-color: color-mix(in srgb, var(--editor-red) 55%, transparent);
+  }
+  #debug-delete-icon-pairs .existing.all { border-color: var(--editor-edge); }
+  #debug-delete-icon-pairs .glyph {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+  }
+  #debug-delete-icon-pairs .glyph svg { width: 15px; height: 15px; }
+  #debug-delete-icon-pairs .is-lines {
+    grid-template-columns: 6px 9px;
+    justify-content: center;
+    gap: 1px;
+  }
+  #debug-delete-icon-pairs .is-lines svg { width: 9px; height: 9px; stroke-width: 2.75; }
+  #debug-delete-icon-pairs .line-mark { width: 6px; height: 1px; border-radius: 1px; background: currentColor; }
+  #debug-delete-icon-pairs .all .line-mark { box-shadow: 0 -3px currentColor, 0 3px currentColor; }
+  @media (max-width: 744px) {
+    #debug-delete-icon-pairs .pair { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 392px) {
+    #debug-delete-icon-pairs .editor-line { flex-wrap: wrap; gap: 4px 7px; min-height: 64px; }
+    #debug-delete-icon-pairs .line-number { display: none; }
+  }
+</style>
+
+<div id="debug-delete-icon-pairs" class="viz-carousel viz-dotted-background" aria-label="단일·전체 삭제 아이콘 비교" data-previous-label="이전 후보" data-next-label="다음 후보">
+  <section data-variant="한 장과 여러 장" aria-label="한 장과 여러 장 비교">
+    <div class="pair">
+      <figure data-current></figure>
+      <figure>
+        <figcaption>한 장과 여러 장</figcaption>
+        <div class="editor-line">
+          <span class="line-number" aria-hidden="true">40</span><code>System.err.<span class="method">println</span>(c);</code>
+          <span class="actions">
+            <span class="badge">debug</span>
+            <span class="glyph single" role="img" aria-label="이 문장 삭제" data-tooltip="이 문장 삭제"><i data-lucide="square-x" aria-hidden="true"></i></span>
+            <span class="glyph all" role="img" aria-label="현재 파일의 디버그 출력 모두 삭제" data-tooltip="현재 파일의 디버그 출력 모두 삭제"><i data-lucide="copy-x" aria-hidden="true"></i></span>
+          </span>
+        </div>
+      </figure>
+    </div>
+  </section>
+  <section data-variant="한 줄과 여러 줄" aria-label="한 줄과 여러 줄 비교" hidden>
+    <div class="pair">
+      <figure data-current></figure>
+      <figure>
+        <figcaption>한 줄과 여러 줄</figcaption>
+        <div class="editor-line">
+          <span class="line-number" aria-hidden="true">40</span><code>System.err.<span class="method">println</span>(c);</code>
+          <span class="actions">
+            <span class="badge">debug</span>
+            <span class="glyph single is-lines" role="img" aria-label="이 문장 삭제" data-tooltip="이 문장 삭제"><span class="line-mark" aria-hidden="true"></span><i data-lucide="x" aria-hidden="true"></i></span>
+            <span class="glyph all is-lines" role="img" aria-label="현재 파일의 디버그 출력 모두 삭제" data-tooltip="현재 파일의 디버그 출력 모두 삭제"><span class="line-mark" aria-hidden="true"></span><i data-lucide="x" aria-hidden="true"></i></span>
+          </span>
+        </div>
+      </figure>
+    </div>
+  </section>
+</div>
+
+<template id="debug-delete-icon-pairs-current">
+  <figcaption>현재</figcaption>
+  <div class="editor-line">
+    <span class="line-number" aria-hidden="true">40</span><code>System.err.<span class="method">println</span>(c);</code>
+    <span class="actions"><span class="badge">debug</span><span class="existing single">Delete</span><span class="existing all">Delete all</span></span>
+  </div>
+</template>
+<script>
+  (() => {
+    const root = document.getElementById('debug-delete-icon-pairs');
+    const current = document.getElementById('debug-delete-icon-pairs-current');
+    for (const preview of root.querySelectorAll('[data-current]')) {
+      preview.append(current.content.cloneNode(true));
+    }
+  })();
+</script>

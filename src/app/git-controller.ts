@@ -251,8 +251,6 @@ export class GitController {
       this.hooks.renderPanel()
       return
     }
-    const previouslySelected = new Set(this.state.selectedPaths)
-    const previouslyKnown = new Set(this.state.files.map((file) => file.path))
     const repositoryGeneration = context.repositoryGeneration
     const requestId = ++this.statusRequestId
     this.pendingDiffPath = null
@@ -274,6 +272,8 @@ export class GitController {
       // Every change starts selected, including one that appears between
       // refreshes; only an explicit uncheck survives while the file stays
       // changed.
+      const previouslySelected = new Set(this.state.selectedPaths)
+      const previouslyKnown = new Set(this.state.files.map((file) => file.path))
       const preserveSelection = this.state.loadedRepoPath === repoPath
       const selectedPaths = snapshot.files
         .map((file) => file.path)

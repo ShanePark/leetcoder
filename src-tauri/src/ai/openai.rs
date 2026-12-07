@@ -113,7 +113,7 @@ fn preferred_model<'a>(models: &'a [CatalogModel], aliases: &[&str]) -> Option<&
 
 /// One model for each cost tier. The full catalog still resolves existing pins,
 /// including caches written before the picker was curated.
-pub(super) fn picker_models(models: &[CatalogModel]) -> [Option<&CatalogModel>; 3] {
+pub(super) fn picker_models(models: &[CatalogModel]) -> [Option<&CatalogModel>; 4] {
     let mut picked = [
         preferred_model(
             models,
@@ -145,6 +145,7 @@ pub(super) fn picker_models(models: &[CatalogModel]) -> [Option<&CatalogModel>; 
             ],
         ),
         preferred_model(models, &["gpt-6.2-astra", "gpt-6-astra"]),
+        preferred_model(models, &["gpt-6.1-terra"]),
     ];
     if picked.iter().all(Option::is_none) {
         picked[0] = models.iter().find(|model| {
@@ -608,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn picker_shows_three_current_tiers_from_an_existing_cache() {
+    fn picker_shows_four_current_tiers_from_an_existing_cache() {
         let models = catalog_models(&json!({"data": [
             {"id":"gpt-6.2-astra"}, {"id":"gpt-6.2-sol"}, {"id":"gpt-6-luna"},
             {"id":"gpt-6-astra"}, {"id":"gpt-6.1-sol"}, {"id":"gpt-6.1-terra"},
@@ -623,7 +624,8 @@ mod tests {
             [
                 Some("gpt-6-luna"),
                 Some("gpt-6.2-sol"),
-                Some("gpt-6.2-astra")
+                Some("gpt-6.2-astra"),
+                Some("gpt-6.1-terra"),
             ]
         );
         assert_eq!(default_model(&models).unwrap().id, "gpt-6-luna");
@@ -645,7 +647,8 @@ mod tests {
             [
                 Some("gpt-5.4-mini"),
                 Some("gpt-5.5-2026-04-23"),
-                Some("gpt-6-astra")
+                Some("gpt-6-astra"),
+                None,
             ]
         );
 

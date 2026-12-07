@@ -5,6 +5,7 @@ interface EditorMenuControllerOptions {
   root: HTMLElement
   isBusy: () => boolean
   duplicate: () => void
+  discardChanges: () => void
   deleteFile: () => void
   focusEditor: () => void
 }
@@ -28,6 +29,7 @@ export class EditorMenuController {
     this.bindAction('#editor-rename-action', (request) => request.rename?.())
     this.bindAction('#editor-run-action', (request) => request.run?.())
     this.bindAction('#editor-duplicate-action', () => this.options.duplicate())
+    this.bindAction('#editor-discard-action', () => this.options.discardChanges())
     this.bindAction('#editor-delete-action', () => this.options.deleteFile())
     this.listen(window, 'pointerdown', (event) => {
       if (this.request && !this.menu.contains(event.target as Node | null)) this.close()
@@ -54,6 +56,7 @@ export class EditorMenuController {
     run.disabled = busy
     run.textContent = request.testMethod ? `Run '${request.testMethod}()'` : 'Run All Tests'
     this.element<HTMLButtonElement>('#editor-duplicate-action').disabled = busy
+    this.element<HTMLButtonElement>('#editor-discard-action').disabled = busy
     this.element<HTMLButtonElement>('#editor-delete-action').disabled = busy
     this.menu.hidden = false
     const position = clampContextMenuPosition(
