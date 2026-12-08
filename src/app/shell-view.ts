@@ -159,7 +159,7 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
             <button id="git-tab" class="bottom-panel-tab" type="button" role="tab" aria-selected="false" aria-controls="git-panel" tabindex="-1">Git<span id="git-tab-indicator" class="bottom-panel-tab-indicator" role="img" aria-label="Uncommitted or unpushed changes" title="Uncommitted or unpushed changes" hidden></span><span class="keytip" aria-hidden="true">${label('show-git-panel')}</span></button>
           </div>
           <div class="bottom-panel-actions" role="group" aria-label="Test actions">
-            <button id="run-selected-test" class="secondary-button" type="button">Run selected <kbd id="run-selected-shortcut">${label('run-test-at-cursor')}</kbd></button>
+            <button id="run-selected-test" class="secondary-button" type="button"><span id="run-selected-label">Run selected</span> <kbd id="run-selected-shortcut">${label('run-test-at-cursor')}</kbd></button>
             <button id="run-test" class="primary-button" type="button"><span id="run-label">Run</span> <kbd id="run-shortcut">${label('run-test')}</kbd></button>
           </div>
         </div>

@@ -10,7 +10,7 @@ import type { AppState, BottomPanelTab, SidebarTab } from './types'
 import { gitFileName, hasPendingGitWork } from './git-helpers'
 import { updateGitCommitControls as updateGitCommitControlsView } from './git-view'
 import type { AiTestStub } from '../editor'
-import { iconFor } from '../icons'
+import { iconFor, type AppIcon } from '../icons'
 import { shortcutLabel } from '../shortcuts'
 
 /** Bottom panel tabs in strip order. */
@@ -33,6 +33,17 @@ interface ShellControlsViewOptions {
   aiCaseTestAvailable: () => boolean
   /** The @Test method holding the editor cursor, which Run selected targets. */
   testMethodAtCursor: () => string | null
+  /** The method Run repeats from the last run in this file, or null for all tests. */
+  rerunTestMethod: () => string | null
+}
+
+/** Swap a button's leading icon, rebuilding the SVG only when the icon changes. */
+function setButtonIcon(button: HTMLButtonElement, icon: AppIcon): void {
+  if (button.dataset.icon === icon) {
+    return
+  }
+  button.querySelector<SVGElement>('.button-icon')?.replaceWith(iconFor(icon, 'button-icon'))
+  button.dataset.icon = icon
 }
 
 /** Update shell controls directly without rebuilding focused editor or Git inputs. */
@@ -194,50 +205,50 @@ export class ShellControlsView {
     const isStopAction = run !== null
     const mac = this.options.macPlatform()
     const runShortcut = shortcutLabel('run-test', mac)
-    runLabel.textContent = isStopAction ? stopRequested ? 'Stopping…' : 'Stop' : 'Run'
+    const rerunMethod = this.options.rerunTestMethod()
+    runLabel.textContent = isStopAction
+      ? stopRequested ? 'Stopping…' : 'Stop'
+      : rerunMethod === null ? 'Run all' : `Rerun ${rerunMethod}()`
     shortcut.hidden = isStopAction
     runButton.classList.toggle('is-stop-action', isStopAction)
     runButton.disabled = isStopAction ? stopRequested : this.state.busy || !this.state.selectedFqcn
+    const runTarget = rerunMethod === null
+      ? `Run all tests (${runShortcut})`
+      : `Rerun ${rerunMethod}() (${runShortcut})`
     runButton.setAttribute('aria-busy', String(stopRequested))
     runButton.setAttribute('aria-label', isStopAction
       ? stopRequested ? 'Stopping the test run' : 'Stop test run'
-      : `Run all tests (${runShortcut})`)
+      : runTarget)
     runButton.title = isStopAction
       ? stopRequested ? 'Stopping the test run…' : 'Stop test run'
       : this.state.selectedFqcn
-        ? `Run all tests (${runShortcut})`
+        ? runTarget
         : 'Select a Java problem file to run'
-    const action = isStopAction ? 'stop' : 'run'
-    if (runButton.dataset.runAction !== action) {
-      runButton.querySelector<SVGElement>('.button-icon')?.replaceWith(
-        iconFor(isStopAction ? 'close' : 'play', 'button-icon'),
-      )
-      runButton.dataset.runAction = action
-    }
+    setButtonIcon(runButton, isStopAction ? 'close' : rerunMethod === null ? 'playAll' : 'play')
     this.updateRunSelectedButton()
   }
 
   /**
    * Run selected follows the cursor, so the editor refreshes it on every
-   * selection change. It stays disabled during a run rather than becoming a
-   * second Stop button.
+   * selection change. Off an @Test method it runs every test, like its
+   * shortcut. It stays disabled during a run rather than becoming a second
+   * Stop button.
    */
   updateRunSelectedButton(): void {
     const button = this.element<HTMLButtonElement>('#run-selected-test')
     const running = this.state.testRun?.status === 'running'
     const method = this.state.selectedFqcn ? this.options.testMethodAtCursor() : null
     const shortcut = shortcutLabel('run-test-at-cursor', this.options.macPlatform())
-    button.disabled = running || this.state.busy || method === null
+    const target = method === null ? `Run all tests (${shortcut})` : `Run ${method}() (${shortcut})`
+    this.element<HTMLElement>('#run-selected-label').textContent = method === null ? 'Run all' : 'Run selected'
+    setButtonIcon(button, method === null ? 'playAll' : 'play')
+    button.disabled = running || this.state.busy || !this.state.selectedFqcn
     button.title = running
       ? 'Wait for the current test run to finish'
       : !this.state.selectedFqcn
         ? 'Select a Java problem file to run'
-        : method === null
-          ? 'Put the cursor in an @Test method to run only that test'
-          : `Run ${method}() (${shortcut})`
-    button.setAttribute('aria-label', method === null || running
-      ? `Run selected test (${shortcut})`
-      : `Run ${method}() (${shortcut})`)
+        : target
+    button.setAttribute('aria-label', target)
   }
 
   updateEditorVisibility(): void {

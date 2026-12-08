@@ -118,6 +118,14 @@
   gap: 8px;
 }
 
+/* The Run label names the test it repeats; the title carries the full name. */
+#run-label {
+  overflow: hidden;
+  max-width: 220px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .bottom-panel-actions .primary-button.is-stop-action {
   background: var(--red);
   color: var(--on-danger);

@@ -28,6 +28,8 @@ const testMocks = vi.hoisted(() => ({
   filenameMatchedPaths: [] as string[],
   testRunControllers: [] as Array<{
     runCurrentTest: ReturnType<typeof vi.fn>
+    rerunLastTest: ReturnType<typeof vi.fn>
+    rerunTestMethod: string | null
     stopCurrentRun: ReturnType<typeof vi.fn>
   }>,
   /** What the mocked editor reports as the @Test method at the cursor. */
@@ -366,6 +368,8 @@ vi.mock('../../../src/app/test-run-controller', () => ({
   TestRunController: class {
     resultSource: null = null
     runCurrentTest = vi.fn((_testMethod?: string): Promise<void> => Promise.resolve())
+    rerunLastTest = vi.fn((): Promise<void> => Promise.resolve())
+    rerunTestMethod: string | null = null
     stopCurrentRun = vi.fn()
 
     constructor(_options: unknown) {

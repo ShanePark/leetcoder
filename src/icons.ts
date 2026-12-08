@@ -52,6 +52,15 @@ const PanelLeftToggle: IconNode = [
 ]
 
 /**
+ * Play stacked in front of a second play outline, for actions that run every
+ * test. The rear triangle is drawn only where the front one leaves it visible.
+ */
+const PlayAll: IconNode = [
+  ['path', { d: 'M3 6.6a1.6 1.6 0 0 1 2.4-1.39l9.2 5.4a1.6 1.6 0 0 1 0 2.78l-9.2 5.4A1.6 1.6 0 0 1 3 17.4z' }],
+  ['path', { d: 'm10.5 4.6 10 5.8a1.85 1.85 0 0 1 0 3.2l-10 5.8' }],
+]
+
+/**
  * Small, tree-shakable icon surface for the editor UI. Keeping icon creation
  * here makes it harder for a rerender to accidentally produce inconsistent
  * size, stroke, or accessibility attributes.
@@ -85,6 +94,7 @@ export const appIcons = {
   moon: Moon,
   panelLeft: PanelLeftToggle,
   play: Play,
+  playAll: PlayAll,
   power: Power,
   refresh: RefreshCw,
   review: MessageSquareCode,

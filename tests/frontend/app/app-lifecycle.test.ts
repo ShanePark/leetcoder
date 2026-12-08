@@ -190,7 +190,39 @@ describe('LeetcoderApp lifecycle', () => {
     await app.destroy()
   })
 
-  it('runs only the @Test method at the cursor from Run selected, and disables it elsewhere', async () => {
+  it('routes Run to the rerun of the last run and names its target', async () => {
+    const restorePlatform = setNavigatorPlatform('Linux x86_64')
+    const { backend } = createBackend()
+    const app = await startApp(dom, backend)
+    const appInternals = app as unknown as {
+      state: { selectedFqcn: string | null; busy: boolean; testRun: null }
+      renderAll: () => void
+    }
+    appInternals.state.selectedFqcn = 'easy.Q1TwoSum'
+    appInternals.state.busy = false
+    appInternals.state.testRun = null
+    const button = dom.root.querySelector<FakeElement>('#run-test')
+    const label = dom.root.querySelector<FakeElement>('#run-label')
+    const controller = testMocks.testRunControllers.at(-1)!
+
+    appInternals.renderAll()
+    expect(label.textContent).toBe('Run all')
+    expect(button.dataset.icon).toBe('playAll')
+    expect(button.title).toBe('Run all tests (Ctrl+R)')
+
+    controller.rerunTestMethod = 'returnsPair'
+    appInternals.renderAll()
+    expect(label.textContent).toBe('Rerun returnsPair()')
+    expect(button.dataset.icon).toBe('play')
+    expect(button.title).toBe('Rerun returnsPair() (Ctrl+R)')
+    button.dispatch('click')
+    expect(controller.rerunLastTest).toHaveBeenCalledOnce()
+    expect(controller.runCurrentTest).not.toHaveBeenCalled()
+    await app.destroy()
+    restorePlatform()
+  })
+
+  it('runs the @Test method at the cursor from Run selected, and every test elsewhere', async () => {
     const restorePlatform = setNavigatorPlatform('Linux x86_64')
     const { backend } = createBackend()
     const app = await startApp(dom, backend)
@@ -202,24 +234,26 @@ describe('LeetcoderApp lifecycle', () => {
     appInternals.state.busy = false
     appInternals.state.testRun = null
     const button = dom.root.querySelector<FakeElement>('#run-selected-test')
+    const label = dom.root.querySelector<FakeElement>('#run-selected-label')
     const controller = testMocks.testRunControllers.at(-1)!
 
     testMocks.testMethodAtCursor = null
     appInternals.renderAll()
-    expect(button.disabled).toBe(true)
-    expect(button.title).toBe('Put the cursor in an @Test method to run only that test')
+    expect(button.disabled).toBe(false)
+    expect(label.textContent).toBe('Run all')
+    expect(button.title).toBe('Run all tests (Ctrl+Shift+R)')
     button.dispatch('click')
-    expect(controller.runCurrentTest).not.toHaveBeenCalled()
+    expect(controller.runCurrentTest).toHaveBeenLastCalledWith(undefined)
 
     // A cursor move alone refreshes the button; no app render is needed.
     testMocks.editorInstances.at(-1)!.moveCursor('returnsPair')
-    expect(button.disabled).toBe(false)
+    expect(label.textContent).toBe('Run selected')
     expect(button.title).toBe('Run returnsPair() (Ctrl+Shift+R)')
     button.dispatch('click')
-    expect(controller.runCurrentTest).toHaveBeenCalledExactlyOnceWith('returnsPair')
+    expect(controller.runCurrentTest).toHaveBeenLastCalledWith('returnsPair')
 
     testMocks.editorInstances.at(-1)!.moveCursor(null)
-    expect(button.disabled).toBe(true)
+    expect(label.textContent).toBe('Run all')
     await app.destroy()
     restorePlatform()
   })

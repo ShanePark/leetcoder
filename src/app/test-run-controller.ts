@@ -73,6 +73,7 @@ export class TestRunController {
   private stopRequestedRunId: number | null = null
   private testSelectionExplicit = false
   private testResultSource: TestRunSourceSnapshot | null = null
+  private lastRunTarget: { repoPath: string; filePath: string; testMethod: string | null } | null = null
   private liveRenderFrame: number | null = null
   private liveRenderToken = 0
   private disposed = false
@@ -96,6 +97,23 @@ export class TestRunController {
     return isTestRunSourceCurrent(snapshot, this.currentSource())
   }
 
+  /**
+   * The method the last run in the current file targeted, or null when that
+   * run covered every test or the file has not been run yet.
+   */
+  get rerunTestMethod(): string | null {
+    const { state } = this.context
+    const last = this.lastRunTarget
+    return last && last.repoPath === state.repoPath && last.filePath === state.selectedPath
+      ? last.testMethod
+      : null
+  }
+
+  /** Repeat the last run in the current file; run every test when there is none. */
+  rerunLastTest(): Promise<void> {
+    return this.runCurrentTest(this.rerunTestMethod ?? undefined)
+  }
+
   /** Start a complete or method-scoped test run. */
   async runCurrentTest(testMethod?: string): Promise<void> {
     if (!this.isAlive() || this.context.state.busy || this.runningRunId !== null) {
@@ -113,6 +131,7 @@ export class TestRunController {
       source: state.selectedSource,
     }
     const runFqcn = state.selectedFqcn
+    this.lastRunTarget = { repoPath: state.repoPath, filePath: state.selectedPath, testMethod: testMethod ?? null }
     const runId = ++this.testRunGeneration
     this.cancelScheduledLiveRender()
     const run: TestRunSnapshot = {
