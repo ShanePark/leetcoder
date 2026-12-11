@@ -67,6 +67,7 @@ describe('Lucide app icons', () => {
       'externalLink',
       'filePlus',
       'play',
+      'playAll',
       'chevronDown',
       'chevronRight',
       'fileCode',

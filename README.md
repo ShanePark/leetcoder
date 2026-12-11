@@ -46,6 +46,8 @@ You write the solution yourself; the app takes care of everything around it.
   same-file navigation and usage highlighting, and supported renaming,
   variable/method extraction, inlining, and intentions such as creating a method
   on a class in the same file or adding a parameter and updating its calls.
+  Debug badges offer **Delete** for one statement and **Delete all** for the
+  current file. Each action takes one undo step.
 - **Tests:** run the class with **Run** or the test at the cursor with
   **Run selected**, follow progress, stop execution, and inspect results and
   output. A verdict line tops the test list, and a draggable split separates the

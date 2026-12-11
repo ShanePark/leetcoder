@@ -103,7 +103,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     entries: [
       // Ctrl is intentional here: these platform-independent run chords are the
       // same on macOS and Linux, so they have no Mod/Alt platform twin.
-      { id: 'run-test', bindings: ['Ctrl-r'], description: 'Run all tests', hint: true },
+      { id: 'run-test', bindings: ['Ctrl-r'], description: 'Rerun last run', hint: true },
       { id: 'run-test-at-cursor', bindings: ['Ctrl-Shift-r'], description: 'Run test at cursor', hint: true },
     ],
   },

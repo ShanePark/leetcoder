@@ -245,6 +245,7 @@ describe('problem lookup input', () => {
       readProblemFile: vi.fn().mockResolvedValue(''),
       createProblemFile,
       discardGitChanges: vi.fn().mockResolvedValue(undefined),
+      listGitChanges: vi.fn().mockResolvedValue([]),
       showInFileManager: vi.fn().mockResolvedValue(undefined),
     }
     const createProblem = vi.fn().mockResolvedValue({

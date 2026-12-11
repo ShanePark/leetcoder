@@ -116,6 +116,34 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('TestRunController', () => {
+  it('reruns the last run in the current file and runs all tests otherwise', async () => {
+    const { controller, state, context } = harness()
+    const run = context.runProblemTest as ReturnType<typeof vi.fn>
+    const lastMethodArgument = (): unknown => run.mock.calls.at(-1)?.[4]
+
+    expect(controller.rerunTestMethod).toBeNull()
+    await controller.rerunLastTest()
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(lastMethodArgument()).toBeUndefined()
+
+    await controller.runCurrentTest('fails')
+    expect(controller.rerunTestMethod).toBe('fails')
+    await controller.rerunLastTest()
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(lastMethodArgument()).toBe('fails')
+
+    await controller.runCurrentTest()
+    expect(controller.rerunTestMethod).toBeNull()
+    await controller.rerunLastTest()
+    expect(lastMethodArgument()).toBeUndefined()
+
+    await controller.runCurrentTest('fails')
+    state.selectedPath = 'src/Q2.java'
+    expect(controller.rerunTestMethod).toBeNull()
+    await controller.rerunLastTest()
+    expect(lastMethodArgument()).toBeUndefined()
+  })
+
   it('streams progress into one live run and reports the final result', async () => {
     const run = deferred<TestResult>()
     const { controller, state, context, progress, renderAll, renderResult, blocked, setIssues } = harness({

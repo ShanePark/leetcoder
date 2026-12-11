@@ -250,16 +250,51 @@
   box-shadow: inset 2px 0 var(--amber);
 }
 
-.editor .cm-debug-output-label {
-  margin-left: 12px;
-  padding: 0 5px;
-  border: 1px solid var(--amber);
-  border-radius: 3px;
-  color: var(--amber);
+.editor .cm-debug-output-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline: 9px 4px;
   font-family: var(--font-sans);
   font-size: 0.75em;
+  line-height: 1.2;
   vertical-align: 1px;
+  white-space: nowrap;
   user-select: none;
+}
+
+.editor .cm-debug-output-label {
+  padding: 1px 5px;
+  border: 1px solid var(--amber);
+  border-radius: 4px;
+  color: var(--amber);
+}
+
+.editor .cm-debug-output-delete {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--red);
+  cursor: pointer;
+}
+
+.editor .cm-debug-output-delete .app-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.editor .cm-debug-output-delete:hover {
+  background: color-mix(in srgb, var(--red) 20%, transparent);
+}
+
+.editor .cm-debug-output-delete:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .editor .cm-line.cm-failure-line {

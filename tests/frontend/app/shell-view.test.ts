@@ -94,7 +94,7 @@ describe('shell markup', () => {
     const linux = shellMarkup(false)
     const selected = elementMarkup(linux, 'run-selected-test')
     expect(selected).toContain('class="secondary-button"')
-    expect(selected).toContain('Run selected <kbd id="run-selected-shortcut">Ctrl+Shift+R</kbd>')
+    expect(selected).toContain('<span id="run-selected-label">Run selected</span> <kbd id="run-selected-shortcut">Ctrl+Shift+R</kbd>')
     expect(elementMarkup(linux, 'run-test')).toContain('<kbd id="run-shortcut">Ctrl+R</kbd>')
     expect(linux.indexOf('id="run-selected-test"')).toBeLessThan(linux.indexOf('id="run-test"'))
     expect(elementMarkup(shellMarkup(true), 'run-selected-test')).toContain('<kbd id="run-selected-shortcut">⌃⇧R</kbd>')

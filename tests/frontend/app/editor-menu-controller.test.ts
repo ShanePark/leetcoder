@@ -5,7 +5,13 @@ import { EditorMenuController } from '../../../src/app/editor-menu-controller'
 describe('editor context menu', () => {
   let dom: DomHarness
   let controller: EditorMenuController
-  const options = { isBusy: vi.fn(), duplicate: vi.fn(), deleteFile: vi.fn(), focusEditor: vi.fn() }
+  const options = {
+    isBusy: vi.fn(),
+    duplicate: vi.fn(),
+    discardChanges: vi.fn(),
+    deleteFile: vi.fn(),
+    focusEditor: vi.fn(),
+  }
   const request = {
     x: 10,
     y: 20,
@@ -86,11 +92,20 @@ describe('editor context menu', () => {
     expect(options.deleteFile).toHaveBeenCalledOnce()
   })
 
-  it('disables running, duplicating and deleting while the app is busy', () => {
+  it('asks the app to confirm discarding changes to the open file', () => {
+    controller.open(request)
+    dom.root.querySelector('#editor-discard-action').dispatch('click')
+    expect(options.discardChanges).toHaveBeenCalledOnce()
+    expect(options.deleteFile).not.toHaveBeenCalled()
+    expect(dom.root.querySelector('#editor-context-menu').hidden).toBe(true)
+  })
+
+  it('disables running and file mutations while the app is busy', () => {
     options.isBusy.mockReturnValue(true)
     controller.open(request)
     expect(dom.root.querySelector('#editor-run-action').disabled).toBe(true)
     expect(dom.root.querySelector('#editor-duplicate-action').disabled).toBe(true)
+    expect(dom.root.querySelector('#editor-discard-action').disabled).toBe(true)
     expect(dom.root.querySelector('#editor-delete-action').disabled).toBe(true)
   })
 })

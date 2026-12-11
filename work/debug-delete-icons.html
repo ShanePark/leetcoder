@@ -1,0 +1,154 @@
+<style>
+  #debug-delete-icons {
+    color-scheme: light dark;
+    --editor-bg: light-dark(#ffffff, #141416);
+    --editor-edge: light-dark(#e8e8eb, #303034);
+    --editor-text: light-dark(#18181b, #ededef);
+    --editor-muted: light-dark(#6b6b73, #a1a1a8);
+    --editor-amber: light-dark(#a16207, #fbbf24);
+    --editor-tint: light-dark(rgb(234 179 8 / .16), rgb(251 191 36 / .13));
+    --editor-red: light-dark(#be123c, #fb7185);
+    --editor-red-tint: light-dark(rgb(190 18 60 / .1), rgb(251 113 133 / .13));
+    --editor-method: light-dark(#9b245e, #f0a6ca);
+  }
+  #debug-delete-icons .choice:not([hidden]) { display: grid; gap: 12px; }
+  #debug-delete-icons .pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  #debug-delete-icons figure { margin: 0; min-width: 0; }
+  #debug-delete-icons figcaption { margin: 0 0 6px; font-weight: 500; }
+  #debug-delete-icons .editor-line {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 48px;
+    padding: 7px 8px;
+    box-sizing: border-box;
+    border: 1px solid var(--editor-edge);
+    border-radius: 8px;
+    color: var(--editor-text);
+    background: linear-gradient(var(--editor-tint), var(--editor-tint)) padding-box, var(--editor-bg);
+    box-shadow: inset 2px 0 var(--editor-amber);
+    font: 13px/1.45 ui-monospace, 'JetBrains Mono', Consolas, monospace;
+  }
+  #debug-delete-icons .line-number { color: var(--editor-muted); }
+  #debug-delete-icons code { color: inherit; white-space: nowrap; font: inherit; }
+  #debug-delete-icons .method { color: var(--editor-method); }
+  #debug-delete-icons .actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    font: 11px/1.2 system-ui, sans-serif;
+  }
+  #debug-delete-icons .badge,
+  #debug-delete-icons .existing {
+    padding: 1px 5px;
+    border: 1px solid;
+    border-radius: 4px;
+  }
+  #debug-delete-icons .badge { color: var(--editor-amber); }
+  #debug-delete-icons .existing { font-weight: 600; }
+  #debug-delete-icons .existing:first-of-type { margin: 0; }
+  #debug-delete-icons .single { color: var(--editor-red); }
+  #debug-delete-icons .all { color: var(--editor-muted); }
+  #debug-delete-icons .existing.single {
+    background: var(--editor-red-tint);
+    border-color: color-mix(in srgb, var(--editor-red) 55%, transparent);
+  }
+  #debug-delete-icons .existing.all { border-color: var(--editor-edge); }
+  #debug-delete-icons .glyph {
+    display: inline-grid;
+    place-items: center;
+    position: relative;
+    width: 20px;
+    height: 20px;
+  }
+  #debug-delete-icons .glyph svg { width: 15px; height: 15px; }
+  #debug-delete-icons .double svg { position: absolute; }
+  #debug-delete-icons .double .back { width: 12px; height: 12px; top: 1px; left: 1px; opacity: .54; }
+  #debug-delete-icons .double .front { right: 1px; bottom: 1px; }
+  #debug-delete-icons .note { margin: 0; }
+  @media (max-width: 820px) {
+    #debug-delete-icons .pair { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 410px) {
+    #debug-delete-icons .editor-line { flex-wrap: wrap; gap: 4px 7px; }
+    #debug-delete-icons .actions { font-size: 11px; }
+    #debug-delete-icons .line-number { display: none; }
+  }
+</style>
+
+<div id="debug-delete-icons" class="viz-carousel viz-dotted-background" aria-label="디버그 삭제 아이콘 비교" data-previous-label="이전 후보" data-next-label="다음 후보">
+  <section class="choice" data-variant="X + 줄 목록" aria-label="X와 줄 목록 비교">
+    <div class="pair">
+      <figure data-current></figure>
+      <figure>
+        <figcaption>X + 줄 목록</figcaption>
+        <div class="editor-line">
+          <span class="line-number" aria-hidden="true">40</span><code>System.err.<span class="method">println</span>(c);</code>
+          <span class="actions"><span class="badge">debug</span><span class="glyph single" role="img" aria-label="하나 삭제" data-tooltip="이 문장만 삭제"><i data-lucide="x" aria-hidden="true"></i></span><span class="glyph all" role="img" aria-label="모두 삭제" data-tooltip="현재 파일의 디버그 출력 모두 삭제"><i data-lucide="list-x" aria-hidden="true"></i></span></span>
+        </div>
+      </figure>
+    </div>
+    <p class="note">목록의 가로줄이 여러 문장을 나타내서 작은 크기에서도 두 동작이 잘 구분됩니다.</p>
+  </section>
+  <section class="choice" data-variant="X + 겹친 X" aria-label="X와 겹친 X 비교" hidden>
+    <div class="pair">
+      <figure data-current></figure>
+      <figure>
+        <figcaption>X + 겹친 X</figcaption>
+        <div class="editor-line">
+          <span class="line-number" aria-hidden="true">40</span><code>System.err.<span class="method">println</span>(c);</code>
+          <span class="actions"><span class="badge">debug</span><span class="glyph single" role="img" aria-label="하나 삭제" data-tooltip="이 문장만 삭제"><i data-lucide="x" aria-hidden="true"></i></span><span class="glyph all double" role="img" aria-label="모두 삭제" data-tooltip="현재 파일의 디버그 출력 모두 삭제"><i class="back" data-lucide="x" aria-hidden="true"></i><i class="front" data-lucide="x" aria-hidden="true"></i></span></span>
+        </div>
+      </figure>
+    </div>
+    <p class="note">말씀하신 조합입니다. 가장 가볍게 보이고, 두 X의 간격이 좁으면 하나처럼 보일 수 있습니다.</p>
+  </section>
+  <section class="choice" data-variant="X + 겹친 카드" aria-label="X와 겹친 카드 비교" hidden>
+    <div class="pair">
+      <figure data-current></figure>
+      <figure>
+        <figcaption>X + 겹친 카드</figcaption>
+        <div class="editor-line">
+          <span class="line-number" aria-hidden="true">40</span><code>System.err.<span class="method">println</span>(c);</code>
+          <span class="actions"><span class="badge">debug</span><span class="glyph single" role="img" aria-label="하나 삭제" data-tooltip="이 문장만 삭제"><i data-lucide="x" aria-hidden="true"></i></span><span class="glyph all" role="img" aria-label="모두 삭제" data-tooltip="현재 파일의 디버그 출력 모두 삭제"><i data-lucide="copy-x" aria-hidden="true"></i></span></span>
+        </div>
+      </figure>
+    </div>
+    <p class="note">겹친 윤곽이 묶음을 떠올리게 하고, 가운데 X는 작게 보입니다.</p>
+  </section>
+  <section class="choice" data-variant="휴지통 + 지우개" aria-label="휴지통과 지우개 비교" hidden>
+    <div class="pair">
+      <figure data-current></figure>
+      <figure>
+        <figcaption>휴지통 + 지우개</figcaption>
+        <div class="editor-line">
+          <span class="line-number" aria-hidden="true">40</span><code>System.err.<span class="method">println</span>(c);</code>
+          <span class="actions"><span class="badge">debug</span><span class="glyph single" role="img" aria-label="하나 삭제" data-tooltip="이 문장만 삭제"><i data-lucide="trash-2" aria-hidden="true"></i></span><span class="glyph all" role="img" aria-label="모두 삭제" data-tooltip="현재 파일의 디버그 출력 모두 삭제"><i data-lucide="eraser" aria-hidden="true"></i></span></span>
+        </div>
+      </figure>
+    </div>
+    <p class="note">삭제 동작은 익숙한 모양으로 드러납니다. 지우개만 보고 파일 전체 범위를 알아차리기는 어렵습니다.</p>
+  </section>
+</div>
+
+<template id="debug-delete-current">
+  <figcaption>현재</figcaption>
+  <div class="editor-line">
+    <span class="line-number" aria-hidden="true">40</span><code>System.err.<span class="method">println</span>(c);</code>
+    <span class="actions"><span class="badge">debug</span><span class="existing single">Delete</span><span class="existing all">Delete all</span></span>
+  </div>
+</template>
+<script>
+  (() => {
+    const root = document.getElementById('debug-delete-icons');
+    const current = document.getElementById('debug-delete-current');
+    for (const preview of root.querySelectorAll('[data-current]')) {
+      preview.append(current.content.cloneNode(true));
+    }
+  })();
+</script>

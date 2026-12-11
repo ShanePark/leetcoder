@@ -837,6 +837,7 @@ fn openai_connections_and_generation_use_their_own_key_and_catalog() {
         200,
         &json!({"data": [
             {"id": "gpt-6.2-astra"}, {"id": "gpt-6.2-sol"}, {"id": "gpt-6-luna"},
+            {"id": "gpt-6.1-terra"},
             {"id": "gpt-5.4-mini"}, {"id": "gpt-6-luna-2026-11-01"}, {"id": "whisper-1"}
         ]})
         .to_string(),
@@ -884,7 +885,12 @@ fn openai_connections_and_generation_use_their_own_key_and_catalog() {
             .filter(|model| model.provider == AiProvider::OpenAi && !model.superseded)
             .map(|model| model.id.as_str())
             .collect::<Vec<_>>(),
-        ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-astra"]
+        [
+            "gpt-6-luna",
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
+            "gpt-6.1-terra"
+        ]
     );
     assert!(list
         .models

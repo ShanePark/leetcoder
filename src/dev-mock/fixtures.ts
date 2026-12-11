@@ -87,6 +87,14 @@ export const AI_MODELS: readonly AiModel[] = [
     pricing: { inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.4, cacheWritePerMTok: null },
   },
   {
+    id: 'gpt-6.1-terra',
+    provider: 'openai',
+    displayName: 'GPT-6.1 Terra',
+    deprecated: false,
+    superseded: false,
+    pricing: { inputPerMTok: 1, outputPerMTok: 5, cacheReadPerMTok: 0.05, cacheWritePerMTok: null },
+  },
+  {
     id: 'gpt-5.4-mini',
     provider: 'openai',
     displayName: 'GPT-5.4 Mini',

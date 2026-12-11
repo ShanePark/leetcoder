@@ -245,6 +245,7 @@ describe('review model dialog', () => {
       model('gpt-6-luna', { provider: 'openai', pricing: pricing(0.1, 0.5) }),
       model('gpt-6.2-sol', { provider: 'openai', pricing: pricing(2, 10) }),
       model('gpt-6.2-astra', { provider: 'openai', pricing: pricing(5, 25) }),
+      model('gpt-6.1-terra', { provider: 'openai', pricing: pricing(1, 5) }),
     ],
   }
 
@@ -255,7 +256,9 @@ describe('review model dialog', () => {
     expect(element('#ai-review-model-provider-tabs').hidden).toBe(false)
     expect(tabs().map((tab) => tab.textContent)).toEqual(['Claude', 'OpenAI'])
     // The cheapest available model opens its provider's tab.
-    expect(radios().map((radio) => radio.value)).toEqual(['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra'])
+    expect(radios().map((radio) => radio.value)).toEqual([
+      'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.2-astra',
+    ])
     expect(tabs()[1].attributes.get('aria-selected')).toBe('true')
     tabs()[0].dispatch('click')
     expect(radios().map((radio) => radio.value)).toEqual(['small', 'mid', 'large'])

@@ -14,7 +14,7 @@ import {
   fileMutationResultPath,
   joinFilePath,
 } from './file-helpers'
-import { isGitNewFile } from './git-helpers'
+import { isGitNewFile, normalizeGitStatus } from './git-helpers'
 import { gitDirectoryPath, gitFileName, fqcnFromJavaPath, sameFilePath } from './path-helpers'
 import type { AppState, FileManagementBackend, GitChangedFile, OpenFileTab } from './types'
 
@@ -39,6 +39,7 @@ export interface FileOperationsBackend extends Pick<
   | 'listProblemFiles'
   | 'readProblemFile'
   | 'createProblemFile'
+  | 'listGitChanges'
   | 'discardGitChanges'
   | 'showInFileManager'
 > {
@@ -395,10 +396,10 @@ export class FileOperationsController {
     }
   }
 
-  async discardGitChanges(selection: GitChangedFile | GitChangedFile[]): Promise<void> {
-    const files = Array.isArray(selection) ? selection : [selection]
-    if (files.length === 0) return
-    let file = files[0]
+  async discardGitChanges(selection: GitChangedFile | GitChangedFile[] | string): Promise<void> {
+    let files = typeof selection === 'string' ? [] : Array.isArray(selection) ? selection : [selection]
+    let path = typeof selection === 'string' ? selection : files[0]?.path
+    if (!path) return
     if (!this.isActive() || this.hooks.state.busy) {
       return
     }
@@ -432,8 +433,20 @@ export class FileOperationsController {
       // Do not allow a queued pre-discard source to be written back after Git
       // restores the file. Editor changes remain visible while this awaits.
       this.hooks.document.cancelPendingAutosave()
-      for (file of files) {
+      if (typeof selection === 'string') {
+        // The editor may have unsaved edits or no current Git tab snapshot.
+        const status = normalizeGitStatus(await this.hooks.backend.listGitChanges(repoPath))
         if (!this.hooks.git.isCurrentOperation(operation)) return
+        const file = status.files.find((entry) => sameFilePath(entry.path, selection))
+        if (!file) {
+          this.hooks.setMessage(`No Git changes to discard for ${gitFileName(selection)}.`, 'info')
+          return
+        }
+        files = [file]
+      }
+      for (const file of files) {
+        if (!this.hooks.git.isCurrentOperation(operation)) return
+        path = file.path
         const targetTab = this.hooks.document.openTabForPath(file.path)
         const targetTabIndex = targetTab ? this.hooks.state.openTabs.indexOf(targetTab) : -1
         const wasActive = targetTab?.id === this.hooks.state.activeTabId
@@ -514,7 +527,7 @@ export class FileOperationsController {
         if (!this.hooks.git.isCurrentOperation(operation)) return
       }
       this.hooks.setMessage(files.length === 1
-        ? `Discarded changes to ${gitFileName(file.path)}.`
+        ? `Discarded changes to ${gitFileName(path)}.`
         : `Discarded changes to ${files.length} files.`, 'success')
     } catch (error) {
       if (this.hooks.git.isCurrentOperation(operation)) {
@@ -522,7 +535,7 @@ export class FileOperationsController {
         await this.hooks.refreshFiles()
         await this.hooks.git.refreshStatus(true)
         if (this.hooks.git.isCurrentOperation(operation)) {
-          this.hooks.setMessage(`Could not discard changes to ${gitFileName(file.path)}: ${errorMessage(error)}`, 'error')
+          this.hooks.setMessage(`Could not discard changes to ${gitFileName(path)}: ${errorMessage(error)}`, 'error')
         }
       }
     } finally {

@@ -183,6 +183,12 @@ class FakeRunButton {
   disabled = false
   title = ''
   readonly attributes = new Map<string, string>()
+  readonly label = { textContent: '' }
+  readonly dataset: Record<string, string> = {}
+
+  querySelector(): null {
+    return null
+  }
 
   setAttribute(name: string, value: string): void {
     this.attributes.set(name, value)
@@ -193,7 +199,9 @@ describe('Run selected button', () => {
   function runSelected(state: Partial<AppState>, method: string | null, mac = false): FakeRunButton {
     const button = new FakeRunButton()
     const root = {
-      querySelector: (selector: string) => selector === '#run-selected-test' ? button : null,
+      querySelector: (selector: string) => selector === '#run-selected-test'
+        ? button
+        : selector === '#run-selected-label' ? button.label : null,
     } as unknown as HTMLElement
     const controls = new ShellControlsView({
       root,
@@ -207,6 +215,7 @@ describe('Run selected button', () => {
       aiTestStub: () => 'filled',
       aiCaseTestAvailable: () => false,
       testMethodAtCursor: () => method,
+      rerunTestMethod: () => null,
     })
     controls.updateRunSelectedButton()
     return button
@@ -215,19 +224,26 @@ describe('Run selected button', () => {
   it('targets the @Test method at the cursor with the shortcut from the registry', () => {
     const button = runSelected({}, 'returnsPair')
     expect(button.disabled).toBe(false)
+    expect(button.label.textContent).toBe('Run selected')
+    expect(button.dataset.icon).toBe('play')
     expect(button.title).toBe('Run returnsPair() (Ctrl+Shift+R)')
     expect(button.attributes.get('aria-label')).toBe('Run returnsPair() (Ctrl+Shift+R)')
     expect(runSelected({}, 'returnsPair', true).title).toBe('Run returnsPair() (⌃⇧R)')
   })
 
-  it('is disabled with a reason off a test method, without a problem file, or while busy', () => {
+  it('becomes Run all off a test method, as its shortcut does', () => {
     const offMethod = runSelected({}, null)
-    expect(offMethod.disabled).toBe(true)
-    expect(offMethod.title).toBe('Put the cursor in an @Test method to run only that test')
-    expect(offMethod.attributes.get('aria-label')).toBe('Run selected test (Ctrl+Shift+R)')
+    expect(offMethod.disabled).toBe(false)
+    expect(offMethod.label.textContent).toBe('Run all')
+    expect(offMethod.dataset.icon).toBe('playAll')
+    expect(offMethod.title).toBe('Run all tests (Ctrl+Shift+R)')
+    expect(offMethod.attributes.get('aria-label')).toBe('Run all tests (Ctrl+Shift+R)')
+  })
 
+  it('is disabled with a reason without a problem file or while busy', () => {
     const noFile = runSelected({ selectedFqcn: null }, 'returnsPair')
     expect(noFile.disabled).toBe(true)
+    expect(noFile.label.textContent).toBe('Run all')
     expect(noFile.title).toBe('Select a Java problem file to run')
 
     expect(runSelected({ busy: true }, 'returnsPair').disabled).toBe(true)
@@ -240,7 +256,7 @@ describe('Run selected button', () => {
     }, 'returnsPair')
     expect(button.disabled).toBe(true)
     expect(button.title).toBe('Wait for the current test run to finish')
-    expect(button.attributes.get('aria-label')).toBe('Run selected test (Ctrl+Shift+R)')
+    expect(button.attributes.get('aria-label')).toBe('Run returnsPair() (Ctrl+Shift+R)')
   })
 })
 

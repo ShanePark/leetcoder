@@ -26,8 +26,10 @@ export class FileDialogController {
   private readonly root: HTMLElement
   private readonly state: FileDialogState
   private readonly listeners: Array<() => void> = []
-  private gitDiscardDialogFiles: GitChangedFile[] | null = null
-  private gitDiscardDialogFocusTarget: HTMLElement | null = null
+  private gitDiscardDialog: {
+    selection: GitChangedFile[] | string
+    focusTarget: HTMLElement | null
+  } | null = null
   private deleteDialogFile: ProblemFileEntry | null = null
   private deleteDialogFocusTarget: HTMLElement | null = null
   private renameTargetFile: ProblemFileEntry | null = null
@@ -46,7 +48,10 @@ export class FileDialogController {
       this.openDeleteFileDialog(file, item ?? null)
     })
     this.listen(this.element<HTMLButtonElement>('#git-discard-action'), 'click', () => {
-      this.openDiscardGitDialog()
+      const context = this.state.gitContextMenu
+      if (context) {
+        this.openDiscardGitDialog(this.gitContextFiles(context), this.findGitFileFocusTarget(context.file.path))
+      }
     })
     this.listen(this.element<HTMLButtonElement>('#git-show-file-action'), 'click', () => {
       void this.showGitFileInManager()
@@ -100,8 +105,7 @@ export class FileDialogController {
   }
 
   resetGitDiscardDialog(): void {
-    this.gitDiscardDialogFiles = null
-    this.gitDiscardDialogFocusTarget = null
+    this.gitDiscardDialog = null
   }
 
   handleOutsidePointerDown(event: PointerEvent): void {
@@ -118,7 +122,7 @@ export class FileDialogController {
 
   handleEscape(event: KeyboardEvent): void {
     if (event.key !== 'Escape') return
-    if (this.gitDiscardDialogFiles) {
+    if (this.gitDiscardDialog) {
       event.preventDefault()
       this.closeDiscardGitDialog()
     } else if (this.deleteDialogFile) {
@@ -196,49 +200,49 @@ export class FileDialogController {
     this.element<HTMLButtonElement>('#git-tab').focus()
   }
 
-  private openDiscardGitDialog(): void {
-    const context = this.state.gitContextMenu
-    if (!context || !this.state.repoPath || !this.state.projectValid || this.state.busy || this.state.git.busy) {
+  openEditorDiscardDialog(path: string, focusTarget: HTMLElement): void {
+    this.openDiscardGitDialog(path, focusTarget)
+  }
+
+  private openDiscardGitDialog(selection: GitChangedFile[] | string, focusTarget: HTMLElement | null): void {
+    if (!this.state.repoPath || !this.state.projectValid || this.state.busy || this.state.git.busy) {
       return
     }
-    this.gitDiscardDialogFocusTarget = this.findGitFileFocusTarget(context.file.path)
     this.closeGitContextMenu()
-    this.gitDiscardDialogFiles = this.gitContextFiles(context)
-    const files = this.gitDiscardDialogFiles
+    const pending = { selection, focusTarget }
+    this.gitDiscardDialog = pending
     this.renderDiscardGitDialog()
     queueMicrotask(() => {
-      if (this.gitDiscardDialogFiles === files) {
+      if (this.gitDiscardDialog === pending) {
         this.element<HTMLButtonElement>('#cancel-discard-git').focus()
       }
     })
   }
 
   private closeDiscardGitDialog(): void {
-    if (!this.gitDiscardDialogFiles) {
+    const pending = this.gitDiscardDialog
+    if (!pending) {
       return
     }
-    const focusTarget = this.gitDiscardDialogFocusTarget
-    this.gitDiscardDialogFiles = null
-    this.gitDiscardDialogFocusTarget = null
+    this.resetGitDiscardDialog()
     this.renderDiscardGitDialog()
-    this.restoreGitDiscardFocus(focusTarget)
+    this.restoreGitDiscardFocus(pending.focusTarget)
   }
 
   private confirmDiscardGitDialog(): void {
-    const files = this.gitDiscardDialogFiles
-    if (!files || this.state.busy || this.state.git.busy) {
+    const pending = this.gitDiscardDialog
+    if (!pending || this.state.busy || this.state.git.busy) {
       return
     }
-    const focusTarget = this.gitDiscardDialogFocusTarget
-    this.gitDiscardDialogFiles = null
-    this.gitDiscardDialogFocusTarget = null
+    this.resetGitDiscardDialog()
     this.renderDiscardGitDialog()
-    void this.discardGitChangesAfterConfirmation(files, focusTarget)
+    void this.discardGitChangesAfterConfirmation(pending.selection, pending.focusTarget)
   }
 
   renderDiscardGitDialog(): void {
+    const selection = this.gitDiscardDialog?.selection ?? null
     renderDiscardGitDialogView(this.root, {
-      files: this.gitDiscardDialogFiles,
+      files: typeof selection === 'string' ? [{ path: selection }] : selection,
       busy: this.state.busy,
       gitBusy: this.state.git.busy,
     })
@@ -329,11 +333,13 @@ export class FileDialogController {
   }
 
   private async discardGitChangesAfterConfirmation(
-    files: GitChangedFile[],
+    selection: GitChangedFile[] | string,
     focusTarget: HTMLElement | null,
   ): Promise<void> {
     try {
-      await this.options.operations.discardGitChanges(files.length === 1 ? files[0] : files)
+      await this.options.operations.discardGitChanges(
+        Array.isArray(selection) && selection.length === 1 ? selection[0] : selection,
+      )
     } finally {
       this.restoreGitDiscardFocus(focusTarget)
     }

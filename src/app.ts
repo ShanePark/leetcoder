@@ -271,10 +271,10 @@ export class LeetcoderApp {
       }
       event.preventDefault()
       if (runAction === 'run-test') {
-        void this.testRunController.runCurrentTest()
+        void this.testRunController.rerunLastTest()
       } else {
         // Ctrl+Shift+R is still useful outside an @Test method. In that
-        // context it follows Ctrl+R and runs the complete test class.
+        // context it runs the complete test class.
         void this.testRunController.runCurrentTest(findJavaTestMethodAt(this.editor.view.state) ?? undefined)
       }
       return
@@ -535,7 +535,7 @@ export class LeetcoderApp {
         return true
       },
       onRun: () => {
-        void this.testRunController.runCurrentTest()
+        void this.testRunController.rerunLastTest()
         return true
       },
       onShowShortcuts: () => {
@@ -559,8 +559,8 @@ export class LeetcoderApp {
         ? (typeNames) => this.javaTypeMembersController.inspect(typeNames)
         : undefined,
       onRunTestAtCursor: (methodName) => {
-        // A cursor miss falls back to the same all-tests run as Ctrl+R. This
-        // keeps the editor keymap and the window-level shortcut consistent.
+        // A cursor miss falls back to an all-tests run. This keeps the editor
+        // keymap and the window-level shortcut consistent.
         void this.testRunController.runCurrentTest(methodName ?? undefined)
         return true
       },
@@ -636,6 +636,10 @@ export class LeetcoderApp {
       duplicate: () => {
         const file = this.selectedFile()
         if (file) void this.fileOperationsController.duplicateFile(file)
+      },
+      discardChanges: () => {
+        const path = this.state.selectedPath
+        if (path) this.fileDialogs.openEditorDiscardDialog(path, this.editor.view.contentDOM)
       },
       deleteFile: () => {
         const file = this.selectedFile()
@@ -798,6 +802,7 @@ export class LeetcoderApp {
       aiTestStub: () => this.editor.aiTestStub(),
       aiCaseTestAvailable: () => this.editor.aiCaseTestAvailable(),
       testMethodAtCursor: () => findJavaTestMethodAt(this.editor.view.state),
+      rerunTestMethod: () => this.testRunController.rerunTestMethod,
     })
     this.aiCaseDialog = new AiCaseDialog({
       root: this.root,
@@ -923,6 +928,7 @@ export class LeetcoderApp {
     this.element<HTMLButtonElement>('#choose-repository').prepend(iconFor('folderOpen', 'button-icon'))
     this.element<HTMLElement>('#file-search-icon').append(iconFor('search', 'search-icon'))
     this.element<HTMLButtonElement>('#run-test').prepend(iconFor('play', 'button-icon'))
+    this.element<HTMLButtonElement>('#run-selected-test').prepend(iconFor('play', 'button-icon'))
     this.element<HTMLElement>('#git-branch-icon').append(iconFor('gitBranch', 'button-icon'))
     this.element<HTMLButtonElement>('#sidebar-toggle').prepend(iconFor('panelLeft', 'button-icon'))
   }
@@ -980,16 +986,13 @@ export class LeetcoderApp {
       if (this.state.testRun?.status === 'running') {
         void this.testRunController.stopCurrentRun()
       } else {
-        void this.testRunController.runCurrentTest()
+        void this.testRunController.rerunLastTest()
       }
     })
     this.listen(this.element<HTMLButtonElement>('#run-selected-test'), 'click', () => {
-      // The button is disabled off a test method; re-read the cursor so a
-      // stale enabled state never widens this into an all-tests run.
+      // Like Ctrl+Shift+R, a cursor off an @Test method runs every test.
       const methodName = findJavaTestMethodAt(this.editor.view.state)
-      if (methodName) {
-        void this.testRunController.runCurrentTest(methodName)
-      }
+      void this.testRunController.runCurrentTest(methodName ?? undefined)
     })
     this.listen(this.element<HTMLButtonElement>('#ai-generate-tests'), 'click', () => {
       const mode = aiButtonMode(
