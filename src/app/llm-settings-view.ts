@@ -138,7 +138,7 @@ function llmModelNotes(model: LlmModelsViewModel): LlmMessage[] {
   }
   if (list === null) return notes
   if (list.models.length === 0) {
-    if (!list.error) {
+    if (!list.error && !model.loading) {
       notes.push({ tone: 'warning', text: 'No models are available for this key.' })
     }
     return notes

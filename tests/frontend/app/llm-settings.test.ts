@@ -439,7 +439,7 @@ describe('AI settings navigation', () => {
     expect(el('#llm-settings-content').hidden).toBe(false)
     expect(el('#llm-usage-content').hidden).toBe(true)
     expect(el('#llm-ai-preferences').hidden).toBe(false)
-    expect(el('#llm-key-management').hidden).toBe(true)
+    expect(el('#llm-key-management').hidden).toBe(false)
     const usageRequests = backend.aiUsage.mock.calls.length
 
     el('#llm-usage-tab').dispatch('click')
@@ -449,6 +449,7 @@ describe('AI settings navigation', () => {
     el('#llm-settings-tab').dispatch('click')
     expect(selectedTab(harness)).toEqual(['settings'])
     expect(el('#llm-ai-preferences').hidden).toBe(false)
+    expect(el('#llm-key-management').hidden).toBe(false)
     expect(backend.aiUsage).toHaveBeenCalledTimes(usageRequests)
   })
 
@@ -472,58 +473,109 @@ describe('AI settings navigation', () => {
     expect(press('settings', 'a').preventDefault).not.toHaveBeenCalled()
   })
 
-  it.each(['back', 'escape'])('returns from API Keys with %s and clears typed keys', async (action) => {
+  it('dismisses every open key editor with Escape and clears typed keys', async () => {
     const { el, root, controller, backend } = await activated()
-    el('#llm-manage-keys').dispatch('click')
-    expect(el('#llm-ai-preferences').hidden).toBe(true)
-    expect(el('#llm-key-management').hidden).toBe(false)
-    expect(root.ownerDocument.activeElement).toBe(el('#llm-back-to-preferences'))
     el('#llm-connect-key').dispatch('click')
     el('#llm-api-key').value = 'typed-claude'
     el('#llm-connect-key-openai').dispatch('click')
     el('#llm-api-key-openai').value = 'typed-openai'
     el('#llm-toggle-key-openai').dispatch('click')
+    expect(root.ownerDocument.activeElement).toBe(el('#llm-api-key-openai'))
 
-    if (action === 'back') el('#llm-back-to-preferences').dispatch('click')
-    else expect(controller.handleEscape()).toBe(true)
+    expect(controller.handleEscape()).toBe(true)
 
     expect(el('#llm-ai-preferences').hidden).toBe(false)
-    expect(el('#llm-key-management').hidden).toBe(true)
+    expect(el('#llm-key-management').hidden).toBe(false)
     expect(el('#llm-api-key').value).toBe('')
     expect(el('#llm-api-key-openai').value).toBe('')
     expect((el('#llm-api-key-openai') as unknown as { type: string }).type).toBe('password')
-    expect(root.ownerDocument.activeElement).toBe(el('#llm-manage-keys'))
+    expect(el('#llm-key-entry').hidden).toBe(true)
+    expect(el('#llm-key-entry-openai').hidden).toBe(true)
+    expect(root.ownerDocument.activeElement).toBe(el('#llm-connect-key-openai'))
+    expect(root.dumpAll()).not.toContain('typed-')
     expect(controller.handleEscape()).toBe(false)
     expect(backend.aiSaveKey).not.toHaveBeenCalled()
   })
 
-  it('closes key removal confirmation before leaving API Keys with Escape', async () => {
+  it('returns focus to Replace when Escape dismisses a replacement and to the first editor otherwise', async () => {
+    const { el, root, controller } = await activated(configuredBackend())
+    el('#llm-connect-key-openai').dispatch('click')
+    el('#llm-replace-key').dispatch('click')
+    el('#llm-api-key').value = 'typed-claude'
+    expect(controller.handleEscape()).toBe(true)
+    expect(el('#llm-api-key').value).toBe('')
+    expect(el('#llm-key-entry-openai').hidden).toBe(true)
+    expect(root.ownerDocument.activeElement).toBe(el('#llm-replace-key'))
+
+    el('#llm-connect-key-openai').dispatch('click')
+    el('#llm-refresh-models').focus()
+    expect(controller.handleEscape()).toBe(true)
+    expect(root.ownerDocument.activeElement).toBe(el('#llm-connect-key-openai'))
+    expect(controller.handleEscape()).toBe(false)
+  })
+
+  it('closes key removal confirmation before dismissing a key editor with Escape', async () => {
     const { el, controller } = await activated(configuredBackend())
-    el('#llm-manage-keys').dispatch('click')
+    el('#llm-connect-key-openai').dispatch('click')
+    el('#llm-api-key-openai').value = 'typed-openai'
     el('#llm-clear-key').dispatch('click')
     expect(controller.handleEscape()).toBe(true)
     expect(el('#clear-llm-key-dialog').hidden).toBe(true)
-    expect(el('#llm-key-management').hidden).toBe(false)
+    expect(el('#llm-api-key-openai').value).toBe('typed-openai')
+    expect(el('#llm-key-entry-openai').hidden).toBe(false)
     expect(controller.handleEscape()).toBe(true)
-    expect(el('#llm-key-management').hidden).toBe(true)
-    expect(el('#llm-ai-preferences').hidden).toBe(false)
+    expect(el('#llm-api-key-openai').value).toBe('')
+    expect(el('#llm-key-entry-openai').hidden).toBe(true)
+    expect(controller.handleEscape()).toBe(false)
   })
 
-  it('resets nested key management when closing while retaining the selected AI tab', async () => {
+  it('clears key editors when leaving Settings while retaining the selected AI tab', async () => {
     const harness = await activated()
-    const { el, controller } = harness
-    el('#llm-manage-keys').dispatch('click')
+    const { el, controller, root } = harness
     el('#llm-connect-key').dispatch('click')
     el('#llm-api-key').value = 'unfinished-key'
+    el('#llm-toggle-key').dispatch('click')
     el('#llm-usage-tab').dispatch('click')
     expect(el('#llm-api-key').value).toBe('')
-    expect(el('#llm-key-management').hidden).toBe(true)
+    expect((el('#llm-api-key') as unknown as { type: string }).type).toBe('password')
+    expect(el('#llm-key-entry').hidden).toBe(true)
+    expect(root.dumpAll()).not.toContain('unfinished-key')
+    expect(controller.handleEscape()).toBe(false)
     controller.dialogClosed()
     expect(selectedTab(harness)).toEqual(['usage'])
     expect(el('#llm-api-key').value).toBe('')
     el('#llm-settings-tab').dispatch('click')
     expect(el('#llm-ai-preferences').hidden).toBe(false)
-    expect(el('#llm-key-management').hidden).toBe(true)
+    expect(el('#llm-key-management').hidden).toBe(false)
+  })
+
+  it('moves focus after a save or removal only while AI Settings is showing', async () => {
+    const backend = createBackend()
+    const save = deferred<AiKeySaveResult>()
+    backend.aiSaveKey.mockReturnValueOnce(save.promise)
+    const { el, input, root } = await activated(backend)
+    el('#llm-connect-key').dispatch('click')
+    input.value = 'typed-key'
+    el('#llm-save-key').dispatch('click')
+    el('#llm-usage-tab').dispatch('click')
+    root.ownerDocument.activeElement = null
+    save.resolve({ verified: true })
+    await settle()
+    expect(input.value).toBe('')
+    expect(el('#llm-key-status').textContent).toBe('Key saved')
+    expect(root.ownerDocument.activeElement).toBeNull()
+
+    const clear = deferred<void>()
+    backend.aiClearKey.mockReturnValueOnce(clear.promise)
+    el('#llm-settings-tab').dispatch('click')
+    el('#llm-clear-key').dispatch('click')
+    el('#clear-llm-key-form').dispatch('submit')
+    el('#llm-usage-tab').dispatch('click')
+    root.ownerDocument.activeElement = null
+    clear.resolve()
+    await settle()
+    expect(el('#llm-key-status').textContent).toBe('No key saved')
+    expect(root.ownerDocument.activeElement).toBeNull()
   })
 })
 
@@ -570,25 +622,37 @@ describe('shell markup', () => {
     expect(select).toContain('lang="ko"')
   })
 
-  it('offers compact provider model rows with drag handles', () => {
+  it('offers compact provider model rows with drag handles and hidden move buttons', () => {
     const markup = shellMarkup()
     const generation = markup.slice(markup.indexOf('id="llm-model-title"'), markup.indexOf('id="llm-language-title"'))
     expect(generation).toContain('data-llm-priority-handle="anthropic"')
     expect(generation).toContain('data-llm-priority-handle="openai"')
-    expect(generation).not.toContain('data-llm-priority-move=')
+    for (const id of ['anthropic', 'openai']) {
+      const move = new RegExp(`<button[^>]*data-llm-priority-move="${id}"[^>]*>`).exec(generation)?.[0] ?? ''
+      expect(move).toContain('type="button"')
+      expect(move).toContain('class="llm-priority-move"')
+      expect(move).toMatch(/\shidden[\s>]/)
+    }
     expect(generation).not.toContain('draggable="true"')
     expect(generation).not.toContain('Choose a default model for each connected provider.')
     expect(generation).not.toContain('Provider order</h5>')
     expect(generation).not.toContain('Drag to reorder.')
   })
 
-  it('starts with AI Settings visible and Usage and API Keys nested views hidden', () => {
+  it('starts with AI Settings and its inline API keys visible and Usage hidden', () => {
     const markup = shellMarkup()
     expect(/<button id="llm-settings-tab"[^>]*>/.exec(markup)?.[0]).toContain('aria-selected="true"')
     expect(/<button id="llm-usage-tab"[^>]*>/.exec(markup)?.[0]).toContain('aria-selected="false"')
     expect(/<div id="llm-settings-content"[^>]*>/.exec(markup)?.[0]).not.toContain('hidden')
     expect(/<div id="llm-usage-content"[^>]*>/.exec(markup)?.[0]).toContain('hidden')
-    expect(/<section id="llm-key-management"[^>]*>/.exec(markup)?.[0]).toContain('hidden')
+    const settings = markup.slice(markup.indexOf('id="llm-settings-content"'), markup.indexOf('id="llm-usage-content"'))
+    for (const id of ['llm-ai-preferences', 'llm-key-management']) {
+      const tag = new RegExp(`<[a-z]+ id="${id}"[^>]*>`).exec(settings)?.[0]
+      expect(tag).toBeDefined()
+      expect(tag).not.toContain('hidden')
+    }
+    expect(markup).not.toContain('llm-manage-keys')
+    expect(markup).not.toContain('llm-back-to-preferences')
   })
 })
 
@@ -651,7 +715,6 @@ describe('LLM key entry', () => {
   it('clears the input, loads models, and renders no key value after saving', async () => {
     const secret = 'sk-very-secret-value'
     const { input, backend, el, root, storage } = await activated()
-    el('#llm-manage-keys').dispatch('click')
     expect(el('#llm-key-status').textContent).toBe('No key saved')
     el('#llm-connect-key').dispatch('click')
     input.value = secret
@@ -664,7 +727,8 @@ describe('LLM key entry', () => {
     expect(input.value).toBe('')
     expect(input.readOnly).toBe(false)
     expect(el('#llm-key-status').textContent).toBe('Key saved')
-    expect(el('#llm-key-message').textContent).toBe('Key saved.')
+    expect(el('#llm-key-message').hidden).toBe(true)
+    expect(el('#llm-key-message').textContent).toBe('')
     expect(el('#llm-clear-key').hidden).toBe(false)
     expect(el('#llm-replace-key').hidden).toBe(false)
     expect(el('#llm-key-entry').hidden).toBe(true)
@@ -879,7 +943,6 @@ describe('LLM key entry', () => {
 
   it('hides the key field behind Replace once a key is saved', async () => {
     const { el, input, root } = await activated(configuredBackend())
-    el('#llm-manage-keys').dispatch('click')
     const entry = el('#llm-key-entry')
     const replace = el('#llm-replace-key')
     expect(entry.hidden).toBe(true)
@@ -913,7 +976,9 @@ describe('LLM key entry', () => {
     el('#llm-save-key').dispatch('click')
     await settle()
     expect(entry.hidden).toBe(true)
-    expect(el('#llm-key-message').textContent).toBe('Key saved.')
+    expect(el('#llm-key-status').textContent).toBe('Key saved')
+    expect(el('#llm-key-message').hidden).toBe(true)
+    expect(el('#llm-key-message').textContent).toBe('')
 
     el('#llm-replace-key').dispatch('click')
     controller.dialogClosed()
@@ -960,6 +1025,193 @@ describe('LLM key entry', () => {
   })
 })
 
+describe('provider priority controls', () => {
+  async function priorityHarness(backend = createBackend()) {
+    const harness = await activated(backend)
+    const { el } = harness
+    const claude = el('[data-llm-priority-provider="anthropic"]')
+    const openai = el('[data-llm-priority-provider="openai"]')
+    claude.bounds = { ...claude.bounds, top: 100, bottom: 140, y: 100 }
+    openai.bounds = { ...openai.bounds, top: 150, bottom: 200, y: 150, height: 50 }
+    return {
+      ...harness,
+      claude,
+      openai,
+      list: el('#llm-provider-priority-list'),
+      handle: el('[data-llm-priority-handle="openai"]'),
+      moveClaude: el('[data-llm-priority-move="anthropic"]'),
+      moveOpenai: el('[data-llm-priority-move="openai"]'),
+      status: el('#llm-provider-priority-status'),
+    }
+  }
+
+  function dualBackend(): ReturnType<typeof createBackend> {
+    const backend = createBackend()
+    backend.aiStatus.mockImplementation(async (id = 'anthropic') => ({
+      configured: true, provider: { id, displayName: id === 'openai' ? 'OpenAI' : 'Claude' },
+    }))
+    return backend
+  }
+
+  const label = (button: FakeElement) => [button.dataset.direction, button.getAttribute('aria-label'), button.title]
+
+  it('reorders with the move buttons, relabels them, and keeps focus on the pressed button', async () => {
+    const { root, storage, backend, claude, openai, list, moveClaude, moveOpenai, status } = await priorityHarness(dualBackend())
+    const listRequests = backend.aiListModels.mock.calls.length
+    expect(moveClaude.hidden).toBe(false)
+    expect(moveOpenai.hidden).toBe(false)
+    expect(label(moveClaude)).toEqual(['down', 'Move Claude down', 'Move Claude down'])
+    expect(label(moveOpenai)).toEqual(['up', 'Move OpenAI up', 'Move OpenAI up'])
+    expect(moveOpenai.textContent).toBe('')
+
+    moveOpenai.dispatch('click')
+    expect(list.children).toEqual([openai, claude])
+    expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBe('openai')
+    expect(root.ownerDocument.activeElement).toBe(moveOpenai)
+    expect(label(moveOpenai)).toEqual(['down', 'Move OpenAI down', 'Move OpenAI down'])
+    expect(label(moveClaude)).toEqual(['up', 'Move Claude up', 'Move Claude up'])
+    expect(status.textContent).toBe('OpenAI is first.')
+
+    moveOpenai.dispatch('click')
+    expect(list.children).toEqual([claude, openai])
+    expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBe('anthropic')
+    expect(status.textContent).toBe('Claude is first.')
+
+    moveClaude.dispatch('click')
+    expect(list.children).toEqual([openai, claude])
+    expect(root.ownerDocument.activeElement).toBe(moveClaude)
+    expect(label(moveClaude)).toEqual(['up', 'Move Claude up', 'Move Claude up'])
+    expect(backend.aiListModels).toHaveBeenCalledTimes(listRequests)
+  })
+
+  it('offers no sorting with a single connected provider', async () => {
+    const { root, storage, claude, list, handle, moveClaude, moveOpenai, status } = await priorityHarness(configuredBackend())
+    const order = [...list.children]
+    expect(claude.dataset.sortable).toBe('false')
+    expect(moveClaude.hidden).toBe(true)
+    expect(moveOpenai.hidden).toBe(true)
+
+    moveClaude.dispatch('click')
+    moveOpenai.dispatch('click')
+    handle.dispatch('pointerdown', { pointerId: 1, button: 0, clientX: 20, clientY: 170 })
+    handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 120 })
+    handle.dispatch('pointerup', { pointerId: 1, clientX: 20, clientY: 120 })
+
+    expect(list.children).toEqual(order)
+    expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBeNull()
+    expect(status.textContent).toBe('')
+    expect(root.ownerDocument.activeElement).toBeNull()
+    expect(handle.setPointerCapture).not.toHaveBeenCalled()
+    expect(claude.style.transform).toBeUndefined()
+  })
+
+  it('previews a drag with clamped transforms measured from the initial row bounds', async () => {
+    const { storage, claude, openai, list, handle } = await priorityHarness(dualBackend())
+    handle.dispatch('pointerdown', { pointerId: 1, button: 0, clientX: 20, clientY: 170 })
+    claude.bounds = { ...claude.bounds, top: 500, bottom: 540, y: 500 }
+    openai.bounds = { ...openai.bounds, top: 600, bottom: 650, y: 600 }
+
+    handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 165 })
+    expect(openai.style.transform).toBe('translateY(-5px)')
+    expect(claude.style.transform).toBe('')
+    expect(claude.dataset.dropTarget).toBeUndefined()
+
+    handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 130 })
+    expect(openai.style.transform).toBe('translateY(-40px)')
+    expect(claude.style.transform).toBe('translateY(60px)')
+    expect(claude.dataset.dropTarget).toBe('true')
+
+    handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 0 })
+    expect(openai.style.transform).toBe('translateY(-50px)')
+    expect(claude.style.transform).toBe('')
+    expect(claude.dataset.dropTarget).toBeUndefined()
+
+    handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 900 })
+    expect(openai.style.transform).toBe('translateY(0px)')
+    expect(list.children).toEqual([claude, openai])
+
+    handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 120 })
+    handle.dispatch('pointerup', { pointerId: 1, clientX: 20, clientY: 120 })
+    expect(list.children).toEqual([openai, claude])
+    expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBe('openai')
+    expect(openai.style.transform).toBe('')
+    expect(claude.style.transform).toBe('')
+    expect(openai.dataset.dragging).toBeUndefined()
+    expect(claude.dataset.dropTarget).toBeUndefined()
+  })
+
+  it('moves the lower row up into the vacated slot when the upper row is dragged down', async () => {
+    const { el, claude, openai, list } = await priorityHarness(dualBackend())
+    const handle = el('[data-llm-priority-handle="anthropic"]')
+    handle.dispatch('pointerdown', { pointerId: 3, button: 0, clientX: 20, clientY: 120 })
+    handle.dispatch('pointermove', { pointerId: 3, clientX: 20, clientY: 190 })
+    expect(claude.style.transform).toBe('translateY(60px)')
+    expect(openai.style.transform).toBe('translateY(-50px)')
+    handle.dispatch('pointerup', { pointerId: 3, clientX: 20, clientY: 190 })
+    expect(list.children).toEqual([openai, claude])
+  })
+
+  it('never reorders on a press without a drag', async () => {
+    const { storage, claude, openai, list, handle } = await priorityHarness(dualBackend())
+    handle.dispatch('pointerdown', { pointerId: 1, button: 0, clientX: 20, clientY: 170 })
+    expect(openai.dataset.dragging).toBe('true')
+    handle.dispatch('pointerup', { pointerId: 1, clientX: 20, clientY: 170 })
+    expect(openai.dataset.dragging).toBeUndefined()
+    expect(openai.style.transform).toBe('')
+    expect(list.children).toEqual([claude, openai])
+    expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBeNull()
+  })
+
+  it.each(['escape', 'usage tab', 'dialog close', 'dispose', 'pointercancel', 'lostpointercapture', 'key removal', 'scroll'])(
+    'clears the drag preview on %s without reordering', async (ending) => {
+      const { el, controller, storage, claude, openai, list, handle } = await priorityHarness(dualBackend())
+      el('#llm-replace-key').dispatch('click')
+      el('#llm-api-key').value = 'typed-claude'
+      handle.dispatch('pointerdown', { pointerId: 1, button: 0, clientX: 20, clientY: 170 })
+      handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 120 })
+      expect(openai.style.transform).toBe('translateY(-50px)')
+      expect(claude.style.transform).toBe('translateY(60px)')
+
+      if (ending === 'escape') {
+        expect(controller.handleEscape()).toBe(true)
+        expect(el('#llm-api-key').value).toBe('typed-claude')
+      } else if (ending === 'usage tab') {
+        el('#llm-usage-tab').dispatch('click')
+      } else if (ending === 'dialog close') {
+        controller.dialogClosed()
+      } else if (ending === 'dispose') {
+        controller.dispose()
+      } else if (ending === 'scroll') {
+        el('#llm-settings-content').dispatch('scroll')
+      } else if (ending === 'key removal') {
+        el('#llm-clear-key-openai').dispatch('click')
+        el('#clear-llm-key-form').dispatch('submit')
+        await settle()
+        expect(openai.dataset.sortable).toBe('false')
+      } else {
+        handle.dispatch(ending, { pointerId: 1 })
+      }
+
+      expect(handle.releasePointerCapture).toHaveBeenCalledWith(1)
+      expect(openai.style.transform).toBe('')
+      expect(claude.style.transform).toBe('')
+      expect(openai.dataset.dragging).toBeUndefined()
+      expect(claude.dataset.dropTarget).toBeUndefined()
+      handle.dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 120 })
+      handle.dispatch('pointerup', { pointerId: 1, clientX: 20, clientY: 120 })
+      expect(claude.style.transform).toBe('')
+      expect(list.children).toEqual([claude, openai])
+      expect(storage.getItem(AI_TEST_PROVIDER_STORAGE_KEY)).toBeNull()
+
+      if (ending === 'escape') {
+        expect(controller.handleEscape()).toBe(true)
+        expect(el('#llm-api-key').value).toBe('')
+        expect(controller.handleEscape()).toBe(false)
+      }
+    },
+  )
+})
+
 describe('LLM key removal', () => {
   it('asks for confirmation and removes only after it', async () => {
     const storage = new MemoryStorage()
@@ -968,7 +1220,6 @@ describe('LLM key removal', () => {
     const harness = await activated(backend, storage)
     const { el } = harness
     const dialog = el('#clear-llm-key-dialog')
-    el('#llm-manage-keys').dispatch('click')
 
     el('#llm-clear-key').dispatch('click')
     await Promise.resolve()
@@ -997,7 +1248,6 @@ describe('LLM key removal', () => {
     const { el, controller, root } = await activated(backend)
     const dialog = el('#clear-llm-key-dialog')
     const remove = el('#llm-clear-key')
-    el('#llm-manage-keys').dispatch('click')
 
     remove.dispatch('click')
     el('#cancel-clear-llm-key').dispatch('click')
@@ -1011,7 +1261,7 @@ describe('LLM key removal', () => {
     remove.dispatch('click')
     expect(controller.handleEscape()).toBe(true)
     expect(dialog.hidden).toBe(true)
-    expect(controller.handleEscape()).toBe(true)
+    expect(root.ownerDocument.activeElement).toBe(remove)
     expect(controller.handleEscape()).toBe(false)
 
     await settle()
@@ -1022,7 +1272,6 @@ describe('LLM key removal', () => {
     const backend = configuredBackend()
     backend.aiClearKey.mockRejectedValue(new Error('read-only file'))
     const harness = await activated(backend)
-    harness.el('#llm-manage-keys').dispatch('click')
     harness.el('#llm-clear-key').dispatch('click')
     await settle()
     harness.el('#clear-llm-key-form').dispatch('submit')
@@ -1266,6 +1515,27 @@ describe('LLM model selection', () => {
     reopened.el('#llm-model-select-openai').dispatch('change')
     expect(readTestModelIds(storage as unknown as Storage)).toEqual({ anthropic: 'model-opus' })
     expect(optionLabels(reopened, 'openai')).not.toContain('Older model')
+  })
+
+  it('reports an empty provider catalog only once the list has loaded', async () => {
+    const backend = configuredBackend()
+    const { el } = await activated(backend)
+    const refreshed = deferred<AiModelList>()
+    backend.aiListModels.mockReturnValueOnce(refreshed.promise)
+    el('#llm-connect-key-openai').dispatch('click')
+    el('#llm-api-key-openai').value = 'openai-fixture'
+    el('#llm-save-key-openai').dispatch('click')
+    await settle()
+
+    expect(el('#llm-key-status-openai').textContent).toBe('Key saved')
+    expect(el('#llm-refresh-models').disabled).toBe(true)
+    expect(el('#llm-model-notes-openai').text()).toBe('')
+
+    refreshed.resolve(modelList)
+    await settle()
+
+    expect(el('#llm-model-notes-openai').text()).toBe('No models are available for this key.')
+    expect(el('#llm-model-notes').text()).toBe('')
   })
 
   it('needs a key before it requests or enables anything', async () => {

@@ -766,8 +766,12 @@ another line automatically. If no Haiku exists, ask the user to choose.
 
 ### Settings tab
 
-- AI has separate Settings and Usage tabs. Open Manage in Settings to view or
-  change API keys. A typed key clears when leaving that page.
+- AI has separate Settings and Usage tabs. Settings shows the generation order,
+  review language, and API keys together in one scrolling view.
+- Escape dismisses a removal confirmation first. Otherwise it cancels a drag, or
+  clears and masks unsaved key fields. Only when none of these apply does it
+  close the dialog.
+- Switching to Usage or leaving AI also clears and masks unsaved key entries.
 - An unconnected provider offers Connect, then a password field and Save.
 - Save calls `/v1/models`: a 401 is not saved and shows inline; a network failure
   saves with "couldn't verify".
@@ -781,8 +785,9 @@ another line automatically. If no Haiku exists, ask the user to choose.
 - All whitespace in a pasted key is removed, since keys never contain any.
 - A link beside the key label opens the provider's key page.
 - Each connected provider has a test-generation model selector. The Automatic
-  option names that provider's catalog default. Drag the provider name or grip to
-  change the order when both are connected. Review and help pickers use a tab per
+  option names that provider's catalog default. When both are connected, the
+  rows are numbered in order. Drag the provider name or grip, or use a row's
+  arrow button, to change the order. Review and help pickers use a tab per
   available provider.
 - "Review language" sits below Test generation and works without a key. See
   [Response language](#response-language).

@@ -101,4 +101,23 @@ describe('shell markup', () => {
     expect(linux).not.toContain('selected-test-shortcut-hint')
     expect(linux).not.toContain('test-status-row')
   })
+
+  it('offers the theme modes as labelled radios, each with a decorative preview', () => {
+    const markup = shellMarkup(false)
+    expect(elementMarkup(markup, 'settings-appearance-nav')).toContain('aria-controls="settings-appearance-panel"')
+    const fieldset = /<fieldset class="settings-theme-fieldset">[\s\S]*?<\/fieldset>/.exec(markup)?.[0] ?? ''
+    expect(fieldset).toContain('<legend class="settings-section-title">Appearance</legend>')
+    const options = [...fieldset.matchAll(/<label class="settings-theme-option">([\s\S]*?)<\/label>/g)].map((match) =>
+      (match[1] ?? '').replace(/>\s+</g, '><').trim(),
+    )
+    const option = (value: string, preview: string, label: string, subtitle: string) =>
+      `<input type="radio" name="theme-mode" value="${value}">` +
+      `<span class="${preview}" aria-hidden="true"></span>` +
+      `<span class="settings-theme-option-copy"><strong>${label}</strong><small>${subtitle}</small></span>`
+    expect(options).toEqual([
+      option('system', 'settings-theme-preview settings-theme-preview-system', 'System', 'Follow your device'),
+      option('dark', 'settings-theme-preview', 'Dark', 'Easy on the eyes'),
+      option('light', 'settings-theme-preview settings-theme-preview-light', 'Light', 'Bright and clear'),
+    ])
+  })
 })

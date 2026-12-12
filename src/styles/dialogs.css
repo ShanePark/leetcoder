@@ -446,7 +446,7 @@
 }
 
 .settings-nav-item.is-active {
-  background: var(--surface-3);
+  background: var(--accent-soft);
   color: var(--text);
   font-weight: 600;
 }
@@ -502,58 +502,75 @@
   line-height: 1.55;
 }
 
-/* Appearance choices read as a grouped list: one row per mode, with a
-   check mark on the selected row instead of a filled card. */
+/* Appearance choices are three equal cards: a miniature of the theme above
+   its label, with a radio mark that fills on the selected card. */
 .settings-theme-options {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
   margin-top: 14px;
-  overflow: hidden;
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
 }
 
 .settings-theme-option {
   position: relative;
-  display: flex;
+  display: grid;
   min-width: 0;
-  min-height: 40px;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 14px;
+  gap: 10px 8px;
+  padding: 8px 10px 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
   cursor: pointer;
-  transition: background-color 120ms ease;
-}
-
-.settings-theme-option + .settings-theme-option {
-  border-top: 1px solid var(--border);
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .settings-theme-option:hover {
+  border-color: var(--border-strong);
   background: var(--surface-3);
 }
 
-.settings-theme-option::after {
-  content: '';
-  width: 10px;
-  height: 5px;
-  flex: 0 0 auto;
-  margin-right: 2px;
-  border-bottom: 2px solid var(--accent);
-  border-left: 2px solid var(--accent);
-  opacity: 0;
-  transform: translateY(-2px) rotate(-45deg);
-}
-
-.settings-theme-option:has(input:checked)::after {
-  opacity: 1;
+.settings-theme-option:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft);
 }
 
 .settings-theme-option:has(input:focus-visible) {
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
-  border-radius: var(--radius-md);
+  outline-offset: 3px;
+}
+
+.settings-theme-option::before,
+.settings-theme-option::after {
+  content: '';
+  grid-area: 2 / 2;
+  place-self: center;
+}
+
+.settings-theme-option::before {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.settings-theme-option::after {
+  width: 7px;
+  height: 3px;
+  border-bottom: 2px solid var(--on-accent);
+  border-left: 2px solid var(--on-accent);
+  opacity: 0;
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+.settings-theme-option:has(input:checked)::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.settings-theme-option:has(input:checked)::after {
+  opacity: 1;
 }
 
 .settings-theme-option input {
@@ -564,17 +581,81 @@
   pointer-events: none;
 }
 
+/* The miniatures keep their own fixed palette so each one shows its theme
+   whichever theme is active. */
+.settings-theme-preview {
+  --preview-bg: #17171a;
+  --preview-chrome: #202024;
+  --preview-rule: #2b2b30;
+  --preview-text: #5c5c66;
+  --preview-muted: #3d3d45;
+  --preview-accent: #8e8cff;
+  --preview-active: #2c2b45;
+  position: relative;
+  height: 92px;
+  grid-column: 1 / -1;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+}
+
+.settings-theme-preview-light,
+.settings-theme-preview-system::after {
+  --preview-bg: #fcfcfe;
+  --preview-chrome: #f1f2f6;
+  --preview-rule: #e3e4ea;
+  --preview-text: #b4b5c0;
+  --preview-muted: #d5d6de;
+  --preview-accent: #6965ee;
+  --preview-active: #e2e2fa;
+}
+
+.settings-theme-preview::before,
+.settings-theme-preview-system::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(var(--preview-accent) 0 0) 48px 20px / 14px 4px,
+    linear-gradient(var(--preview-text) 0 0) 66px 20px / 30px 4px,
+    linear-gradient(var(--preview-accent) 0 0) 56px 30px / 12px 4px,
+    linear-gradient(var(--preview-muted) 0 0) 72px 30px / 26px 4px,
+    linear-gradient(var(--preview-text) 0 0) 56px 40px / 40px 4px,
+    linear-gradient(var(--preview-muted) 0 0) 64px 50px / 22px 4px,
+    linear-gradient(var(--preview-accent) 0 0) 56px 60px / 10px 4px,
+    linear-gradient(var(--preview-text) 0 0) 70px 60px / 18px 4px,
+    linear-gradient(var(--preview-text) 0 0) 48px 70px / 8px 4px,
+    linear-gradient(var(--preview-muted) 0 0) 8px 20px / 20px 4px,
+    linear-gradient(var(--preview-text) 0 0) 8px 30px / 22px 4px,
+    linear-gradient(var(--preview-muted) 0 0) 8px 40px / 16px 4px,
+    linear-gradient(var(--preview-muted) 0 0) 8px 50px / 20px 4px,
+    linear-gradient(var(--preview-active) 0 0) 4px 27px / 30px 10px,
+    linear-gradient(var(--preview-rule) 0 0) 38px 0 / 1px 100%,
+    linear-gradient(var(--preview-rule) 0 0) 0 11px / 100% 1px,
+    linear-gradient(var(--preview-rule) 0 0) 38px 80px / 100% 1px,
+    linear-gradient(var(--preview-chrome) 0 0) 0 0 / 38px 100%,
+    linear-gradient(var(--preview-chrome) 0 0) 0 0 / 100% 11px,
+    var(--preview-bg);
+  background-repeat: no-repeat;
+}
+
+.settings-theme-preview-system::after {
+  clip-path: inset(0 0 0 50%);
+}
+
 .settings-theme-option-copy {
   display: flex;
   min-width: 0;
-  align-items: baseline;
-  gap: 8px;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 2px;
+  line-height: 1.35;
 }
 
 .settings-theme-option-copy strong {
   color: var(--text);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .settings-theme-option-copy small {
@@ -634,12 +715,16 @@
   box-shadow: 0 0 0 1px var(--border);
 }
 
+/* Block flow with an always-present scrollbar: WebKit sizes column flex
+   items before an auto scrollbar takes its width, clipping the right edge. */
 .shortcuts-body {
-  display: flex;
   min-height: 0;
-  overflow-y: auto;
-  flex-direction: column;
-  gap: 16px;
+  overflow-y: scroll;
+  padding-right: 4px;
+}
+
+.shortcuts-group + .shortcuts-group {
+  margin-top: 16px;
 }
 
 .shortcuts-group-title {

@@ -40,6 +40,16 @@ export const LLM_RESPONSE_LANGUAGE_STORAGE_KEY = 'leetcoder.llm-response-languag
 const RESPONSE_LANGUAGES: readonly AiResponseLanguage[] = ['english', 'korean']
 const AI_SETTINGS_SECTIONS = ['settings', 'usage'] as const
 type AiSettingsSection = (typeof AI_SETTINGS_SECTIONS)[number]
+const KEY_EDITOR_CONTROLS = ['api-key', 'toggle-key', 'save-key', 'cancel-replace-key'] as const
+
+/** Row bounds are read once at the start, so the preview transforms cannot move the drop target. */
+interface ProviderDrag {
+  provider: AiProviderId
+  pointerId: number
+  startY: number
+  own: DOMRect
+  other: DOMRect
+}
 
 function tabFromKey<T>(tabs: readonly T[], current: T, key: string): T | undefined {
   const index = tabs.indexOf(current)
@@ -107,9 +117,8 @@ export class LlmSettingsController {
     openai: initialProviderState(),
   }
   private clearProvider: AiProviderId | null = null
-  private providerDrag: { provider: AiProviderId; pointerId: number } | null = null
+  private providerDrag: ProviderDrag | null = null
   private aiSection: AiSettingsSection = 'settings'
-  private managingKeys = false
 
   private modelList: AiModelList | null = null
   private modelsLoading = false
@@ -162,20 +171,21 @@ export class LlmSettingsController {
       return
     }
     this.clearProviderDrag()
-    this.managingKeys = false
     this.resetKeyEditors()
     this.renderAiSection()
   }
 
+  private resetKeyEditor(provider: AiProviderId): void {
+    const state = this.keys[provider]
+    this.keyInput(provider).value = ''
+    state.revealed = false
+    state.editing = false
+    state.message = null
+    this.renderKey(provider)
+  }
+
   private resetKeyEditors(): void {
-    for (const provider of AI_PROVIDERS) {
-      const state = this.keys[provider]
-      this.keyInput(provider).value = ''
-      state.revealed = false
-      state.editing = false
-      state.message = null
-      this.renderKey(provider)
-    }
+    for (const provider of AI_PROVIDERS) this.resetKeyEditor(provider)
     this.closeClearDialog(false)
   }
 
@@ -184,8 +194,17 @@ export class LlmSettingsController {
       this.closeClearDialog(true)
       return true
     }
-    if (!this.managingKeys) return false
-    this.showKeyManagement(false)
+    if (this.providerDrag !== null) {
+      this.clearProviderDrag()
+      return true
+    }
+    const editing = AI_PROVIDERS.filter((provider) => this.keys[provider].editing)
+    if (editing.length === 0) return false
+    const active = this.root.ownerDocument.activeElement
+    const focused = editing.find((provider) =>
+      KEY_EDITOR_CONTROLS.some((control) => this.keyControl(provider, control) === active)) ?? editing[0]
+    for (const provider of editing) this.resetKeyEditor(provider)
+    this.keyControl(focused, this.keys[focused].configured ? 'replace-key' : 'connect-key').focus()
     return true
   }
 
@@ -256,8 +275,6 @@ export class LlmSettingsController {
         this.element(`#llm-${target}-tab`).focus()
       })
     }
-    this.listen(this.element('#llm-manage-keys'), 'click', () => this.showKeyManagement(true))
-    this.listen(this.element('#llm-back-to-preferences'), 'click', () => this.showKeyManagement(false))
     this.bindProviderPriority()
     for (const period of LLM_USAGE_PERIODS) {
       const tab = this.usageTab(period)
@@ -273,21 +290,9 @@ export class LlmSettingsController {
   private selectAiSection(section: AiSettingsSection): void {
     if (section === this.aiSection) return
     this.clearProviderDrag()
-    if (this.managingKeys) {
-      this.managingKeys = false
-      this.resetKeyEditors()
-    }
+    this.resetKeyEditors()
     this.aiSection = section
     this.renderAiSection()
-  }
-
-  private showKeyManagement(show: boolean): void {
-    if (this.aiSection !== 'settings' || show === this.managingKeys) return
-    this.managingKeys = show
-    if (!show) this.resetKeyEditors()
-    this.renderAiSection()
-    this.element('#llm-settings-content').scrollTop = 0
-    this.element(show ? '#llm-back-to-preferences' : '#llm-manage-keys').focus()
   }
 
   private renderAiSection(): void {
@@ -299,44 +304,70 @@ export class LlmSettingsController {
       tab.tabIndex = active ? 0 : -1
       this.element(`#llm-${section}-content`).hidden = !active
     }
-    this.element('#llm-ai-preferences').hidden = this.managingKeys
-    this.element('#llm-key-management').hidden = !this.managingKeys
   }
 
   private bindProviderPriority(): void {
+    this.listen(this.element('#llm-settings-content'), 'scroll', () => this.clearProviderDrag())
     for (const provider of AI_PROVIDERS) {
       const row = this.priorityRow(provider)
       const otherProvider = provider === 'anthropic' ? 'openai' : 'anthropic'
       const otherRow = this.priorityRow(otherProvider)
       const handle = this.priorityHandle(provider)
-      const isTarget = ({ clientX, clientY }: PointerEvent) => {
-        const bounds = otherRow.getBoundingClientRect()
-        return clientX >= bounds.left && clientX <= bounds.right && clientY >= bounds.top && clientY <= bounds.bottom
+      const move = this.priorityMove(provider)
+      this.listen(move, 'click', () => {
+        if (!this.canReorderProviders) return
+        this.clearProviderDrag()
+        this.swapPriority(provider, otherProvider)
+        move.focus()
+      })
+      const ownDrag = (event: Event) => {
+        const drag = this.providerDrag
+        return drag?.provider === provider && drag.pointerId === (event as PointerEvent).pointerId ? drag : null
       }
-      const ownsPointer = (event: PointerEvent) => this.providerDrag?.provider === provider
-        && this.providerDrag.pointerId === event.pointerId
+      const isTarget = ({ other }: ProviderDrag, { clientX, clientY }: PointerEvent) =>
+        clientX >= other.left && clientX <= other.right && clientY >= other.top && clientY <= other.bottom
       this.listen(handle, 'pointerdown', (input) => {
         const event = input as PointerEvent
         if (event.button !== 0 || !this.canReorderProviders || this.providerDrag !== null) return
         event.preventDefault()
         handle.setPointerCapture(event.pointerId)
-        this.providerDrag = { provider, pointerId: event.pointerId }
+        this.providerDrag = {
+          provider,
+          pointerId: event.pointerId,
+          startY: event.clientY,
+          own: row.getBoundingClientRect(),
+          other: otherRow.getBoundingClientRect(),
+        }
         row.dataset.dragging = 'true'
       })
       this.listen(handle, 'pointermove', (input) => {
         const event = input as PointerEvent
-        if (!ownsPointer(event)) return
-        if (isTarget(event)) otherRow.dataset.dropTarget = 'true'
-        else delete otherRow.dataset.dropTarget
+        const drag = ownDrag(event)
+        if (!drag) return
+        const { own, other } = drag
+        const offset = Math.min(
+          Math.max(event.clientY - drag.startY, Math.min(0, other.top - own.top)),
+          Math.max(0, other.bottom - own.bottom),
+        )
+        row.style.transform = `translateY(${offset}px)`
+        if (isTarget(drag, event)) {
+          otherRow.dataset.dropTarget = 'true'
+          otherRow.style.transform = `translateY(${other.top > own.top ? own.top - other.top : own.bottom - other.bottom}px)`
+        } else {
+          delete otherRow.dataset.dropTarget
+          otherRow.style.transform = ''
+        }
       })
       this.listen(handle, 'pointerup', (input) => {
         const event = input as PointerEvent
-        if (!ownsPointer(event)) return
+        const drag = ownDrag(event)
+        if (!drag) return
+        const reorder = isTarget(drag, event)
         this.clearProviderDrag()
-        if (isTarget(event)) this.swapPriority(provider, otherProvider)
+        if (reorder) this.swapPriority(provider, otherProvider)
       })
       const cancel = (event: Event) => {
-        if (ownsPointer(event as PointerEvent)) this.clearProviderDrag()
+        if (ownDrag(event)) this.clearProviderDrag()
       }
       this.listen(handle, 'pointercancel', cancel)
       this.listen(handle, 'lostpointercapture', cancel)
@@ -353,6 +384,7 @@ export class LlmSettingsController {
       const row = this.priorityRow(provider)
       delete row.dataset.dragging
       delete row.dataset.dropTarget
+      row.style.transform = ''
     }
   }
 
@@ -374,15 +406,22 @@ export class LlmSettingsController {
     section.hidden = this.configured !== true
     const sortable = this.canReorderProviders
     if (!sortable) this.clearProviderDrag()
+    const order = readPreferredTestProvider(this.storage) === 'openai'
+      ? ['openai', 'anthropic'] as const : AI_PROVIDERS
     for (const provider of AI_PROVIDERS) {
       const row = this.priorityRow(provider)
       row.hidden = this.keys[provider].configured !== true
       row.dataset.sortable = String(sortable)
       this.priorityHandle(provider).title = sortable ? 'Drag to reorder' : ''
       this.element(`[data-llm-priority-grip="${provider}"]`).hidden = !sortable
+      const move = this.priorityMove(provider)
+      const direction = provider === order[0] ? 'down' : 'up'
+      const label = `Move ${AI_PROVIDER_NAMES[provider]} ${direction}`
+      move.hidden = !sortable
+      move.dataset.direction = direction
+      move.title = label
+      move.setAttribute('aria-label', label)
     }
-    const order = readPreferredTestProvider(this.storage) === 'openai'
-      ? ['openai', 'anthropic'] as const : AI_PROVIDERS
     const list = this.element('#llm-provider-priority-list')
     if (list.dataset.firstProvider === order[0]) return
     list.replaceChildren(...order.map((provider) => this.priorityRow(provider)))
@@ -395,6 +434,10 @@ export class LlmSettingsController {
 
   private priorityHandle(provider: AiProviderId): HTMLElement {
     return this.element(`[data-llm-priority-handle="${provider}"]`)
+  }
+
+  private priorityMove(provider: AiProviderId): HTMLElement {
+    return this.element(`[data-llm-priority-move="${provider}"]`)
   }
 
   private get configured(): boolean | null {
@@ -496,7 +539,7 @@ export class LlmSettingsController {
   }
 
   private isVisible(): boolean {
-    return this.managingKeys && !this.element('#settings-dialog').hidden && !this.element('#settings-llm-panel').hidden
+    return this.aiSection === 'settings' && !this.element('#settings-dialog').hidden && !this.element('#settings-llm-panel').hidden
   }
 
   private async saveKey(provider: AiProviderId): Promise<void> {
@@ -522,9 +565,7 @@ export class LlmSettingsController {
       state.statusRequest += 1
       state.statusLoading = false
       state.configured = true
-      state.message = verified
-        ? { tone: 'success', text: 'Key saved.' }
-        : { tone: 'warning', text: 'Key saved, but it could not be verified.' }
+      state.message = verified ? null : { tone: 'warning', text: 'Key saved, but it could not be verified.' }
       void this.loadModels(false)
     } catch (error) {
       if (this.disposed) return
@@ -551,11 +592,7 @@ export class LlmSettingsController {
   private cancelKeyEdit(provider: AiProviderId): void {
     const state = this.keys[provider]
     if (state.operation) return
-    this.keyInput(provider).value = ''
-    state.revealed = false
-    state.editing = false
-    state.message = null
-    this.renderKey(provider)
+    this.resetKeyEditor(provider)
     this.keyControl(provider, state.configured ? 'replace-key' : 'connect-key').focus()
   }
 

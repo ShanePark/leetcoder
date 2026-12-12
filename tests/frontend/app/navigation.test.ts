@@ -20,6 +20,11 @@ describe('shortcut platform tabs', () => {
     expect(macShortcutDialogLabel('Mod-d', '⌘D')).toBe('Cmd + D')
     expect(macShortcutDialogLabel('Ctrl-Space', '⌃Space')).toBe('Ctrl + Space')
   })
+
+  it('keeps a physical minus key readable', () => {
+    expect(macShortcutDialogLabel('Shift-Mod--', '⇧⌘-')).toBe('Shift + Cmd + -')
+    expect(macShortcutDialogLabel('Shift-Mod-=', '⇧⌘=')).toBe('Shift + Cmd + =')
+  })
 })
 
 describe('repository refresh generations', () => {

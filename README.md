@@ -137,11 +137,13 @@ falls back to JDK 11.
    another attempt with the same test harness.
 3. Run the class or an individual test and inspect results in **Tests**.
 4. Optionally choose **AI review** and ask follow-up questions in **Review**.
-   In **Settings → AI → API keys → Manage**, connect Claude, OpenAI, or both. Paste an API key into
-   its provider card, save it, then use **Test connection** to check model
-   access without starting a generation. Choose a test-generation model for
-   each connected provider and drag to set which provider is used first. Choose
-   a review or help model from its provider tab when opening those actions.
+   In **Settings → AI**, under **API keys**, connect Claude, OpenAI, or both.
+   Paste an API key into its provider card, save it, then use **Test connection**
+   to check model access without starting a generation. Press Esc to cancel an
+   edit and stay in Settings. Choose a test-generation model for each
+   connected provider, and drag a provider or use its arrow button to set which
+   one is used first. Choose a review or help model from its provider tab when
+   opening those actions.
    **Usage** compares local requests, token counts, and costs. Select a provider
    or model in the chart legend to see its usage.
 5. Review diffs in **Git**, select files, choose **Commit** or **Commit & Push**,

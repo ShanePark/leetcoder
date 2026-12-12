@@ -64,7 +64,7 @@ export function defaultShortcutPlatform(macPlatform: boolean): ShortcutPlatform 
  * source of truth; these are display aliases only.
  */
 export function macShortcutDialogLabel(binding: string, formatted: string): string {
-  const parts = binding.split('-')
+  const parts = binding.split(/-(?!$)/)
   const key = parts.at(-1)
   const modifiers = parts.slice(0, -1)
   const modifierNames: Readonly<Record<string, string>> = {

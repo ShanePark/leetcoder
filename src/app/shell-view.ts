@@ -19,17 +19,17 @@ function aiProviderCard(provider: 'anthropic' | 'openai'): string {
   const keysUrl = openai ? 'https://platform.openai.com/api-keys' : 'https://platform.claude.com/settings/keys'
   return `
     <section class="llm-provider-card" data-provider="${provider}" aria-labelledby="llm-provider-title${suffix}">
-      <div class="llm-provider-heading">
-        <h4 id="llm-provider-title${suffix}" class="llm-provider-name">${name}</h4>
-        <a id="llm-keys-link${suffix}" class="llm-link" href="${keysUrl}" target="_blank" rel="noreferrer noopener">Get API key</a>
-      </div>
-      <div class="llm-provider-actions">
-        <p id="llm-key-status${suffix}" class="llm-key-status" role="status">Checking connection…</p>
+      <div class="llm-provider-summary">
+        <div class="llm-provider-identity">
+          <h4 id="llm-provider-title${suffix}" class="llm-provider-name">${name}</h4>
+          <p id="llm-key-status${suffix}" class="llm-key-status" role="status">Checking connection…</p>
+        </div>
         <div class="llm-provider-buttons">
           <button id="llm-connect-key${suffix}" class="secondary-button" type="button" hidden>Connect</button>
           <button id="llm-test-key${suffix}" class="secondary-button" type="button" hidden>Test connection</button>
           <button id="llm-replace-key${suffix}" class="text-button" type="button" hidden>Replace</button>
           <button id="llm-clear-key${suffix}" class="text-button llm-remove-key" type="button" hidden>Remove</button>
+          <a id="llm-keys-link${suffix}" class="llm-link" href="${keysUrl}" target="_blank" rel="noreferrer noopener">Get API key</a>
         </div>
       </div>
       <div id="llm-key-entry${suffix}" class="llm-key-entry" hidden>
@@ -55,13 +55,14 @@ function aiTestModelRow(provider: 'anthropic' | 'openai'): string {
   return `
     <li class="llm-priority-provider" data-llm-priority-provider="${provider}" hidden>
       <div class="llm-priority-handle" data-llm-priority-handle="${provider}">
-        <span class="llm-priority-grip" data-llm-priority-grip="${provider}" aria-hidden="true" hidden>⋮⋮</span>
+        <span class="llm-priority-grip" data-llm-priority-grip="${provider}" aria-hidden="true" hidden></span>
         <span class="llm-priority-name">${name}</span>
       </div>
       <div class="llm-priority-model">
         <select id="llm-model-select${suffix}" class="rename-file-input llm-model-select" aria-label="${name} test generation model"></select>
         <div id="llm-model-notes${suffix}" class="llm-notes" role="status" aria-live="polite"></div>
       </div>
+      <button class="llm-priority-move" type="button" data-llm-priority-move="${provider}" aria-label="Move ${name}" hidden></button>
     </li>
   `
 }
@@ -318,14 +319,17 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
                   <div class="settings-theme-options">
                     <label class="settings-theme-option">
                       <input type="radio" name="theme-mode" value="system">
+                      <span class="settings-theme-preview settings-theme-preview-system" aria-hidden="true"></span>
                       <span class="settings-theme-option-copy"><strong>System</strong><small>Follow your device</small></span>
                     </label>
                     <label class="settings-theme-option">
                       <input type="radio" name="theme-mode" value="dark">
+                      <span class="settings-theme-preview" aria-hidden="true"></span>
                       <span class="settings-theme-option-copy"><strong>Dark</strong><small>Easy on the eyes</small></span>
                     </label>
                     <label class="settings-theme-option">
                       <input type="radio" name="theme-mode" value="light">
+                      <span class="settings-theme-preview settings-theme-preview-light" aria-hidden="true"></span>
                       <span class="settings-theme-option-copy"><strong>Light</strong><small>Bright and clear</small></span>
                     </label>
                   </div>
@@ -351,7 +355,7 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
                     <button id="llm-usage-tab" class="shortcuts-platform-tab" type="button" role="tab" aria-controls="llm-usage-content" aria-selected="false" tabindex="-1">Usage</button>
                   </div>
                 </div>
-                <div id="llm-settings-content" class="llm-ai-content" role="tabpanel" aria-labelledby="llm-settings-tab">
+                <div id="llm-settings-content" class="llm-ai-content llm-ai-overview" role="tabpanel" aria-labelledby="llm-settings-tab">
                   <div id="llm-ai-preferences" class="llm-preferences">
                     <section class="llm-settings-section" aria-labelledby="llm-model-title">
                       <div class="llm-generation-heading">
@@ -359,7 +363,8 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
                         <button id="llm-refresh-models" class="secondary-button" type="button">Refresh</button>
                       </div>
                       <div id="llm-model-status" class="llm-notes" role="status" aria-live="polite"></div>
-                      <div id="llm-provider-priority" hidden>
+                      <div id="llm-provider-priority" class="llm-priority" hidden>
+                        <p class="llm-priority-hint">The first available provider generates tests. Drag a name or use the arrows.</p>
                         <ol id="llm-provider-priority-list" class="llm-priority-list" aria-label="Provider priority">
                           ${AI_PROVIDERS.map(aiTestModelRow).join('')}
                         </ol>
@@ -373,16 +378,9 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
                         <option value="korean" lang="ko">한국어</option>
                       </select>
                     </div>
-                    <div class="llm-preference-line">
-                      <span class="llm-preference-label">API keys</span>
-                      <button id="llm-manage-keys" class="secondary-button" type="button" aria-label="Manage API keys">Manage</button>
-                    </div>
                   </div>
-                  <section id="llm-key-management" class="llm-key-management" aria-labelledby="llm-key-management-title" hidden>
-                    <div class="llm-generation-heading">
-                      <h4 id="llm-key-management-title" class="shortcuts-group-title">API keys</h4>
-                      <button id="llm-back-to-preferences" class="text-button" type="button">Back</button>
-                    </div>
+                  <section id="llm-key-management" class="llm-key-management" aria-labelledby="llm-key-management-title">
+                    <h4 id="llm-key-management-title" class="shortcuts-group-title">API keys</h4>
                     <div class="llm-providers" aria-label="AI providers">
                       ${AI_PROVIDERS.map(aiProviderCard).join('')}
                     </div>
