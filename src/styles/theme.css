@@ -3,7 +3,7 @@
 /*                                                                     */
 /* Single token block; every color in the app derives from these.     */
 /* Neutral graphite surfaces, floating panels on a darker backdrop,    */
-/* monochrome primary actions and a restrained indigo accent.          */
+/* indigo primary actions and a restrained lavender accent.            */
 /* Type scale: 11 / 12 / 13 / 14 / 15px. Spacing on a 4px grid.        */
 /* The CodeMirror palette in editor/theme.ts uses these values — keep  */
 /* them in sync when editing.                                          */
@@ -12,16 +12,17 @@
 :root {
   color-scheme: dark;
   /* true neutral graphite: no blue cast in any surface */
-  --bg: #09090a;          /* window backdrop behind floating panels */
-  --surface: #141416;     /* panels: sidebar, editor, bottom panel */
-  --surface-2: #1c1c1f;   /* raised: inputs, hovers, inset wells */
-  --surface-3: #26262a;   /* active rows, chips, pressed */
-  --control-raised: #2e2e33; /* selected segment, lifted above its track */
-  --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.12);
-  --text: #ededef;
-  --text-dim: #a1a1a8;
-  --text-faint: #85858d;
+  --bg: #0c0c0e;          /* window backdrop behind floating panels */
+  --surface: #17171a;     /* panels: sidebar, editor, bottom panel */
+  --surface-2: #202024;   /* raised: inputs, hovers, inset wells */
+  --surface-3: #2b2b30;   /* active rows, chips, pressed */
+  --control-raised: #36363c; /* selected segment, lifted above its track */
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text: #ededf0;
+  /* dim and faint stay above 4.5:1 on every surface up to --surface-3 */
+  --text-dim: #b4b4bc;
+  --text-faint: #9797a0;
   --accent: #8e8cff;
   --accent-soft: rgba(142, 140, 255, 0.14);
   --green: #4ade80;   --green-soft: rgba(74, 222, 128, 0.12);
@@ -31,20 +32,20 @@
   --easy: #2dd4bf;  --medium: #fbbf24;  --hard: #fb7185;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
-  --radius-sm: 8px; --radius-md: 10px; --radius-lg: 14px; --radius-pill: 999px;
+  --radius-sm: 8px; --radius-md: 10px; --radius-lg: 12px; --radius-pill: 999px;
   /* floating panel shell */
   --panel-gap: 8px;
-  --panel-radius: 14px;
-  --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 10px 28px rgba(0, 0, 0, 0.4);
-  --shadow-menu: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 16px 40px rgba(0, 0, 0, 0.55);
-  /* primary actions are monochrome; the accent is kept for focus and state */
-  --primary: #f2f2f4;
-  --on-primary: #0a0a0b;
+  --panel-radius: 12px;
+  --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.18);
+  --shadow-menu: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.45);
+  /* primary actions are an indigo fill that keeps white text above 4.5:1,
+     hover included; the lighter accent is kept for focus and state */
+  --primary: #5450de;
+  --on-primary: #ffffff;
   --on-accent: #0b0b14;
   --on-danger: #210810;
-  --accent-ink-border: rgba(0, 0, 0, 0.12);
-  --accent-ink-soft: rgba(0, 0, 0, 0.07);
-  --accent-ink-muted: rgba(0, 0, 0, 0.62);
+  --accent-ink-border: rgba(255, 255, 255, 0.2);
+  --accent-ink-soft: rgba(0, 0, 0, 0.2);
   --selection: rgba(142, 140, 255, 0.3);
   --dialog-backdrop: rgb(0 0 0 / 62%);
   --editor-selection: rgba(142, 140, 255, 0.24);
@@ -61,17 +62,17 @@
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #e8e8eb;
+  --bg: #ececef;
   --surface: #ffffff;
   --surface-2: #f4f4f6;
-  --surface-3: #eaeaed;
+  --surface-3: #e9e9ed;
   --control-raised: #ffffff;
-  --border: rgba(0, 0, 0, 0.07);
-  --border-strong: rgba(0, 0, 0, 0.12);
+  --border: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.14);
   --text: #18181b;
-  --text-dim: #52525b;
-  --text-faint: #6b6b73;
-  --accent: #5b57e8;
+  --text-dim: #4b4b54;
+  --text-faint: #62626b;
+  --accent: #5551df;
   --accent-soft: rgba(91, 87, 232, 0.11);
   --green: #15803d;
   --green-soft: rgba(21, 128, 61, 0.11);
@@ -79,18 +80,17 @@
   --amber-soft: rgba(234, 179, 8, 0.16);
   --red: #be123c;
   --red-soft: rgba(190, 18, 60, 0.1);
-  --easy: #0f8a7a;
-  --medium: #a16207;
-  --hard: #be123c;
-  --shadow-panel: 0 0 0 1px rgba(0, 0, 0, 0.02), 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
-  --shadow-menu: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.14);
-  --primary: #18181b;
+  --easy: #08685b;
+  --medium: #854c05;
+  --hard: #ae1036;
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.04);
+  --shadow-menu: 0 0 0 1px rgba(0, 0, 0, 0.07), 0 8px 24px rgba(0, 0, 0, 0.12);
+  --primary: #4f4bd8;
   --on-primary: #ffffff;
   --on-accent: #ffffff;
   --on-danger: #ffffff;
   --accent-ink-border: rgba(255, 255, 255, 0.2);
-  --accent-ink-soft: rgba(255, 255, 255, 0.14);
-  --accent-ink-muted: rgba(255, 255, 255, 0.8);
+  --accent-ink-soft: rgba(0, 0, 0, 0.18);
   --selection: rgba(91, 87, 232, 0.2);
   --dialog-backdrop: rgb(24 24 27 / 24%);
   --editor-selection: rgba(91, 87, 232, 0.16);
@@ -108,17 +108,17 @@
 @media (prefers-color-scheme: light) {
   :root[data-theme='system'] {
     color-scheme: light;
-    --bg: #e8e8eb;
+    --bg: #ececef;
     --surface: #ffffff;
     --surface-2: #f4f4f6;
-    --surface-3: #eaeaed;
-  --control-raised: #ffffff;
-    --border: rgba(0, 0, 0, 0.07);
-    --border-strong: rgba(0, 0, 0, 0.12);
+    --surface-3: #e9e9ed;
+    --control-raised: #ffffff;
+    --border: rgba(0, 0, 0, 0.08);
+    --border-strong: rgba(0, 0, 0, 0.14);
     --text: #18181b;
-    --text-dim: #52525b;
-    --text-faint: #6b6b73;
-    --accent: #5b57e8;
+    --text-dim: #4b4b54;
+    --text-faint: #62626b;
+    --accent: #5551df;
     --accent-soft: rgba(91, 87, 232, 0.11);
     --green: #15803d;
     --green-soft: rgba(21, 128, 61, 0.11);
@@ -126,18 +126,17 @@
     --amber-soft: rgba(234, 179, 8, 0.16);
     --red: #be123c;
     --red-soft: rgba(190, 18, 60, 0.1);
-    --easy: #0f8a7a;
-    --medium: #a16207;
-    --hard: #be123c;
-    --shadow-panel: 0 0 0 1px rgba(0, 0, 0, 0.02), 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
-    --shadow-menu: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.14);
-    --primary: #18181b;
+    --easy: #08685b;
+    --medium: #854c05;
+    --hard: #ae1036;
+    --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.04);
+    --shadow-menu: 0 0 0 1px rgba(0, 0, 0, 0.07), 0 8px 24px rgba(0, 0, 0, 0.12);
+    --primary: #4f4bd8;
     --on-primary: #ffffff;
     --on-accent: #ffffff;
     --on-danger: #ffffff;
     --accent-ink-border: rgba(255, 255, 255, 0.2);
-    --accent-ink-soft: rgba(255, 255, 255, 0.14);
-    --accent-ink-muted: rgba(255, 255, 255, 0.8);
+    --accent-ink-soft: rgba(0, 0, 0, 0.18);
     --selection: rgba(91, 87, 232, 0.2);
     --dialog-backdrop: rgb(24 24 27 / 24%);
     --editor-selection: rgba(91, 87, 232, 0.16);

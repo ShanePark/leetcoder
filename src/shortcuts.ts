@@ -113,7 +113,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { id: 'move-to-line-end', bindings: ['Mod-ArrowRight', 'Alt-ArrowRight'], description: 'Move to line end' },
       { id: 'goto-definition', bindings: ['Mod-Click', 'Alt-Click'], description: 'Go to definition', hint: true },
       { id: 'find', bindings: ['Mod-f', 'Alt-f'], description: 'Find in file' },
-      { id: 'search-project', bindings: ['Shift-Mod-f', 'Shift-Alt-f'], description: 'Search project' },
+      { id: 'search-project', bindings: ['Shift-Mod-f', 'Shift-Alt-f'], description: 'Search project', hint: true },
       { id: 'focus-file-search', bindings: ['Shift-Mod-o', 'Shift-Alt-o'], description: 'Focus file search' },
       { id: 'next-error', bindings: ['F2'], description: 'Next error' },
       { id: 'open-settings', bindings: ['Mod-,', 'Alt-,'], description: 'Open settings' },

@@ -3,6 +3,10 @@ import type { SettingsSection, ShortcutPlatform, SidebarTab, ThemeMode } from '.
 export const DEFAULT_BOTTOM_PANEL_HEIGHT = 280
 export const MIN_BOTTOM_PANEL_HEIGHT = 180
 export const MAX_BOTTOM_PANEL_HEIGHT = 640
+// The panel leaves the editor workspace its minimum height plus the shell's
+// 44px header and four 8px spaces.
+const MIN_EDITOR_WORKSPACE_HEIGHT = 180
+const BOTTOM_PANEL_SHELL_OVERHEAD = 44 + 4 * 8
 export const DEFAULT_GIT_FILE_LIST_WIDTH = 300
 export const MIN_GIT_FILE_LIST_WIDTH = 180
 export const MIN_GIT_DIFF_WIDTH = 260
@@ -134,7 +138,8 @@ export function testRunFacts(summary: {
 
 export function clampBottomPanelHeight(value: number, viewportHeight = windowHeight()): number {
   const usableViewport = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 800
-  const maximum = Math.max(MIN_BOTTOM_PANEL_HEIGHT, Math.min(MAX_BOTTOM_PANEL_HEIGHT, Math.round(usableViewport * .8)))
+  const roomForPanel = Math.round(usableViewport - MIN_EDITOR_WORKSPACE_HEIGHT - BOTTOM_PANEL_SHELL_OVERHEAD)
+  const maximum = Math.max(MIN_BOTTOM_PANEL_HEIGHT, Math.min(MAX_BOTTOM_PANEL_HEIGHT, roomForPanel))
   const candidate = Number.isNaN(value) ? DEFAULT_BOTTOM_PANEL_HEIGHT : value
   return Math.round(Math.min(maximum, Math.max(MIN_BOTTOM_PANEL_HEIGHT, candidate)))
 }

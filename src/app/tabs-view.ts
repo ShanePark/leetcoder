@@ -142,7 +142,7 @@ export class FileTabsView {
 
     const label = document.createElement('span')
     label.className = 'file-tab-label'
-    label.textContent = tab.name.replace(/\.java$/i, '')
+    renderTabLabel(label, tab.name.replace(/\.java$/i, ''))
     tabButton.append(label)
     tabButton.setAttribute('aria-label', tab.name)
 
@@ -256,6 +256,43 @@ export function createFileTabsView(
   callbacks: FileTabsViewCallbacks,
 ): FileTabsView {
   return new FileTabsView(list, callbacks)
+}
+
+const PROBLEM_TAB_NAME = /^(Q\d+)(?!\d)_?(.+)$/
+const TAB_NAME_ENDING = /[A-Z]+[a-z]*\d*$|\d+$/
+const TAB_NAME_ENDING_MAX_LENGTH = 12
+
+/**
+ * A problem file shows its number apart from the name, and the name keeps its
+ * last word and attempt number when the middle is cut. The parts concatenate
+ * to the file name, apart from the separator of a name such as `Q3_3Sum`.
+ */
+function renderTabLabel(label: HTMLElement, name: string): void {
+  const problem = PROBLEM_TAB_NAME.exec(name)
+  if (!problem) {
+    label.textContent = name
+    return
+  }
+  label.classList.add('is-problem')
+  const [, number, rest] = problem
+  const matchedEnding = TAB_NAME_ENDING.exec(rest)?.[0] ?? ''
+  const ending = matchedEnding.length <= TAB_NAME_ENDING_MAX_LENGTH
+    ? matchedEnding
+    : /\d*$/.exec(matchedEnding)?.[0] ?? ''
+  const parts: Array<[string, string]> = [
+    ['file-tab-number', number],
+    ['file-tab-name', rest.slice(0, rest.length - ending.length)],
+    ['file-tab-ending', ending],
+  ]
+  for (const [className, text] of parts) {
+    if (!text) {
+      continue
+    }
+    const part = document.createElement('span')
+    part.className = className
+    part.textContent = text
+    label.append(part)
+  }
 }
 
 function fileTabsSignature(tabs: readonly OpenFileTab[]): string {

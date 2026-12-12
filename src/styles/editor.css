@@ -29,7 +29,7 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  height: 40px;
+  height: 38px;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0 8px;
@@ -40,8 +40,15 @@
   display: none;
 }
 
-/* Capsule chips; the 12px label inset plus the strip's 8px padding sets the
-   20px left edge that the path row below lines up with. */
+/* With nothing open the strip and the path row would only stack blank
+   space above the empty state. */
+.file-tabs-shell:has(.file-tabs:empty),
+.code-card:has(.editor-host.is-empty) .code-toolbar {
+  display: none;
+}
+
+/* The 12px label inset plus the strip's 8px padding sets the 20px left edge
+   that the path row below lines up with. */
 .file-tab {
   display: inline-flex;
   flex: 0 0 auto;
@@ -51,7 +58,7 @@
   max-width: 260px;
   height: 28px;
   padding: 0 4px 0 12px;
-  border-radius: var(--radius-pill);
+  border-radius: 7px;
   color: var(--text-dim);
   cursor: pointer;
   font-size: 12px;
@@ -66,6 +73,7 @@
 
 .file-tab.is-active {
   background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
   color: var(--text);
 }
 
@@ -77,8 +85,25 @@
   min-width: 0;
   height: 28px;
   padding: 0;
+  border-radius: 5px;
   color: inherit;
   text-align: left;
+}
+
+/* The ring wraps the whole tab, close button included; without :has the
+   button keeps the default outline. */
+.file-tab:has(.file-tab-button:focus-visible) {
+  background: var(--surface-2);
+  box-shadow: 0 0 0 2px var(--accent);
+  color: var(--text);
+}
+
+.file-tab.is-active:has(.file-tab-button:focus-visible) {
+  background: var(--surface-3);
+}
+
+.file-tab:has(.file-tab-button:focus-visible) .file-tab-button {
+  outline: none;
 }
 
 .file-tab-label {
@@ -89,6 +114,43 @@
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A problem label never drops its number or its ending: only the middle of
+   the name gives way. */
+.file-tab-label.is-problem {
+  display: flex;
+  align-items: baseline;
+  direction: ltr;
+}
+
+.file-tab-number {
+  flex: none;
+  margin-right: 6px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: color 120ms ease;
+}
+
+.file-tab:hover .file-tab-number {
+  color: var(--text-dim);
+}
+
+.file-tab.is-active .file-tab-number {
+  color: var(--accent);
+}
+
+.file-tab-name {
+  flex: 0 1 auto;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-tab-ending {
+  flex: none;
 }
 
 .file-tab-dirty {
@@ -106,15 +168,20 @@
   justify-content: center;
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-pill);
+  border-radius: 5px;
   color: var(--text-faint);
   font-size: 16px;
   line-height: 1;
 }
 
-/* A translucent fill stays visible on both the hover and the active chip. */
+/* A translucent fill stays visible on both the hover and the active tab. */
 .file-tab-close:hover:not(:disabled) {
   background: var(--border-strong);
+  color: var(--text);
+}
+
+.file-tab-close:focus-visible {
+  outline-offset: 0;
   color: var(--text);
 }
 
@@ -130,6 +197,7 @@
   gap: 12px;
   height: 28px;
   padding: 0 20px;
+  border-bottom: 1px solid var(--border);
   background: transparent;
 }
 
@@ -548,21 +616,44 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
+  overflow: auto;
+  padding: 24px 16px;
   background: var(--surface);
+  container: editor-empty / inline-size;
+}
+
+/* Auto margins on the first and last item center the group, and unlike
+   `justify-content: center` keep its top reachable when a short editor
+   scrolls. */
+.editor-empty > * {
+  flex: none;
+}
+
+.editor-empty > :first-child {
+  margin-top: auto;
+}
+
+.editor-empty > :last-child {
+  margin-bottom: auto;
 }
 
 .editor-empty-icon {
-  width: 28px;
-  height: 28px;
-  color: var(--text-faint);
-  opacity: 0.7;
+  width: 48px;
+  height: 48px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .editor-empty-copy {
-  color: var(--text-dim);
-  font-size: 13px;
+  margin-top: 16px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  text-align: center;
 }
 
 /* Each hint is a key + label pair; flattening the pairs into one four-column
@@ -571,10 +662,12 @@
   display: grid;
   grid-template-columns: repeat(4, max-content);
   align-items: center;
-  gap: 8px 10px;
-  margin-top: 4px;
-  color: var(--text-faint);
+  gap: 10px;
+  max-width: 100%;
+  margin-top: 20px;
+  color: var(--text-dim);
   font-size: 12px;
+  line-height: 1.4;
 }
 
 .editor-empty-hint {
@@ -583,8 +676,21 @@
 
 .editor-empty-hint kbd {
   justify-self: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .editor-empty-hint:nth-child(even) kbd {
   margin-left: 22px;
+}
+
+/* A narrow editor stacks the pairs in one key column and lets labels wrap. */
+@container editor-empty (max-width: 520px) {
+  .editor-empty-hints {
+    grid-template-columns: max-content minmax(0, max-content);
+  }
+
+  .editor-empty-hint:nth-child(even) kbd {
+    margin-left: 0;
+  }
 }

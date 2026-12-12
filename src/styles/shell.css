@@ -91,33 +91,38 @@
    in a panel, so it reads as the window's title bar, and its layout never
    follows the sidebar width. 28px controls center in the 44px row.
    The problem sits at the end, leaving the empty bar between the groups to
-   drag; the problem shrinks first. */
+   drag. When the bar runs out, the repository name and the problem title
+   both give up width; everything else keeps its size. */
 .app-header {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  gap: 20px;
   height: 44px;
   min-width: 0;
   padding: 0 6px;
 }
 
-.app-header .icon-button {
-  border-radius: var(--radius-pill);
-}
-
+/* The floor is the group with the repository name at its 72px minimum and
+   the update button showing: 28px menu, 32px toggle, the name with its 4px
+   margins, 28px update, and three 4px gaps. Below it the fixed buttons would
+   run under the problem lookup. */
 .app-header-start {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
-  min-width: 0;
+  min-width: 180px;
 }
 
-/* A short rule between the header's groups instead of full-height borders. */
-.window-controls::after,
-.app-header-start::after {
+/* Plus the window buttons, their rule, and one more gap. */
+:root[data-window-frame] .app-header-start {
+  min-width: 291px;
+}
+
+/* A short rule sets the window buttons apart from the app's own controls. */
+.window-controls::after {
   flex: none;
   width: 1px;
   height: 16px;
@@ -297,7 +302,7 @@
   height: 28px;
   max-width: 340px;
   padding: 0 10px 0 8px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   color: var(--text);
@@ -314,6 +319,7 @@
 }
 
 .repo-chip:hover:not(:disabled) {
+  border-color: var(--border-strong);
   background: var(--surface-3);
 }
 
@@ -338,7 +344,15 @@
   flex: 0 1 auto;
   min-width: 72px;
   max-width: 240px;
-  border-radius: var(--radius-pill);
+  margin: 0 4px;
+}
+
+/* A narrow window caps the repository name so the problem title keeps room
+   beside the window buttons and the update button. */
+@media (max-width: 1080px) {
+  .app-header .repo-chip {
+    max-width: 168px;
+  }
 }
 
 .repo-chip-label {

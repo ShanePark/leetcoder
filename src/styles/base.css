@@ -95,9 +95,10 @@ a {
 
 kbd {
   padding: 1px 5px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border-strong);
   border-radius: 5px;
-  background: var(--surface-3);
+  background: var(--surface-2);
+  box-shadow: 0 1px 0 var(--border-strong);
   color: var(--text-dim);
   font-family: var(--font-sans);
   font-size: 11px;
@@ -107,7 +108,7 @@ kbd {
 
 /* Shared micro-label (sidebar heading, value labels). */
 .micro-label {
-  color: var(--text-faint);
+  color: var(--text-dim);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.01em;

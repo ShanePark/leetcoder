@@ -312,6 +312,24 @@ describe('empty editor hints', () => {
     expect(shortcutHints(true)).toContainEqual(['⌃R', 'Rerun last run'])
     expect(shortcutHints(true)).toContainEqual(['⌃⇧R', 'Run test at cursor'])
   })
+
+  it('offers project search with each platform label', () => {
+    expect(shortcutHints(false)).toContainEqual(['Alt+Shift+F', 'Search project'])
+    expect(shortcutHints(true)).toContainEqual(['⇧⌘F', 'Search project'])
+  })
+
+  it('lists the flagged entries in table order', () => {
+    expect(shortcutHints(false).map(([, label]) => label)).toEqual([
+      'Duplicate line',
+      'Insert JavaDoc',
+      'Complete',
+      'Save',
+      'Rerun last run',
+      'Run test at cursor',
+      'Go to definition',
+      'Search project',
+    ])
+  })
 })
 
 describe('workspace shortcut table', () => {

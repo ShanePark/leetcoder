@@ -283,6 +283,79 @@ describe('FileTabsView', () => {
     expect(buttons[1].focused).toBe(true)
   })
 
+  it('splits a problem file label into its number, name, and kept ending', () => {
+    installFakeDocument()
+    const list = new FakeElement('nav')
+    const view = new FileTabsView(list as unknown as HTMLElement, {
+      onOpenTab: vi.fn(),
+      onCloseTab: vi.fn(),
+    })
+
+    view.render(tabsModel({
+      openTabs: [
+        tab(1, 'Q3622CheckDivisibilityByDigitSumAndProduct.java'),
+        tab(2, 'Q3622CheckDivisibilityByDigitSumAndProduct2.java'),
+        tab(3, 'Q3_3Sum.java'),
+        tab(4, 'Q1TwoSum.java'),
+        tab(5, 'Q2LongestSubstringWithoutRepeatingCharacters3.java'),
+      ],
+    }))
+
+    const labels = list.querySelectorAll('.file-tab-label')
+    const parts = (label: FakeElement): Array<string | undefined> => [
+      label.querySelector('.file-tab-number')?.textContent,
+      label.querySelector('.file-tab-name')?.textContent,
+      label.querySelector('.file-tab-ending')?.textContent,
+    ]
+    expect(parts(labels[0])).toEqual(['Q3622', 'CheckDivisibilityByDigitSumAnd', 'Product'])
+    expect(parts(labels[1])).toEqual(['Q3622', 'CheckDivisibilityByDigitSumAnd', 'Product2'])
+    expect(parts(labels[2])).toEqual(['Q3', '3', 'Sum'])
+    expect(parts(labels[3])).toEqual(['Q1', 'Two', 'Sum'])
+    expect(parts(labels[4])).toEqual(['Q2', 'LongestSubstringWithoutRepeating', 'Characters3'])
+    expect(labels.every((label) => label.classList.contains('is-problem'))).toBe(true)
+    expect(labels[1].textContent).toBe('Q3622CheckDivisibilityByDigitSumAndProduct2')
+
+    const buttons = list.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    expect(buttons[1].getAttribute('aria-label')).toBe('Q3622CheckDivisibilityByDigitSumAndProduct2.java')
+    expect(buttons[1].title).toBe('src/main/java/easy/Q3622CheckDivisibilityByDigitSumAndProduct2.java')
+    expect(buttons[2].getAttribute('aria-label')).toBe('Q3_3Sum.java')
+  })
+
+  it('keeps only the attempt number when the last word is long', () => {
+    installFakeDocument()
+    const list = new FakeElement('nav')
+    const view = new FileTabsView(list as unknown as HTMLElement, {
+      onOpenTab: vi.fn(),
+      onCloseTab: vi.fn(),
+    })
+
+    view.render(tabsModel({ openTabs: [tab(1, 'Q9FindInternationalization2.java')] }))
+
+    const label = list.querySelector('.file-tab-label')
+    expect(label?.querySelector('.file-tab-name')?.textContent).toBe('FindInternationalization')
+    expect(label?.querySelector('.file-tab-ending')?.textContent).toBe('2')
+  })
+
+  it('leaves a plain file name as one unsplit label', () => {
+    installFakeDocument()
+    const list = new FakeElement('nav')
+    const view = new FileTabsView(list as unknown as HTMLElement, {
+      onOpenTab: vi.fn(),
+      onCloseTab: vi.fn(),
+    })
+
+    view.render(tabsModel({
+      openTabs: [tab(1, 'ListNode.java'), tab(2, 'Queue2.java'), tab(3, 'Q12.java')],
+    }))
+
+    const labels = list.querySelectorAll('.file-tab-label')
+    expect(labels.map((label) => label.textContent)).toEqual(['ListNode', 'Queue2', 'Q12'])
+    for (const label of labels) {
+      expect(label.classList.contains('is-problem')).toBe(false)
+      expect(label.children).toHaveLength(0)
+    }
+  })
+
   it('updates active and dirty state in place and reveals the newly active tab', async () => {
     installFakeDocument()
     const list = new FakeElement('nav')

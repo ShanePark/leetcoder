@@ -234,7 +234,7 @@ describe('PaneLayoutController', () => {
     controller.refresh()
 
     expect(storage.getItem(BOTTOM_PANEL_HEIGHT_KEY)).toBe('600')
-    expect(elements.bottomHandle.attributes.get('aria-valuenow')).toBe('240')
+    expect(elements.bottomHandle.attributes.get('aria-valuenow')).toBe('180')
     expect(storage.getItem(GIT_FILE_LIST_WIDTH_KEY)).toBe('217')
     expect(storage.getItem(SIDEBAR_WIDTH_KEY)).toBe('332')
     expect(elements.gitSplitter.attributes.get('aria-valuemax')).toBe('217')
@@ -272,6 +272,49 @@ describe('PaneLayoutController', () => {
     elements.bottomHandle.dispatch('pointerdown', pointerEvent({ clientY: 500 }))
     fakeWindow.dispatch('pointermove', pointerEvent({ clientY: 200 }))
     expect(elements.bottomPanel.style.values.get('--bottom-panel-height')).toBe('380px')
+  })
+
+  it('keeps the editor workspace height when End maximizes the bottom panel', () => {
+    const elements = createRoot()
+    const storage = new MemoryStorage()
+    fakeWindow.innerHeight = 640
+    const controller = new PaneLayoutController(elements.root as unknown as HTMLElement, { storage: storage as unknown as Storage })
+
+    elements.bottomHandle.dispatch('keydown', keyboardEvent('End'))
+    expect(elements.bottomPanel.style.values.get('--bottom-panel-height')).toBe('384px')
+    expect(elements.bottomHandle.attributes.get('aria-valuenow')).toBe('384')
+    expect(elements.bottomHandle.attributes.get('aria-valuemax')).toBe('384')
+    expect(storage.getItem(BOTTOM_PANEL_HEIGHT_KEY)).toBe('384')
+
+    fakeWindow.innerHeight = 900
+    elements.bottomHandle.dispatch('keydown', keyboardEvent('End'))
+    expect(elements.bottomPanel.style.values.get('--bottom-panel-height')).toBe('640px')
+    expect(elements.bottomHandle.attributes.get('aria-valuemax')).toBe('640')
+    expect(storage.getItem(BOTTOM_PANEL_HEIGHT_KEY)).toBe('640')
+    controller.destroy()
+  })
+
+  it('reclamps the bottom panel when the window shrinks to the smallest height', () => {
+    const elements = createRoot()
+    const storage = new MemoryStorage()
+    storage.setItem(BOTTOM_PANEL_HEIGHT_KEY, '640')
+    const controller = new PaneLayoutController(elements.root as unknown as HTMLElement, { storage: storage as unknown as Storage })
+    controller.apply()
+    expect(elements.bottomPanel.style.values.get('--bottom-panel-height')).toBe('640px')
+    expect(elements.bottomHandle.attributes.get('aria-valuemax')).toBe('640')
+
+    fakeWindow.innerHeight = 640
+    fakeWindow.dispatch('resize')
+    expect(elements.bottomPanel.style.values.get('--bottom-panel-height')).toBe('384px')
+    expect(elements.bottomHandle.attributes.get('aria-valuenow')).toBe('384')
+    expect(elements.bottomHandle.attributes.get('aria-valuemax')).toBe('384')
+    expect(storage.getItem(BOTTOM_PANEL_HEIGHT_KEY)).toBe('384')
+
+    fakeWindow.innerHeight = 900
+    fakeWindow.dispatch('resize')
+    expect(elements.bottomPanel.style.values.get('--bottom-panel-height')).toBe('384px')
+    expect(elements.bottomHandle.attributes.get('aria-valuemax')).toBe('640')
+    controller.destroy()
   })
 
   it('uses minimum values when a workspace cannot fit the preferred pane', () => {
