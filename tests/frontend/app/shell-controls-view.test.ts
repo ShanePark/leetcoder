@@ -134,7 +134,7 @@ describe('bottom panel tabs', () => {
 
   it('shows only the selected panel of the three, and both run buttons only with Tests', () => {
     const { root, element } = tabsRoot()
-    const state = { bottomPanelTab: 'review', git: createGitState() } as AppState
+    const state = { bottomPanelTab: 'review', git: createGitState(), selectedFqcn: 'easy.Q1TwoSum' } as AppState
     const controls = new ShellControlsView({
       root,
       state,
@@ -142,6 +142,8 @@ describe('bottom panel tabs', () => {
       macPlatform: () => false,
       invalidatePendingNavigation: () => {},
       aiRequestPath: () => null,
+      testMethodAtCursor: () => 'returnsPair',
+      rerunTestMethod: () => null,
     })
 
     controls.renderBottomPanelTabs()
@@ -257,6 +259,135 @@ describe('Run selected button', () => {
     expect(button.disabled).toBe(true)
     expect(button.title).toBe('Wait for the current test run to finish')
     expect(button.attributes.get('aria-label')).toBe('Run returnsPair() (Ctrl+Shift+R)')
+  })
+})
+
+class FakeControl extends FakeTabElement {
+  disabled = false
+  title = ''
+  textContent = ''
+  focusCalls = 0
+  ownerDocument?: { activeElement: unknown }
+  readonly dataset: Record<string, string> = {}
+
+  querySelector(): null {
+    return null
+  }
+
+  focus(): void {
+    this.focusCalls += 1
+  }
+}
+
+// Each refresh renders the tabs and then the run buttons, as the app's full render does.
+describe('Run selected beside Run', () => {
+  function runControls(selectedFqcn: string | null = 'easy.Q1TwoSum') {
+    const elements = new Map<string, FakeControl>()
+    const element = (selector: string): FakeControl =>
+      elements.get(selector) ?? elements.set(selector, new FakeControl()).get(selector)!
+    const state = { bottomPanelTab: 'tests', git: createGitState(), busy: false, testRun: null, selectedFqcn } as AppState
+    const cursor = { method: null as string | null, rerun: null as string | null }
+    const lookup = vi.fn(() => cursor.method)
+    const controls = new ShellControlsView({
+      root: { querySelector: element } as unknown as HTMLElement,
+      state,
+      pickerOpen: () => false,
+      macPlatform: () => false,
+      invalidatePendingNavigation: () => {},
+      aiRequestPath: () => null,
+      testMethodAtCursor: lookup,
+      rerunTestMethod: () => cursor.rerun,
+    })
+    const refresh = (): void => {
+      controls.renderBottomPanelTabs()
+      controls.updateRunButtonState()
+    }
+    return { controls, state, cursor, lookup, element, refresh, selected: element('#run-selected-test') }
+  }
+
+  it('shows the cursor button only while it offers something Run does not', () => {
+    const { controls, cursor, lookup, element, refresh, selected } = runControls()
+    refresh()
+    expect(element('#run-label').textContent).toBe('Run all')
+    expect(selected.hidden).toBe(true)
+    expect(selected.disabled).toBe(false)
+    expect(lookup).toHaveBeenCalledTimes(1)
+
+    // A cursor move alone refreshes the button; no app render is needed.
+    cursor.method = 'returnsPair'
+    controls.updateRunSelectedButton()
+    expect(selected.hidden).toBe(false)
+    expect(element('#run-selected-label').textContent).toBe('Run selected')
+
+    cursor.method = null
+    cursor.rerun = 'returnsPair'
+    refresh()
+    expect(element('#run-label').textContent).toBe('Rerun returnsPair()')
+    expect(selected.hidden).toBe(false)
+    expect(element('#run-selected-label').textContent).toBe('Run all')
+
+    // Hidden while focused, it hands keyboard focus to Run.
+    selected.ownerDocument = { activeElement: selected }
+    cursor.rerun = null
+    refresh()
+    expect(selected.hidden).toBe(true)
+    expect(element('#run-test').focusCalls).toBe(1)
+
+    const noFile = runControls(null)
+    noFile.cursor.method = 'returnsPair'
+    noFile.refresh()
+    expect(noFile.selected.hidden).toBe(true)
+    expect(noFile.element('#run-test').title).toBe('Select a Java problem file to run')
+  })
+
+  it('keeps its visibility through a run while Run becomes Stop on any tab', () => {
+    const { controls, state, cursor, lookup, element, refresh, selected } = runControls()
+    cursor.method = 'returnsPair'
+    refresh()
+    expect(selected.hidden).toBe(false)
+
+    state.bottomPanelTab = 'git'
+    lookup.mockClear()
+    controls.renderBottomPanelTabs()
+    expect(selected.hidden).toBe(true)
+    expect(element('#run-test').hidden).toBe(true)
+    expect(lookup).not.toHaveBeenCalled()
+
+    state.busy = true
+    state.testRun = { status: 'running', stopRequested: false } as AppState['testRun']
+    refresh()
+    expect(element('#run-test').hidden).toBe(false)
+    expect(element('#run-test').disabled).toBe(false)
+    expect(element('#run-label').textContent).toBe('Stop')
+    expect(selected.hidden).toBe(true)
+
+    state.bottomPanelTab = 'tests'
+    controls.renderBottomPanelTabs()
+    expect(selected.hidden).toBe(false)
+    expect(selected.disabled).toBe(true)
+
+    // Off a test it stays hidden through the run instead of joining Stop.
+    cursor.method = null
+    controls.updateRunSelectedButton()
+    expect(selected.hidden).toBe(true)
+
+    state.busy = false
+    state.testRun = null
+    refresh()
+    expect(element('#run-label').textContent).toBe('Run all')
+    expect(selected.hidden).toBe(true)
+  })
+
+  it('leaves the label alone while the cursor moves between tests', () => {
+    const { controls, cursor, element, selected } = runControls()
+    cursor.method = 'returnsPair'
+    controls.updateRunSelectedButton()
+    const write = vi.fn()
+    Object.defineProperty(element('#run-selected-label'), 'textContent', { get: () => 'Run selected', set: write })
+    cursor.method = 'handlesEmpty'
+    controls.updateRunSelectedButton()
+    expect(write).not.toHaveBeenCalled()
+    expect(selected.title).toBe('Run handlesEmpty() (Ctrl+Shift+R)')
   })
 })
 

@@ -139,6 +139,24 @@ describe('browser preview test scenarios', () => {
     })
     expect(progress.map((event) => event.kind)).toEqual(['started', 'phase', 'phase'])
   })
+
+  it('derives the build outcome and totals from the selected tests in the failing fixture', async () => {
+    const passing = await runScenario('', 'test()')
+    expect(passing.result).toMatchObject({
+      success: true, phase: 'test', exitCode: 0,
+      summary: { total: 1, passed: 1, failed: 0 },
+      stdout: '> Task :test\nBUILD SUCCESSFUL in 1s\n', stderr: '',
+    })
+    expect(passing.progress.at(-1)).toEqual({ kind: 'log', stream: 'stdout', text: passing.result.stdout })
+
+    const failing = await runScenario('', 'testSortedOutput()')
+    expect(failing.result).toMatchObject({
+      success: false, phase: 'test', exitCode: 1,
+      summary: { total: 1, passed: 0, failed: 1 },
+      stdout: '> Task :test\nBUILD FAILED in 1s\n', stderr: '1 test completed, 1 failed\n',
+    })
+    expect(failing.progress.at(-1)).toEqual({ kind: 'log', stream: 'stdout', text: failing.result.stdout })
+  })
 })
 
 describe('browser preview cancellation', () => {

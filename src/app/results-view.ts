@@ -64,20 +64,16 @@ export function renderTestResults(
   if (!result) {
     const idle = document.createElement('div')
     idle.className = 'test-idle'
-    const copy = document.createElement('span')
-    copy.className = 'test-idle-copy'
-    const kbd = document.createElement('kbd')
-    const selectedKbd = document.createElement('kbd')
-    kbd.textContent = shortcutLabel('run-test', model.macPlatform)
-    selectedKbd.textContent = shortcutLabel('run-test-at-cursor', model.macPlatform)
-    copy.append(
-      document.createTextNode('Run '),
-      kbd,
-      document.createTextNode(' to test the current file · '),
-      selectedKbd,
-      document.createTextNode(' for the selected test'),
+    const title = document.createElement('p')
+    title.className = 'test-idle-title'
+    title.textContent = 'No test results yet'
+    const hints = document.createElement('div')
+    hints.className = 'test-idle-hints'
+    hints.append(
+      idleHint(shortcutLabel('run-test', model.macPlatform), 'Run this file’s tests'),
+      idleHint(shortcutLabel('run-test-at-cursor', model.macPlatform), 'Run the test at the cursor'),
     )
-    idle.append(copy)
+    idle.append(title, hints)
     appendLiveDiagnosticsStatus(idle, model.liveDiagnosticsError)
     body.append(idle)
     return { selectedTestKey: model.selectedTestKey }
@@ -200,7 +196,11 @@ export function renderTestResults(
     detailPane.setAttribute('aria-label', 'Test run output')
     const heading = document.createElement('div')
     heading.className = 'test-detail-heading'
-    const rootStatus = isRunning ? 'running' : result.success ? 'passed' : phase === 'noTests' ? 'skipped' : 'failed'
+    const rootStatus = isRunning
+      ? 'running'
+      : phase === 'cancelled' || phase === 'timedOut'
+        ? phase
+        : result.success ? 'passed' : phase === 'noTests' ? 'skipped' : 'failed'
     heading.append(statusIcon(rootStatus))
     const title = document.createElement('h3')
     title.className = 'test-detail-title'
@@ -209,7 +209,7 @@ export function renderTestResults(
     detailPane.append(heading)
     const summary = document.createElement('p')
     summary.className = 'test-detail-class'
-    summary.textContent = testRunFacts(result.summary).join(' · ') || liveRunPhaseLabel(result.phase)
+    summary.textContent = testRunFacts(result.summary).join(' · ') || verdict.label
     detailPane.append(summary)
     const output = renderOutputConsole(result.stdout, result.stderr)
     if (output) {
@@ -227,6 +227,17 @@ function requiredElement<T extends HTMLElement>(root: HTMLElement, selector: str
     throw new Error(`Missing editor element: ${selector}`)
   }
   return element
+}
+
+function idleHint(keys: string, label: string): HTMLElement {
+  const hint = document.createElement('span')
+  hint.className = 'test-idle-hint'
+  const kbd = document.createElement('kbd')
+  kbd.textContent = keys
+  const text = document.createElement('span')
+  text.textContent = label
+  hint.append(kbd, text)
+  return hint
 }
 
 function appendLiveDiagnosticsStatus(parent: HTMLElement, error: string | null): void {
@@ -262,18 +273,22 @@ function renderRunItem(
   const label = document.createElement('span')
   label.className = 'test-name test-verdict'
   label.textContent = verdict.label
-  item.append(icon, label)
+  // The facts wrap under the verdict, clear of the icon, in a narrow list.
+  const summary = document.createElement('span')
+  summary.className = 'test-run-summary'
+  summary.append(label)
   if (run.testMethod) {
     const target = document.createElement('span')
     target.className = 'test-run-target'
     target.textContent = `Only ${run.testMethod}()`
-    item.append(target)
+    summary.append(target)
   }
   const facts = document.createElement('span')
   facts.className = 'test-tree-facts'
   facts.textContent = verdict.facts.join(' · ')
-  item.append(facts)
-  appendLiveDiagnosticsStatus(item, run.liveDiagnosticsError)
+  summary.append(facts)
+  appendLiveDiagnosticsStatus(summary, run.liveDiagnosticsError)
+  item.append(icon, summary)
   item.setAttribute('aria-label', [
     `Test run: ${verdict.label}`,
     ...(run.testMethod ? [`only ${run.testMethod}()`] : []),

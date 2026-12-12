@@ -92,6 +92,7 @@ export class LiveDiagnosticsController {
     if (!this.options.isActive() || !this.isCurrentLiveDiagnosticsSnapshot(snapshot)) {
       return
     }
+    const hadError = Boolean(this.state.liveDiagnosticsError)
     this.state.liveDiagnosticsError = null
     const testResultSource = this.options.testRun().resultSource
     const testIssues = testResultSource && this.state.testResult
@@ -102,7 +103,11 @@ export class LiveDiagnosticsController {
       [...testIssues, ...collectDiagnosticEditorIssues(diagnostics, snapshot.relativePath)],
       { reveal: false },
     )
-    this.options.renderResult()
+    // The result panel shows only the error status from here; rebuilding it
+    // on every clean check would reset its scroll, focus, and open details.
+    if (hadError) {
+      this.options.renderResult()
+    }
   }
 
   private handleLiveDiagnosticsError(snapshot: LiveDiagnosticsSnapshot, error: unknown): void {

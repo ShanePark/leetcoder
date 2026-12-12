@@ -58,6 +58,7 @@ export class ShellControlsView {
   }
 
   renderBottomPanelTabs(): void {
+    const testsPanelShown = !this.element<HTMLElement>('#tests-panel').hidden
     for (const tab of BOTTOM_PANEL_TABS) {
       const selected = this.state.bottomPanelTab === tab
       const button = this.element<HTMLButtonElement>(`#${tab}-tab`)
@@ -72,7 +73,11 @@ export class ShellControlsView {
     // shows it is running and Stop stays at hand until the result arrives.
     this.element<HTMLElement>('#tests-tab-indicator').hidden = !testsRunning
     this.element<HTMLButtonElement>('#run-test').hidden = !testsTab && !testsRunning
-    this.element<HTMLButtonElement>('#run-selected-test').hidden = !testsTab
+    // Only the tab changes here; the cursor and rerun target reach Run selected
+    // through updateRunSelectedButton, so a panel that stays on Tests is current.
+    if (!testsTab || !testsPanelShown) {
+      this.updateRunSelectedVisibility()
+    }
     this.element<HTMLElement>('#git-tab-indicator').hidden = !hasPendingGitWork(this.state.git)
   }
 
@@ -230,25 +235,59 @@ export class ShellControlsView {
 
   /**
    * Run selected follows the cursor, so the editor refreshes it on every
-   * selection change. Off an @Test method it runs every test, like its
-   * shortcut. It stays disabled during a run rather than becoming a second
-   * Stop button.
+   * selection change and writes only what changed. Off an @Test method it
+   * runs every test, like its shortcut. It stays disabled during a run rather
+   * than becoming a second Stop button.
    */
   updateRunSelectedButton(): void {
     const button = this.element<HTMLButtonElement>('#run-selected-test')
+    const label = this.element<HTMLElement>('#run-selected-label')
     const running = this.state.testRun?.status === 'running'
-    const method = this.state.selectedFqcn ? this.options.testMethodAtCursor() : null
+    const method = this.cursorTestMethod()
     const shortcut = shortcutLabel('run-test-at-cursor', this.options.macPlatform())
     const target = method === null ? `Run all tests (${shortcut})` : `Run ${method}() (${shortcut})`
-    this.element<HTMLElement>('#run-selected-label').textContent = method === null ? 'Run all' : 'Run selected'
-    setButtonIcon(button, method === null ? 'playAll' : 'play')
-    button.disabled = running || this.state.busy || !this.state.selectedFqcn
-    button.title = running
+    const text = method === null ? 'Run all' : 'Run selected'
+    const title = running
       ? 'Wait for the current test run to finish'
       : !this.state.selectedFqcn
         ? 'Select a Java problem file to run'
         : target
+    if (label.textContent !== text) {
+      label.textContent = text
+    }
+    setButtonIcon(button, method === null ? 'playAll' : 'play')
+    button.disabled = running || this.state.busy || !this.state.selectedFqcn
+    if (button.title !== title) {
+      button.title = title
+    }
     button.setAttribute('aria-label', target)
+    this.updateRunSelectedVisibility(button, () => method)
+  }
+
+  private cursorTestMethod(): string | null {
+    return this.state.selectedFqcn ? this.options.testMethodAtCursor() : null
+  }
+
+  /**
+   * Run selected shows on the Tests tab unless it would repeat Run: off an
+   * @Test method, or without a file, both run every test. A run in progress
+   * does not change that, so starting one never reveals a disabled twin. The
+   * cursor is read last, and not at all off the Tests tab.
+   */
+  private updateRunSelectedVisibility(
+    button = this.element<HTMLButtonElement>('#run-selected-test'),
+    cursorMethod = (): string | null => this.cursorTestMethod(),
+  ): void {
+    const hidden = this.state.bottomPanelTab !== 'tests'
+      || (this.options.rerunTestMethod() === null && cursorMethod() === null)
+    if (button.hidden === hidden) {
+      return
+    }
+    const focused = hidden && button.ownerDocument?.activeElement === button
+    button.hidden = hidden
+    if (focused) {
+      this.element<HTMLButtonElement>('#run-test').focus()
+    }
   }
 
   updateEditorVisibility(): void {

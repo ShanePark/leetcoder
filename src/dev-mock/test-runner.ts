@@ -145,12 +145,13 @@ export function createMockTestRunner(): Pick<BackendClient, 'runProblemTest' | '
         emit({ kind: 'testFinished', test })
         completedCases.push(test)
       }
-      emit({ kind: 'log', stream: 'stdout', text: '> Task :test\nBUILD ' + (failing ? 'FAILED' : 'SUCCESSFUL') + ' in 1s\n' })
+      const failed = selectedCases.filter((test) => test.status === 'failed').length
+      const stdout = `> Task :test\nBUILD ${failed === 0 ? 'SUCCESSFUL' : 'FAILED'} in 1s\n`
+      emit({ kind: 'log', stream: 'stdout', text: stdout })
       await delay(120)
       if (run.cancelled) {
         return finish(stoppedMockTestResult(completedCases, '> Task :test\n'))
       }
-      const failed = selectedCases.filter((test) => test.status === 'failed').length
       return finish({
         success: failed === 0,
         phase: 'test',
@@ -164,8 +165,10 @@ export function createMockTestRunner(): Pick<BackendClient, 'runProblemTest' | '
         },
         tests: selectedCases,
         diagnostics: [],
-        stdout: `> Task :test\nBUILD ${failing ? 'FAILED' : 'SUCCESSFUL'} in 1s\n`,
-        stderr: failing ? '5 tests completed, 1 failed\n' : '',
+        stdout,
+        stderr: failed === 0
+          ? ''
+          : `${selectedCases.length} ${selectedCases.length === 1 ? 'test' : 'tests'} completed, ${failed} failed\n`,
         exitCode: failed === 0 ? 0 : 1,
       })
     },

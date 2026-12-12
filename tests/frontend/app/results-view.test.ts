@@ -194,6 +194,14 @@ function runItem(root: FakeRoot): FakeElement {
   return item
 }
 
+/** The run output heading's status icon class and its summary line. */
+function runDetail(root: FakeRoot): [string | undefined, string | undefined] {
+  return [
+    root.querySelector('.test-detail-heading')?.children[0].className,
+    root.querySelector('.test-detail-class')?.textContent,
+  ]
+}
+
 function finished(
   success: boolean,
   phase: string,
@@ -219,6 +227,7 @@ describe('test result termination display', () => {
     expect(runItem(root).className).toContain('is-warning')
     expect(root.querySelector('.run-note-message')?.textContent).toBe('Test run stopped by user.')
     expect(root.querySelector('[role="option"]')?.getAttribute('aria-label')).toContain('Stopped')
+    expect(runDetail(root)).toEqual(['test-status-icon test-status-cancelled', 'Stopped'])
   })
 
   it('shows a timed-out outcome and its execution limit', () => {
@@ -229,6 +238,7 @@ describe('test result termination display', () => {
     expect(root.querySelector('.run-note-message')?.textContent)
       .toBe('Tests exceeded the 5-second execution limit.')
     expect(root.querySelector('[role="option"]')?.getAttribute('aria-label')).toContain('Timed out')
+    expect(runDetail(root)).toEqual(['test-status-icon test-status-timedOut', 'Timed out after 5 seconds'])
   })
 })
 
@@ -280,6 +290,7 @@ describe('run summary in the test list', () => {
     expect(item.querySelector('.test-tree-facts')?.textContent).toBe('2 tests · 91ms')
     expect(item.getAttribute('aria-label')).toBe('Test run: Passed, 2 tests, 91ms')
     expect(item.title).toBe('')
+    expect(runDetail(root)).toEqual(['test-status-icon test-status-passed', '2 passed'])
   })
 
   it('shows failed counts and the failure message on the run item', () => {
@@ -294,6 +305,7 @@ describe('run summary in the test list', () => {
     expect(item.querySelector('.test-verdict')?.textContent).toBe('Failed')
     expect(item.querySelector('.test-tree-facts')?.textContent).toBe('2 of 3 failed · 1.50s')
     expect(item.title).not.toBe('')
+    expect(runDetail(root)).toEqual(['test-status-icon test-status-failed', '1 failed · 1 error · 1 passed'])
   })
 
   it('counts compile errors without a duration', () => {
@@ -302,18 +314,22 @@ describe('run summary in the test list', () => {
       { severity: 'error', message: 'cannot find symbol' },
       { severity: 'error', message: 'missing return' },
     ]
-    const item = runItem(render(compile))
+    const root = render(compile)
+    const item = runItem(root)
 
     expect(item.className).toContain('is-failure')
     expect(item.querySelector('.test-verdict')?.textContent).toBe('Compile error')
     expect(item.querySelector('.test-tree-facts')?.textContent).toBe('2 errors')
+    expect(runDetail(root)).toEqual(['test-status-icon test-status-failed', 'Compile error'])
   })
 
   it('marks a run without tests and a runner error by their tones', () => {
-    const noTests = runItem(render(finished(false, 'noTests', { durationMs: 20 })))
+    const noTestsRoot = render(finished(false, 'noTests', { durationMs: 20 }))
+    const noTests = runItem(noTestsRoot)
     expect(noTests.className).toContain('is-warning')
     expect(noTests.querySelector('.test-verdict')?.textContent).toBe('No tests ran')
     expect(noTests.querySelector('.test-tree-facts')?.textContent).toBe('20ms')
+    expect(runDetail(noTestsRoot)).toEqual(['test-status-icon test-status-skipped', 'No tests ran'])
 
     const runner = runItem(render(result('runner', 'Gradle daemon exited')))
     expect(runner.className).toContain('is-error')
@@ -322,24 +338,25 @@ describe('run summary in the test list', () => {
   })
 
   it('shows live progress, the targeted method, and unavailable live checks', () => {
-    const root = render(null, {
-      liveRun: {
-        id: 1,
-        status: 'running',
-        phase: 'test',
-        startedAt: Date.now(),
-        tests: [{ name: 'returnsPair', status: 'passed', durationMs: 5 }],
-        stdout: '',
-        stderr: '',
-        activeTest: null,
-        error: null,
-        testMethod: 'returnsPair',
-        stopRequested: false,
-      },
+    const liveRun: NonNullable<TestResultsViewModel['liveRun']> = {
+      id: 1,
+      status: 'running',
+      phase: 'test',
+      startedAt: Date.now(),
+      tests: [{ name: 'returnsPair', status: 'passed', durationMs: 5 }],
+      stdout: '',
+      stderr: '',
+      activeTest: null,
+      error: null,
       testMethod: 'returnsPair',
-      liveDiagnosticsError: 'javac missing',
-    })
+      stopRequested: false,
+    }
+    const root = render(null, { liveRun, testMethod: 'returnsPair', liveDiagnosticsError: 'javac missing' })
     const item = runItem(root)
+
+    expect(runDetail(root)).toEqual(['test-status-icon test-status-running', '1 passed'])
+    expect(runDetail(render(null, { liveRun: { ...liveRun, phase: 'compiling', tests: [] } })))
+      .toEqual(['test-status-icon test-status-running', 'Compiling…'])
 
     expect(root.querySelector('#tests-panel')?.getAttribute('aria-busy')).toBe('true')
     expect(item.className).toContain('is-running')
@@ -368,7 +385,18 @@ describe('run summary in the test list', () => {
     const root = render(null, { liveDiagnosticsError: 'javac missing' })
     const idle = root.querySelector('.test-idle')!
 
-    expect(idle.textContent).toBe('Run Ctrl+R to test the current file · Ctrl+Shift+R for the selected testLive checks unavailable')
+    const hints = idle.querySelectorAll('.test-idle-hint')
+
+    expect(idle.querySelector('.test-idle-title')?.textContent).toBe('No test results yet')
+    expect(hints.map((hint) => hint.children.map((child) => `${child.tagName}:${child.textContent}`))).toEqual([
+      ['kbd:Ctrl+R', 'span:Run this file’s tests'],
+      ['kbd:Ctrl+Shift+R', 'span:Run the test at the cursor'],
+    ])
+    expect(idle.querySelector('.live-diagnostics-status')?.textContent).toBe('Live checks unavailable')
+    expect(idle.querySelector('.live-diagnostics-status')?.title).toBe('javac missing')
+    expect(render(null, { macPlatform: true }).querySelector('.test-idle-hints')?.textContent)
+      .toBe('⌃RRun this file’s tests⌃⇧RRun the test at the cursor')
+    expect(render(null).querySelector('.live-diagnostics-status')).toBeNull()
     expect(root.querySelector('.test-tree-root')).toBeNull()
     expect(root.querySelector('#test-splitter')).toBeNull()
   })
