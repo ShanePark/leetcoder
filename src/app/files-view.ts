@@ -83,6 +83,11 @@ interface FilesViewRenderState {
   anyFiles: boolean
   fileEntries: Map<string, ProblemFileEntry>
   fileButtons: Map<string, HTMLButtonElement[]>
+  /**
+   * Every button built for the current file snapshot, including rows a search
+   * has filtered out. Keyed by entry so duplicate paths keep separate buttons.
+   */
+  buttonCache: Map<ProblemFileEntry, HTMLButtonElement[]>
   groups: Map<FileGroupKey, FileGroupDom>
 }
 
@@ -90,7 +95,8 @@ interface FilesViewRenderState {
  * Keep one small renderer state per sidebar element. The app owns the model,
  * so this cache is deliberately DOM-scoped and is discarded with the list.
  * It lets unrelated app renders update row state without rebuilding every
- * file button and its event listeners.
+ * file button and its event listeners, and lets search changes move the
+ * buttons of one file snapshot into the rebuilt groups.
  */
 const renderStates = new WeakMap<HTMLElement, FilesViewRenderState>()
 
@@ -124,6 +130,7 @@ export function renderFilesView(
       anyFiles: false,
       fileEntries: new Map(),
       fileButtons: new Map(),
+      buttonCache: new Map(),
       groups: new Map(),
     }
     renderStates.set(list, state)
@@ -139,6 +146,7 @@ export function renderFilesView(
 
   if (!model.projectValid) {
     const structureKey = 'invalid-project'
+    state.buttonCache.clear()
     if (state.structureKey !== structureKey) {
       renderEmptyState(list, state, structureKey, 'Choose a repository to see problems')
     }
@@ -152,6 +160,7 @@ export function renderFilesView(
     ? model.files.filter((file) => /\.java$/i.test(file.path))
     : state.javaFiles
   if (filesChanged) {
+    state.buttonCache.clear()
     state.fileSnapshot = model.files.map((file) => ({
       entry: file,
       path: file.path,
@@ -243,6 +252,7 @@ function renderGroups(
   state.fileEntries.clear()
   state.fileButtons.clear()
   state.groups.clear()
+  const reused = new Map<ProblemFileEntry, number>()
 
   for (const { group, files } of grouped) {
     // Hide empty groups once files exist, while retaining the empty difficulty
@@ -254,7 +264,7 @@ function renderGroups(
     for (const file of files) {
       state.fileEntries.set(file.path, file)
     }
-    const groupDom = renderGroup(group, files, model, state)
+    const groupDom = renderGroup(group, files, model, state, reused)
     state.groups.set(group.key, groupDom)
     list.append(groupDom.section)
   }
@@ -413,6 +423,7 @@ function renderGroup(
   files: readonly ProblemFileEntry[],
   model: FilesViewModel,
   state: FilesViewRenderState,
+  reused: Map<ProblemFileEntry, number>,
 ): FileGroupDom {
   const section = document.createElement('section')
   section.className = 'file-group'
@@ -443,7 +454,16 @@ function renderGroup(
   groupList.id = `file-group-${group.key}`
   groupList.hidden = !expanded
   for (const file of files) {
-    const button = renderFile(file, model, state)
+    // A reused button keeps its listeners; updateRows refreshes its row state.
+    const cached = state.buttonCache.get(file) ?? []
+    const occurrence = reused.get(file) ?? 0
+    reused.set(file, occurrence + 1)
+    let button = cached[occurrence]
+    if (!button) {
+      button = renderFile(file, model, state)
+      cached.push(button)
+      state.buttonCache.set(file, cached)
+    }
     const buttons = state.fileButtons.get(file.path) ?? []
     buttons.push(button)
     state.fileButtons.set(file.path, buttons)

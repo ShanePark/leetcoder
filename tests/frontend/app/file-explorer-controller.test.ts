@@ -1,16 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProblemFileEntry } from '../../../src/backend'
-import type { FilesViewCallbacks } from '../../../src/app/files-view'
-import type { AppState } from '../../../src/app/types'
+import type { FilesViewCallbacks, FilesViewModel } from '../../../src/app/files-view'
+import type { AppState, OpenFileTab } from '../../../src/app/types'
 import { FileExplorerController } from '../../../src/app/file-explorer-controller'
 
-const view = vi.hoisted(() => ({ callbacks: null as FilesViewCallbacks | null }))
+const view = vi.hoisted(() => ({
+  callbacks: null as FilesViewCallbacks | null,
+  model: null as FilesViewModel | null,
+}))
 
 vi.mock('../../../src/app/files-view', () => ({
   FILE_GROUPS: [],
   OTHER_GROUP: { key: 'other' },
   getFilenameMatchedPaths: () => [],
-  renderFilesView: (_elements: unknown, _model: unknown, callbacks: FilesViewCallbacks) => {
+  renderFilesView: (_elements: unknown, model: FilesViewModel, callbacks: FilesViewCallbacks) => {
+    view.model = model
     view.callbacks = callbacks
     callbacks.onRendered?.()
   },
@@ -30,6 +34,7 @@ function harness() {
   }))
   const state = {
     files,
+    openTabs: [] as OpenFileTab[],
     selectedPath: files[0].path,
     fileSearch: '',
     projectValid: true,
@@ -39,21 +44,36 @@ function harness() {
   vi.stubGlobal('window', {
     requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
   })
-  const rows = files.map((file) => ({
-    dataset: { path: file.path },
-    classList: { toggle: vi.fn() },
-    setAttribute: vi.fn(),
-    removeAttribute: vi.fn(),
-    closest: () => ({ hidden: false }),
-    scrollIntoView: vi.fn(),
-  }))
+  // The files view is mocked, so rows start as it would render them and then
+  // track the classes the controller toggles.
+  const rows = files.map((file) => {
+    const classes = new Set(file.path === state.selectedPath ? ['is-active'] : [])
+    return {
+      dataset: { path: file.path },
+      classes,
+      classList: {
+        toggle: vi.fn((name: string, force: boolean) => {
+          if (force) classes.add(name)
+          else classes.delete(name)
+        }),
+      },
+      setAttribute: vi.fn(),
+      removeAttribute: vi.fn(),
+      closest: () => ({ hidden: false }),
+      scrollIntoView: vi.fn(),
+    }
+  })
   const element = { classList: { toggle: vi.fn() } }
   const root = {
-    querySelector: (selector: string) => selector.startsWith('#file-group-') ? null : element,
+    querySelector: (selector: string) => {
+      if (selector === '.file-item.is-active') {
+        return rows.find((row) => row.classes.has('is-active')) ?? null
+      }
+      return selector.startsWith('#file-group-') ? null : element
+    },
     querySelectorAll: () => rows,
   } as unknown as HTMLElement
   const document = {
-    openTabForPath: vi.fn().mockReturnValue(null),
     openFile: vi.fn<(file: ProblemFileEntry) => Promise<void>>().mockResolvedValue(undefined),
   }
   const controller = new FileExplorerController({
@@ -146,5 +166,63 @@ describe('file explorer selection scrolling', () => {
     h.controller.updateFileExplorerState()
     h.flushFrames()
     expect(h.rows[1].scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+  })
+
+  it('does not reveal a row still marked for an older selection', () => {
+    const h = harness()
+    h.state.selectedPath = h.files[1].path
+
+    h.controller.scrollActiveFileIntoView()
+    h.flushFrames()
+    expect(h.rows.every((row) => row.scrollIntoView.mock.calls.length === 0)).toBe(true)
+
+    h.controller.updateFileExplorerState()
+    h.flushFrames()
+    expect(h.rows[1].scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+    expect(h.rows[0].scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('centers the active row when the selected path uses different separators', () => {
+    const h = harness()
+    h.state.selectedPath = './src\\main\\java//easy/Q2Problem.java'
+
+    h.controller.updateFileExplorerState()
+    h.flushFrames()
+
+    expect(h.rows[1].classList.toggle).toHaveBeenCalledWith('is-active', true)
+    expect(h.rows[1].scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+    expect(h.rows[0].scrollIntoView).not.toHaveBeenCalled()
+  })
+})
+
+describe('file explorer open-tab state', () => {
+  function openTab(id: number, path: string): OpenFileTab {
+    return { id, path, name: path.slice(path.lastIndexOf('/') + 1), packageSegment: 'easy' }
+  }
+
+  it('marks open rows from the open tabs, ignoring slash differences but not case', () => {
+    const h = harness()
+    h.state.openTabs = [
+      openTab(1, './src\\main\\java//easy/Q2Problem.java'),
+      openTab(2, 'src/main/java/easy/q3problem.java'),
+    ]
+
+    h.controller.updateFileExplorerState()
+
+    expect(h.rows[0].classList.toggle).toHaveBeenLastCalledWith('is-open', false)
+    expect(h.rows[1].classList.toggle).toHaveBeenLastCalledWith('is-open', true)
+    expect(h.rows[2].classList.toggle).toHaveBeenLastCalledWith('is-open', false)
+  })
+
+  it('gives the files view the same open-tab lookup', () => {
+    const h = harness()
+    h.state.openTabs = [openTab(1, 'src/main/java/easy/Q2Problem.java')]
+
+    h.controller.renderFiles()
+
+    expect(view.model?.isFileOpen?.(h.files[1].path)).toBe(true)
+    expect(view.model?.isFileOpen?.('/src/main/java//easy/Q2Problem.java')).toBe(true)
+    expect(view.model?.isFileOpen?.(h.files[0].path)).toBe(false)
+    expect(view.model?.isFileOpen?.('src/main/java/easy/q2problem.java')).toBe(false)
   })
 })

@@ -4,7 +4,7 @@ import type { DocumentController } from './document-controller'
 import type { FileDialogController } from './file-dialog-controller'
 import type { ProjectContentSearchController } from './project-search-controller'
 import { accordionGroupKeys } from './navigation'
-import { sameFilePath } from './path-helpers'
+import { normalizeSourcePath, sameFilePath } from './path-helpers'
 import { findProjectSearchLocation } from './project-search-location'
 import { FILE_GROUPS, OTHER_GROUP, getFilenameMatchedPaths, renderFilesView } from './files-view'
 import { iconFor } from '../icons'
@@ -12,7 +12,7 @@ import { iconFor } from '../icons'
 interface FileExplorerControllerOptions {
   root: HTMLElement
   state: AppState
-  document: Pick<DocumentController, 'openTabForPath' | 'openFile'>
+  document: Pick<DocumentController, 'openFile'>
   dialogs: Pick<FileDialogController, 'openFileContextMenu' | 'renderContextMenu'>
   search: Pick<ProjectContentSearchController, 'update'>
   repositoryGeneration: () => number
@@ -106,12 +106,13 @@ export class FileExplorerController {
         icon.replaceWith(iconFor(expanded ? 'chevronDown' : 'chevronRight', 'group-toggle-icon'))
       }
     }
-    const selectedPath = this.state.selectedPath ?? ''
+    const selectedPath = normalizeSourcePath(this.state.selectedPath ?? '')
+    const openPaths = this.openTabPaths()
     this.root.querySelectorAll<HTMLButtonElement>('.file-item').forEach((button) => {
-      const path = button.dataset.path ?? ''
-      const active = sameFilePath(path, selectedPath)
+      const path = normalizeSourcePath(button.dataset.path ?? '')
+      const active = path === selectedPath
       button.classList.toggle('is-active', active)
-      button.classList.toggle('is-open', this.options.document.openTabForPath(path) !== null)
+      button.classList.toggle('is-open', openPaths.has(path))
       if (active) {
         button.setAttribute('aria-current', 'page')
       } else {
@@ -123,6 +124,7 @@ export class FileExplorerController {
 
   renderFiles(): void {
     const list = this.element<HTMLElement>('#file-list')
+    const openPaths = this.openTabPaths()
     renderFilesView(
       {
         list,
@@ -136,7 +138,7 @@ export class FileExplorerController {
         fileSearch: this.state.fileSearch,
         expandedGroups: this.expandedGroups,
         busy: this.state.busy,
-        isFileOpen: (path) => this.options.document.openTabForPath(path) !== null,
+        isFileOpen: (path) => openPaths.has(normalizeSourcePath(path)),
       },
       {
         onFileSelect: (file) => {
@@ -175,19 +177,22 @@ export class FileExplorerController {
     if (!selectedPath || sameFilePath(this.explorerSelection?.path ?? '', selectedPath)) {
       return
     }
-    const active = Array.from(this.root.querySelectorAll<HTMLElement>('.file-item'))
-      .find((item) => item.dataset.path === this.state.selectedPath)
-    const groupList = active?.closest<HTMLElement>('.file-group-list')
-    if (!active || active.hidden || groupList?.hidden) {
+    // A row still marked for an older selection is skipped; the render that
+    // marks the new one reveals it.
+    const active = this.root.querySelector<HTMLElement>('.file-item.is-active')
+    if (!active || !sameFilePath(active.dataset.path ?? '', selectedPath)) {
+      return
+    }
+    const groupList = active.closest<HTMLElement>('.file-group-list')
+    if (active.hidden || groupList?.hidden) {
       return
     }
     const scroll = (): void => {
       if (requestId !== this.scrollRequestId || this.state.selectedPath !== selectedPath) {
         return
       }
-      // Only the expanded group's list scrolls. Centering keeps a file opened
-      // from Today or another action in context while the browser naturally
-      // clamps the first and last rows to the list bounds.
+      // Centering keeps a file opened from Today or another action in context
+      // while the browser clamps the first and last rows to the scrollport.
       active.scrollIntoView?.({ block: 'center' })
     }
     if (typeof window.requestAnimationFrame === 'function') {
@@ -210,6 +215,10 @@ export class FileExplorerController {
       return
     }
     this.scrollActiveFileIntoView()
+  }
+
+  private openTabPaths(): Set<string> {
+    return new Set(this.state.openTabs.map((tab) => normalizeSourcePath(tab.path)))
   }
 
   private element<T extends HTMLElement>(selector: string): T {

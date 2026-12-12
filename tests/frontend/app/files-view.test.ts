@@ -374,6 +374,105 @@ describe('renderFilesView', () => {
     expect(testMetrics.innerHTMLWrites).toBe(initialWrites + 3)
   })
 
+  it('reuses file buttons and their listeners while the query narrows and clears', () => {
+    const view = elements()
+    const current = model({
+      expandedGroups: new Set(['easy', 'medium', 'xhard']),
+      selectedPath: 'src/main/java/easy/Q1Problem.java',
+    })
+    const [first, second, third] = current.files
+
+    renderFilesView(view, current, callbacks())
+    const original = view.list.querySelectorAll('.file-item')
+    const initialListeners = testMetrics.listeners
+    const initialWrites = testMetrics.innerHTMLWrites
+    expect(original).toHaveLength(3)
+
+    const narrowedCallbacks = callbacks()
+    renderFilesView(view, { ...current, fileSearch: 'q2', selectedPath: third.path }, narrowedCallbacks)
+    const narrowed = view.list.querySelectorAll('.file-item')
+    expect(narrowed).toHaveLength(1)
+    expect(narrowed[0]).toBe(original[1])
+    expect(view.list.querySelector('.file-count')?.textContent).toBe('1')
+    // Only the one rebuilt group heading adds a listener.
+    expect(testMetrics.listeners).toBe(initialListeners + 1)
+    expect(testMetrics.innerHTMLWrites).toBe(initialWrites + 1)
+    original[0].dispatch('click')
+    expect(narrowedCallbacks.onFileSelect).not.toHaveBeenCalled()
+
+    renderFilesView(view, { ...current, fileSearch: 'missing', selectedPath: third.path }, callbacks())
+    expect(view.list.querySelectorAll('.file-item')).toHaveLength(0)
+    expect(testMetrics.listeners).toBe(initialListeners + 1)
+
+    const clearedCallbacks = callbacks()
+    renderFilesView(view, {
+      ...current,
+      selectedPath: third.path,
+      busy: true,
+      isFileOpen: (path) => path === second.path,
+    }, clearedCallbacks)
+    const restored = view.list.querySelectorAll('.file-item')
+    expect(restored).toHaveLength(3)
+    restored.forEach((button, index) => expect(button).toBe(original[index]))
+    expect(testMetrics.listeners).toBe(initialListeners + 4)
+    expect(restored.map((button) => button.classList.contains('is-active'))).toEqual([false, false, true])
+    expect(restored.map((button) => button.getAttribute('aria-current'))).toEqual([null, null, 'page'])
+    expect(restored.map((button) => button.classList.contains('is-open'))).toEqual([false, true, false])
+    expect(restored.every((button) => button.disabled)).toBe(true)
+    expect(view.list.querySelectorAll('.file-count').map((count) => count.textContent)).toEqual(['1', '1', '1'])
+    expect(clearedCallbacks.onRendered).toHaveBeenCalledOnce()
+
+    restored[0].dispatch('click')
+    const preventDefault = vi.fn()
+    restored[0].dispatch('contextmenu', { preventDefault, clientX: 4, clientY: 9 })
+    expect(clearedCallbacks.onFileSelect.mock.calls).toEqual([[first]])
+    expect(clearedCallbacks.onFileContextMenu.mock.calls).toEqual([[first, { x: 4, y: 9 }]])
+    expect(preventDefault).toHaveBeenCalledOnce()
+  })
+
+  it('keeps one button per duplicate path through search changes', () => {
+    const view = elements()
+    const first = file(1)
+    const duplicate = { ...first }
+    const current = model({ files: [first, duplicate, file(2)], selectedPath: first.path })
+
+    renderFilesView(view, current, callbacks())
+    const original = view.list.querySelectorAll('.file-item')
+    expect(original).toHaveLength(3)
+    expect(original[0]).not.toBe(original[1])
+    const initialListeners = testMetrics.listeners
+
+    renderFilesView(view, { ...current, fileSearch: 'q1' }, callbacks())
+    const narrowed = view.list.querySelectorAll('.file-item')
+    expect(narrowed).toHaveLength(2)
+    expect(narrowed[0]).toBe(original[0])
+    expect(narrowed[1]).toBe(original[1])
+    expect(narrowed.map((button) => button.classList.contains('is-active'))).toEqual([true, true])
+    expect(testMetrics.listeners).toBe(initialListeners + 1)
+  })
+
+  it('drops reusable buttons when the files change or the project becomes invalid', () => {
+    const view = elements()
+    const current = model()
+
+    renderFilesView(view, current, callbacks())
+    const original = view.list.querySelector('.file-item')
+
+    renderFilesView(view, { ...current, projectValid: false }, callbacks())
+    renderFilesView(view, current, callbacks())
+    const afterInvalid = view.list.querySelector('.file-item')
+    expect(afterInvalid).not.toBe(original)
+
+    const replacedCallbacks = callbacks()
+    const replaced = current.files.map((entry) => ({ ...entry }))
+    renderFilesView(view, { ...current, fileSearch: 'q1' }, callbacks())
+    renderFilesView(view, { ...current, files: replaced }, replacedCallbacks)
+    const afterReplace = view.list.querySelector('.file-item')
+    expect(afterReplace).not.toBe(afterInvalid)
+    afterReplace?.dispatch('click')
+    expect(replacedCallbacks.onFileSelect.mock.calls).toEqual([[replaced[0]]])
+  })
+
   it('exposes the exact filename-filtered paths and clears them for invalid or empty results', () => {
     const view = elements()
     const current = model()
