@@ -127,9 +127,9 @@ import {
   extractJavaMethod,
   inlineJavaField,
   formatJavaDocClipboard,
+  insertClassJavaDoc,
   introduceJavaVariable,
   lineDocumentChanges,
-  planJavaDocInsertion,
   reformatJavaDocument,
   smartBackspaceOnBlankLine,
 } from './editor/editing'
@@ -143,6 +143,8 @@ import {
 } from './editor/paste'
 import {
   canRenameJavaSymbol,
+  isJavaRenameActive,
+  javaRenameExtension,
   renameJavaSymbol,
 } from './editor/rename'
 import { javaSymbolHighlights } from './editor/symbol-highlighting'
@@ -611,6 +613,9 @@ export class JavaEditor {
     const extractMethod = (view: EditorView): boolean => extractJavaMethod(view, callbacks.onRefactorError)
     const inlineField = (view: EditorView): boolean => inlineJavaField(view, callbacks.onRefactorError)
     const renameSymbol = (view: EditorView): boolean => renameJavaSymbol(view, callbacks.onRefactorError)
+    const javaCompletionSource = callbacks.requestJavaTypeMembers
+      ? createJavaMemberCompletionSource(callbacks.requestJavaTypeMembers)
+      : javaCompletions
     const showIntentions = (view: EditorView): boolean => showJavaIntentions(view)
     const showShortcuts = (): boolean => {
       callbacks.onShowShortcuts?.()
@@ -648,21 +653,7 @@ export class JavaEditor {
       }
       return target.closest<HTMLElement>('.cm-test-run-button')?.dataset.testMethod ?? null
     }
-    const insertJavaDoc = (view: EditorView): boolean => {
-      const selection = view.state.selection.main
-      if (!selection.empty) {
-        return false
-      }
-      const edit = planJavaDocInsertion(view.state.doc.toString(), selection.head)
-      if (!edit) {
-        return false
-      }
-      view.dispatch({
-        ...(edit.insert ? { changes: { from: edit.from, insert: edit.insert } } : {}),
-        selection: { anchor: edit.cursor },
-      })
-      return true
-    }
+    const insertJavaDoc = (view: EditorView): boolean => insertClassJavaDoc(view, clipboard)
     let hoveredDefinition = ''
 
     const updateDefinitionHover = (view: EditorView, event: MouseEvent): void => {
@@ -839,6 +830,7 @@ export class JavaEditor {
         // accepted completion can also finish an already active live
         // template in the same key press.
         Prec.highest(keymap.of(commandBindings(showIntentionsShortcuts, showIntentions))),
+        javaRenameExtension,
         Prec.highest(keymap.of(commandBindings(finishTemplateShortcuts, finishJavaTemplate, false))),
         // Autocompletion's own Prec.highest keymap also binds Ctrl-Space to a
         // plain popup start; this command must run first.
@@ -895,9 +887,11 @@ export class JavaEditor {
           ? formatJavaDocClipboard(text, state.doc.toString(), state.selection.main.head)
           : text),
         autocompletion({
-          override: [insertSingleCompletion(callbacks.requestJavaTypeMembers
-            ? createJavaMemberCompletionSource(callbacks.requestJavaTypeMembers)
-            : javaCompletions)],
+          // A name being renamed is new text, so symbol suggestions would only
+          // capture the Enter that accepts it.
+          override: [insertSingleCompletion((context) => isJavaRenameActive(context.state)
+            ? null
+            : javaCompletionSource(context))],
           activateOnTyping: true,
           maxRenderedOptions: 24,
         }),

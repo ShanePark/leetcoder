@@ -427,7 +427,7 @@ export class LeetcoderApp {
     this.fileTabsView = createFileTabsView(this.element<HTMLElement>('#file-tabs'), {
       onOpenTab: (tabId) => this.openTab(tabId),
       onCloseTab: (tabId) => this.closeOpenTab(tabId),
-    })
+    }, this.element<HTMLElement>('.file-tabs-shell'))
     this.problemSelectionController = new ProblemSelectionController({
       state: this.state,
       backend: this.backend,
@@ -1570,12 +1570,10 @@ export class LeetcoderApp {
   private renderFileHeading(): void {
     renderFileHeadingView(
       {
-        selectedFile: this.element<HTMLElement>('#selected-file'),
         saveStatus: this.element<HTMLElement>('#save-status'),
         editorHost: this.element<HTMLElement>('#editor-host'),
       },
       {
-        files: this.state.files,
         selectedPath: this.state.selectedPath,
         savedSource: this.state.savedSource,
         saveError: this.state.saveError,

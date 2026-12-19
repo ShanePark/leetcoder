@@ -20,6 +20,7 @@
   flex: none;
   align-items: stretch;
   min-width: 0;
+  border-bottom: 1px solid var(--border);
   background: transparent;
 }
 
@@ -40,15 +41,12 @@
   display: none;
 }
 
-/* With nothing open the strip and the path row would only stack blank
-   space above the empty state. */
-.file-tabs-shell:has(.file-tabs:empty),
-.code-card:has(.editor-host.is-empty) .code-toolbar {
+/* With nothing open the strip would only stack blank space above the empty
+   state. */
+.file-tabs-shell.is-empty {
   display: none;
 }
 
-/* The 12px label inset plus the strip's 8px padding sets the 20px left edge
-   that the path row below lines up with. */
 .file-tab {
   display: inline-flex;
   flex: 0 0 auto;
@@ -187,34 +185,6 @@
 
 .file-tab-close:disabled {
   opacity: 0.45;
-}
-
-.code-toolbar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  height: 28px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--border);
-  background: transparent;
-}
-
-.file-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.selected-file {
-  overflow: hidden;
-  color: var(--text-faint);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .save-status {

@@ -42,7 +42,7 @@ You write the solution yourself; the app takes care of everything around it.
   classes in the same file, collections, supported Stream chains, and classpath
   library APIs, with overload and parameter hints.
 - **Editing:** use live templates, automatic imports, formatting that keeps the
-  cursor in place, JavaDoc, find in file, a jump to the next compiler error,
+  cursor in place, JavaDoc (filled from a copied `Runtime` result), find in file, a jump to the next compiler error,
   same-file navigation and usage highlighting, and supported renaming,
   variable/method extraction, inlining, and intentions such as creating a method
   on a class in the same file or adding a parameter and updating its calls.

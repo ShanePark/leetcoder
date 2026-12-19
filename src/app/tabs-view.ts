@@ -1,7 +1,5 @@
-import type { ProblemFileEntry } from '../backend'
 import { isFileTabsShiftWheel } from './navigation'
 import type { OpenFileTab } from './types'
-import { sameFilePath } from './path-helpers'
 
 /** The state needed to render the open-file tab strip. */
 export interface FileTabsViewModel {
@@ -36,9 +34,15 @@ export class FileTabsView {
     handleFileTabsWheel(this.list, event)
   }
 
+  /**
+   * `strip` is the row around the list, hidden while no file is open. A class
+   * set here replaces a `:has(:empty)` rule, which WebKit re-evaluated only on
+   * a later unrelated style change, so new tabs could stay hidden for a while.
+   */
   constructor(
     private readonly list: HTMLElement,
     private readonly callbacks: FileTabsViewCallbacks,
+    private readonly strip: HTMLElement | null = null,
   ) {
     this.list.addEventListener('wheel', this.handleWheel, { passive: false })
   }
@@ -61,6 +65,7 @@ export class FileTabsView {
     for (const tab of model.openTabs) {
       this.list.append(this.renderTab(tab, model))
     }
+    this.strip?.classList.toggle('is-empty', model.openTabs.length === 0)
     if (activeChanged && model.activeTabId !== null) {
       this.scheduleActiveTabReveal(model.activeTabId)
     }
@@ -254,8 +259,9 @@ export class FileTabsView {
 export function createFileTabsView(
   list: HTMLElement,
   callbacks: FileTabsViewCallbacks,
+  strip: HTMLElement | null = null,
 ): FileTabsView {
-  return new FileTabsView(list, callbacks)
+  return new FileTabsView(list, callbacks, strip)
 }
 
 const PROBLEM_TAB_NAME = /^(Q\d+)(?!\d)_?(.+)$/
@@ -318,14 +324,12 @@ export function handleFileTabsWheel(
 }
 
 export interface FileHeadingViewElements {
-  readonly selectedFile: HTMLElement
   readonly saveStatus: HTMLElement
   readonly editorHost: HTMLElement
 }
 
-/** The state needed to render the selected-file heading and save indicator. */
+/** The state needed to render the save indicator beside the file tabs. */
 export interface FileHeadingViewModel {
-  readonly files: readonly ProblemFileEntry[]
   readonly selectedPath: string | null
   readonly savedSource: string
   readonly saveError: string | null
@@ -340,8 +344,6 @@ export function renderFileHeading(
   elements: FileHeadingViewElements,
   model: FileHeadingViewModel,
 ): void {
-  const file = model.files.find((entry) => sameFilePath(entry.path, model.selectedPath ?? ''))
-  elements.selectedFile.textContent = file?.name ?? ''
   elements.saveStatus.className = 'save-status'
   elements.saveStatus.innerHTML = ''
   elements.saveStatus.removeAttribute('title')

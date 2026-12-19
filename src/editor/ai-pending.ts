@@ -257,7 +257,7 @@ class AiPendingWidget extends WidgetType {
   }
 }
 
-/** Briefly mark the lines a fill just added. */
+/** Briefly mark the lines a fill or a filled JavaDoc just added. */
 const markAiInsertion = StateEffect.define<{ from: number; to: number }>({
   map: (value, mapping) => ({ from: mapping.mapPos(value.from, 1), to: mapping.mapPos(value.to, -1) }),
 })

@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { history, undo } from '@codemirror/commands'
 import { java } from '@codemirror/lang-java'
-import { EditorState } from '@codemirror/state'
+import { EditorState, StateEffect } from '@codemirror/state'
 
 import {
   planJavaMethodRename,
   renameJavaMethod,
 } from '../../../src/editor'
-import { canRenameJavaSymbol } from '../../../src/editor/rename'
+import {
+  canRenameJavaSymbol,
+  finishJavaRename,
+  isJavaRenameActive,
+  javaRenameExtension,
+  renameJavaSymbol,
+} from '../../../src/editor/rename'
 import { javaState, mutableEditorView } from './helpers'
 
 describe('Java method rename', () => {
@@ -464,5 +470,56 @@ describe('rename availability', () => {
       extensions: [java()],
     })
     expect(canRenameJavaSymbol(state)).toBe(expected)
+  })
+})
+
+describe('rename session', () => {
+  const source = `class Solution {
+    int[] fill(int y1, int j) {
+        return new int[] { y1, j };
+    }
+}`
+
+  function startRename(): ReturnType<typeof mutableEditorView> {
+    const state = javaState(source, true).update({
+      effects: StateEffect.appendConfig.of(javaRenameExtension),
+      selection: { anchor: source.indexOf('int j') + 'int j'.length },
+    }).state
+    const harness = mutableEditorView(state)
+    expect(renameJavaSymbol(harness.view)).toBe(true)
+    return harness
+  }
+
+  it('stays active while the new name is typed into every linked name', () => {
+    const harness = startRename()
+    expect(isJavaRenameActive(harness.state())).toBe(true)
+
+    harness.view.dispatch(harness.state().replaceSelection('x'))
+    harness.view.dispatch(harness.state().replaceSelection('1'))
+
+    expect(harness.state().doc.toString()).toContain('int x1) {')
+    expect(harness.state().doc.toString()).toContain('{ y1, x1 }')
+    expect(isJavaRenameActive(harness.state())).toBe(true)
+  })
+
+  it('accepts the new name and leaves one cursor', () => {
+    const harness = startRename()
+    harness.view.dispatch(harness.state().replaceSelection('x1'))
+
+    expect(finishJavaRename(harness.view)).toBe(true)
+
+    const renamed = harness.state().doc.toString()
+    expect(renamed).toBe(source.replace('int j)', 'int x1)').replace('y1, j', 'y1, x1'))
+    expect(harness.state().selection.ranges).toHaveLength(1)
+    expect(harness.state().selection.main.head).toBe(renamed.indexOf('int x1') + 'int x1'.length)
+    expect(isJavaRenameActive(harness.state())).toBe(false)
+    expect(finishJavaRename(harness.view)).toBe(false)
+  })
+
+  it('ends when a cursor leaves the linked names', () => {
+    const harness = startRename()
+    harness.view.dispatch({ selection: { anchor: 0 } })
+
+    expect(isJavaRenameActive(harness.state())).toBe(false)
   })
 })

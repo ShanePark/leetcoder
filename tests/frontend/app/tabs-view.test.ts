@@ -283,6 +283,23 @@ describe('FileTabsView', () => {
     expect(buttons[1].focused).toBe(true)
   })
 
+  it('hides the tab row exactly while no file is open', () => {
+    installFakeDocument()
+    const list = new FakeElement('nav')
+    const strip = new FakeElement('div')
+    strip.classList.add('is-empty')
+    const view = new FileTabsView(list as unknown as HTMLElement, {
+      onOpenTab: vi.fn(),
+      onCloseTab: vi.fn(),
+    }, strip as unknown as HTMLElement)
+
+    view.render(tabsModel())
+    expect(strip.classList.contains('is-empty')).toBe(false)
+
+    view.render(tabsModel({ openTabs: [], activeTabId: null }))
+    expect(strip.classList.contains('is-empty')).toBe(true)
+  })
+
   it('splits a problem file label into its number, name, and kept ending', () => {
     installFakeDocument()
     const list = new FakeElement('nav')
@@ -472,21 +489,14 @@ describe('FileTabsView', () => {
 })
 
 describe('renderFileHeading', () => {
-  it('renders the selected filename, save state, and source snapshot', () => {
+  it('renders the save state and source snapshot', () => {
     installFakeDocument()
-    const selectedFile = new FakeElement('span')
     const saveStatus = new FakeElement('span')
     const editorHost = new FakeElement('div')
-    const elements = { selectedFile, saveStatus, editorHost }
-    const files = [{
-      path: 'src/main/java/easy/Q1TwoSum.java',
-      name: 'Q1TwoSum.java',
-      packageSegment: 'easy' as const,
-    }]
+    const elements = { saveStatus, editorHost }
 
     renderFileHeading(elements, {
-      files,
-      selectedPath: files[0].path,
+      selectedPath: 'src/main/java/easy/Q1TwoSum.java',
       savedSource: 'class Q1TwoSum {}',
       saveError: null,
       saveWriteInFlight: false,
@@ -496,7 +506,6 @@ describe('renderFileHeading', () => {
       saveShortcutLabel: 'Alt+S',
     })
 
-    expect(selectedFile.textContent).toBe('Q1TwoSum.java')
     expect(saveStatus.classList.contains('is-unsaved')).toBe(true)
     expect(saveStatus.querySelector('.save-dot')).not.toBeNull()
     expect(saveStatus.textContent).toContain('Unsaved')
@@ -507,12 +516,10 @@ describe('renderFileHeading', () => {
   it('keeps error and saving statuses ahead of the generic dirty state', () => {
     installFakeDocument()
     const elements = {
-      selectedFile: new FakeElement('span'),
       saveStatus: new FakeElement('span'),
       editorHost: new FakeElement('div'),
     }
     const base = {
-      files: [],
       selectedPath: 'Q1.java',
       savedSource: '',
       dirty: true,
@@ -531,15 +538,13 @@ describe('renderFileHeading', () => {
     expect(elements.saveStatus.textContent).toBe('Saving…')
   })
 
-  it('clears the heading when no file is selected while retaining the source snapshot', () => {
+  it('clears the save state when no file is selected while retaining the source snapshot', () => {
     installFakeDocument()
     const elements = {
-      selectedFile: new FakeElement('span'),
       saveStatus: new FakeElement('span'),
       editorHost: new FakeElement('div'),
     }
     renderFileHeading(elements, {
-      files: [],
       selectedPath: null,
       savedSource: 'empty',
       saveError: null,
@@ -550,7 +555,6 @@ describe('renderFileHeading', () => {
       saveShortcutLabel: 'Alt+S',
     })
 
-    expect(elements.selectedFile.textContent).toBe('')
     expect(elements.saveStatus.textContent).toBe('')
     expect(elements.editorHost.dataset.savedSource).toBe('empty')
   })

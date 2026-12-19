@@ -375,9 +375,9 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* The AI buttons sit together at the end of the editor toolbar. */
-.code-toolbar {
-  container: code-toolbar / inline-size;
+/* The save status and AI buttons sit together at the end of the file tabs. */
+.file-tabs-shell {
+  container: file-tabs-shell / inline-size;
 }
 
 .code-toolbar-actions {
@@ -385,11 +385,12 @@
   flex: none;
   align-items: center;
   gap: 6px;
+  padding: 0 12px 0 4px;
 }
 
-/* A narrow editor keeps the file name readable: the AI actions drop their
+/* A narrow editor keeps room for the tabs: the AI actions drop their
    captions and become icon-only; their aria-label and title still name them. */
-@container code-toolbar (max-width: 440px) {
+@container file-tabs-shell (max-width: 440px) {
   .ai-action-button {
     width: 24px;
     padding: 0;

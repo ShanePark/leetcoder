@@ -121,15 +121,10 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
 
         <section class="editor-column" aria-label="Code editor">
           <section class="code-card">
-            <div class="file-tabs-shell">
+            <div class="file-tabs-shell is-empty">
               <nav id="file-tabs" class="file-tabs" role="tablist" aria-label="Open files"></nav>
-            </div>
-            <div class="code-toolbar">
-              <div class="file-heading">
-                <span id="selected-file" class="selected-file"></span>
-                <span id="save-status" class="save-status" aria-live="polite"></span>
-              </div>
               <div class="code-toolbar-actions">
+                <span id="save-status" class="save-status" aria-live="polite"></span>
                 <button id="ai-review-code" class="ai-action-button" type="button" aria-label="Review code with AI" title="Review code with AI" aria-busy="false" hidden disabled></button>
                 <button id="ai-generate-tests" class="ai-action-button" type="button" aria-label="Generate tests with AI" aria-busy="false" hidden disabled></button>
               </div>

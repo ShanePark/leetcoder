@@ -1,3 +1,6 @@
+import type { EditorView } from '@codemirror/view'
+import type { ClipboardBridge } from '../../clipboard'
+import { aiInsertionEffect } from '../ai-pending'
 import {
   isInsideCommentOrString,
   lineAt,
@@ -79,8 +82,27 @@ function existingJavaDocCursor(source: string, classLine: SourceLine): number | 
   return null
 }
 
-/** Plan the JavaDoc edit for a cursor on a Java class declaration line. */
-export function planJavaDocInsertion(source: string, position: number): JavaDocInsertion | null {
+/**
+ * The lines of a copied submission result such as `Runtime`, `5ms`,
+ * `Beats68.50%`, or null for any other clipboard text.
+ */
+export function javaDocResultLines(text: string): string[] | null {
+  const lines = text.split(/\r\n?|\n/).map((line) => line.trim()).filter(Boolean)
+  return lines.length > 1 && lines[0] === 'Runtime' && !lines.some((line) => line.includes('*/'))
+    ? lines
+    : null
+}
+
+/**
+ * Plan the JavaDoc edit for a cursor on a Java class declaration line. Body
+ * lines fill a new JavaDoc and leave the cursor where it was; without them
+ * the cursor goes to the empty body line.
+ */
+export function planJavaDocInsertion(
+  source: string,
+  position: number,
+  body: readonly string[] = [],
+): JavaDocInsertion | null {
   const classLine = lineAt(source, position)
   if (isInsideCommentOrString(source, classLine.from) || !JAVA_CLASS_DECLARATION.test(classLine.text)) {
     return null
@@ -93,6 +115,11 @@ export function planJavaDocInsertion(source: string, position: number): JavaDocI
 
   const indent = /^[ \t]*/.exec(classLine.text)?.[0] ?? ''
   const lineBreak = lineBreakFor(source, classLine)
+  if (body.length) {
+    const insert = [`${indent}/**`, ...body.map((line) => `${indent} * ${line}`), `${indent} */`, '']
+      .join(lineBreak)
+    return { from: classLine.from, insert, cursor: position + insert.length }
+  }
   const lines = [
     `${indent}/**`,
     `${indent} * `,
@@ -101,6 +128,49 @@ export function planJavaDocInsertion(source: string, position: number): JavaDocI
   const insert = `${lines.join(lineBreak)}${lineBreak}`
   const cursor = classLine.from + lines[0].length + lineBreak.length + lines[1].length
   return { from: classLine.from, insert, cursor }
+}
+
+/**
+ * Insert or enter the JavaDoc of the class declared on the cursor line. A
+ * copied submission result on the clipboard becomes the body of a new one,
+ * briefly highlighted because it arrives without being typed.
+ */
+export function insertClassJavaDoc(view: EditorView, clipboard: Pick<ClipboardBridge, 'readText'>): boolean {
+  const { state } = view
+  const selection = state.selection.main
+  if (!selection.empty) {
+    return false
+  }
+  const source = state.doc.toString()
+  const edit = planJavaDocInsertion(source, selection.head)
+  if (!edit) {
+    return false
+  }
+  const apply = (planned: JavaDocInsertion, highlight = false): void => {
+    view.dispatch({
+      ...(planned.insert ? { changes: { from: planned.from, insert: planned.insert } } : {}),
+      selection: { anchor: planned.cursor },
+      ...(highlight ? { effects: aiInsertionEffect(planned.from, planned.from + planned.insert.length) } : {}),
+    })
+  }
+  if (!edit.insert) {
+    apply(edit)
+    return true
+  }
+  void clipboard.readText().catch(() => '').then((text) => {
+    // Drop the edit if the user typed or moved while the clipboard was read.
+    if (view.state.doc !== state.doc || !view.state.selection.eq(state.selection)) {
+      return
+    }
+    const result = javaDocResultLines(text)
+    const filled = result && planJavaDocInsertion(source, selection.head, result)
+    if (filled) {
+      apply(filled, true)
+    } else {
+      apply(edit)
+    }
+  })
+  return true
 }
 
 function isJavaDocBodyAt(source: string, position: number): { prefix: string } | null {

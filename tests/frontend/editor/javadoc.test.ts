@@ -8,7 +8,9 @@ import {
   isLineDuplicateAltShortcut,
   planJavaDocInsertion,
 } from '../../../src/editor'
-import { applyDeleteLine, applyUndo } from './helpers'
+import { aiPendingExtension, readAiInsertedLines } from '../../../src/editor/ai-pending'
+import { insertClassJavaDoc, javaDocResultLines } from '../../../src/editor/editing'
+import { applyDeleteLine, applyUndo, mutableEditorView } from './helpers'
 
 describe('JavaDoc editor helpers', () => {
   it('plans an indented JavaDoc above a class and places the cursor after the body prefix', () => {
@@ -232,5 +234,85 @@ describe('JavaDoc editor helpers', () => {
     const javaDoc = '/**\n * text\n */\nclass Solution {}'
     const position = javaDoc.indexOf('text') + 4
     expect(formatJavaDocClipboard('single line', javaDoc, position)).toBe('single line')
+  })
+})
+
+describe('JavaDoc submission results', () => {
+  const source = 'package demo;\n\npublic class Q1992FindAllGroupsOfFarmland2 {\n}'
+  const classPosition = source.indexOf('Q1992')
+  const resultJavaDoc = '/**\n * Runtime\n * 5ms\n * Beats68.50%\n */\n'
+
+  function harness(position = classPosition, doc = source): ReturnType<typeof mutableEditorView> {
+    return mutableEditorView(EditorState.create({ doc, selection: { anchor: position }, extensions: aiPendingExtension }))
+  }
+
+  it('reads copied runtime lines and ignores other clipboard text', () => {
+    expect(javaDocResultLines('Runtime\n5ms\nBeats68.50%')).toEqual(['Runtime', '5ms', 'Beats68.50%'])
+    expect(javaDocResultLines('  Runtime\r\n\r\n\t5ms\r\nBeats68.50%\n')).toEqual(['Runtime', '5ms', 'Beats68.50%'])
+    expect(javaDocResultLines('Runtime')).toBeNull()
+    expect(javaDocResultLines('int answer = 5;\nRuntime')).toBeNull()
+    expect(javaDocResultLines('Runtime\n5ms */')).toBeNull()
+  })
+
+  it('plans a filled JavaDoc and keeps the cursor on the class line', () => {
+    const source = '    class Solution {\r\n}'
+    const edit = planJavaDocInsertion(source, source.indexOf('Solution'), ['Runtime', '5ms'])
+
+    expect(edit).toEqual({
+      from: 0,
+      insert: '    /**\r\n     * Runtime\r\n     * 5ms\r\n     */\r\n',
+      cursor: source.indexOf('Solution') + edit!.insert.length,
+    })
+  })
+
+  it('inserts a copied runtime result above the class', async () => {
+    const editor = harness()
+
+    expect(insertClassJavaDoc(editor.view, { readText: async () => 'Runtime\n5ms\nBeats68.50%' })).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve))
+
+    expect(editor.state().doc.toString()).toBe(source.replace('public class', `${resultJavaDoc}public class`))
+    expect(editor.state().selection.main.head).toBe(classPosition + resultJavaDoc.length)
+    expect(readAiInsertedLines(editor.state())).toEqual([3, 4, 5, 6, 7])
+  })
+
+  it('inserts an empty JavaDoc when the clipboard has no result or cannot be read', async () => {
+    for (const readText of [async () => 'something else', async () => { throw new Error('denied') }]) {
+      const editor = harness()
+
+      insertClassJavaDoc(editor.view, { readText })
+      await new Promise((resolve) => setTimeout(resolve))
+
+      expect(editor.state().doc.toString()).toBe(source.replace('public class', '/**\n * \n */\npublic class'))
+      expect(readAiInsertedLines(editor.state())).toEqual([])
+    }
+  })
+
+  it('enters an existing JavaDoc without reading the clipboard', () => {
+    const doc = '/**\n * Notes\n */\nclass Solution {\n}'
+    const editor = harness(doc.indexOf('Solution'), doc)
+    let reads = 0
+
+    insertClassJavaDoc(editor.view, { readText: async () => { reads += 1; return 'Runtime\n5ms' } })
+
+    expect(reads).toBe(0)
+    expect(editor.state().doc.toString()).toBe(doc)
+    expect(editor.state().selection.main.head).toBe(doc.indexOf('Notes'))
+  })
+
+  it('drops the insertion when the editor changed while the clipboard was read', async () => {
+    const editor = harness()
+
+    insertClassJavaDoc(editor.view, { readText: async () => 'Runtime\n5ms' })
+    editor.view.dispatch({ selection: { anchor: 0 } })
+    await new Promise((resolve) => setTimeout(resolve))
+
+    expect(editor.state().doc.toString()).toBe(source)
+  })
+
+  it('leaves the key alone off a class declaration line', () => {
+    const editor = harness(0)
+
+    expect(insertClassJavaDoc(editor.view, { readText: async () => 'Runtime\n5ms' })).toBe(false)
   })
 })

@@ -1,7 +1,14 @@
 import { java } from '@codemirror/lang-java'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
-import { EditorSelection, EditorState, type SelectionRange } from '@codemirror/state'
-import type { EditorView } from '@codemirror/view'
+import {
+  EditorSelection,
+  EditorState,
+  Prec,
+  StateEffect,
+  StateField,
+  type SelectionRange,
+} from '@codemirror/state'
+import { keymap, type EditorView } from '@codemirror/view'
 import {
   JAVA_TYPE_BODIES,
   javaReceiverTypes,
@@ -579,6 +586,7 @@ export function renameJavaMethod(
   )))
   view.dispatch({
     selection: EditorSelection.create(ranges, mainIndex),
+    effects: setJavaRenameSession.of(result.ranges),
     scrollIntoView: true,
     userEvent: 'select.renameMethod',
   })
@@ -617,8 +625,55 @@ export function renameJavaSymbol(view: EditorView, onError?: (message: string) =
     )), Math.max(0, result.ranges.findIndex((range) => (
       range.from <= position && position <= range.to
     )))),
+    effects: setJavaRenameSession.of(result.ranges),
     scrollIntoView: true,
     userEvent: 'select.renameVariable',
   })
   return true
 }
+
+const setJavaRenameSession = StateEffect.define<readonly JavaMethodRenameRange[] | null>()
+
+/**
+ * The linked name ranges of an active rename. They grow with text typed at
+ * either edge, and the session ends once a cursor leaves them.
+ */
+const javaRenameSession = StateField.define<readonly JavaMethodRenameRange[] | null>({
+  create: () => null,
+  update(ranges, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setJavaRenameSession)) return effect.value
+    }
+    if (!ranges) return null
+    const mapped = tr.docChanged
+      ? ranges.map(({ from, to }) => ({ from: tr.changes.mapPos(from, -1), to: tr.changes.mapPos(to, 1) }))
+      : ranges
+    const selection = tr.newSelection.ranges
+    return selection.length === mapped.length
+      && selection.every((range, index) => range.from >= mapped[index].from && range.to <= mapped[index].to)
+      ? mapped
+      : null
+  },
+})
+
+/** Whether linked rename selections are being edited. */
+export function isJavaRenameActive(state: EditorState): boolean {
+  return Boolean(state.field(javaRenameSession, false))
+}
+
+/** Accept the typed name and leave a single cursor where the rename started. */
+export function finishJavaRename(view: EditorView): boolean {
+  if (!isJavaRenameActive(view.state)) return false
+  view.dispatch({
+    selection: EditorSelection.cursor(view.state.selection.main.head),
+    effects: setJavaRenameSession.of(null),
+    userEvent: 'select',
+  })
+  return true
+}
+
+/** Track rename sessions; Enter accepts the new name instead of splitting every name. */
+export const javaRenameExtension = [
+  javaRenameSession,
+  Prec.highest(keymap.of([{ key: 'Enter', run: finishJavaRename }])),
+]
