@@ -1,14 +1,22 @@
 import { java } from '../../../src/java-language'
-import { indentUnit } from '@codemirror/language'
+import { history, undoDepth } from '@codemirror/commands'
+import { ensureSyntaxTree, foldEffect, foldedRanges, indentUnit } from '@codemirror/language'
 import { EditorSelection, EditorState } from '@codemirror/state'
-import { describe, expect, it } from 'vitest'
 import { cutSelectionOrLine } from '../../../src/editor/editing'
+import { describe, expect, it, vi } from 'vitest'
+import { javaFolding } from '../../../src/editor/import-folding'
 import {
   copySelectedText,
   reformatJavaDocument,
   selectedLineBlocks,
 } from '../../../src/editor'
-import { mutableEditorView, runEditorCommand, javaState } from './helpers'
+import { applyUndo, mutableEditorView, runEditorCommand, javaState } from './helpers'
+import { inMethod, markedSource, markedState } from './marked'
+
+vi.mock('@codemirror/language', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@codemirror/language')>()
+  return { ...original, ensureSyntaxTree: vi.fn(original.ensureSyntaxTree) }
+})
 
 describe('line block selection', () => {
   it('covers the cursor line including its line break', () => {
@@ -49,8 +57,6 @@ describe('reformat command', () => {
       '',
       'import java.util.List;',
       'import java.util.ArrayList;',
-      '',
-      '',
       '',
       'class Q1 {',
       'int size() {   ',
@@ -186,6 +192,61 @@ describe('reformat command', () => {
     const line = formatted.doc.lineAt(head)
     expect(line.text).toBe('        return 1;')
     expect(head - line.from).toBe(11)
+  })
+
+  it('keeps every cursor position on the same code', () => {
+    const source = 'package a;\n\nclass A {\n  void f(){\n    int x=foo( 1,2 );\n      if(a){b();}\n\n\n  }\n}  \n\n\n'
+    const code = (text: string): string => text.replace(/\s+/g, '')
+    for (let anchor = 0; anchor <= source.length; anchor += 1) {
+      const state = indentedJavaState(source).update({ selection: { anchor } }).state
+      const { doc, selection } = runEditorCommand(state, reformatJavaDocument)
+      expect(code(doc.sliceString(0, selection.main.head))).toBe(code(source.slice(0, anchor)))
+    }
+  })
+
+  it('formats only the selected lines and leaves the imports alone', () => {
+    const source = 'import java.util.List;\n\nclass A {\n  int a=1;\n  int b=2;\n  int c=3;\n}\n'
+    const anchor = source.indexOf('b=')
+    // The selection reaches the start of the next line without including it.
+    const state = indentedJavaState(source).update({ selection: { anchor, head: source.indexOf('  int c') } }).state
+    const formatted = runEditorCommand(state, reformatJavaDocument)
+    expect(formatted.doc.toString()).toBe(source.replace('  int b=2;', '    int b = 2;'))
+    expect(formatted.selection.main.empty).toBe(false)
+  })
+
+  it('is one undo step apart from the typing around it', () => {
+    const source = 'import java.util.List;\n\nclass A {\n  int a=1;\n}\n'
+    const type = (state: EditorState): EditorState => state.update({
+      changes: { from: state.doc.length, insert: '//' }, userEvent: 'input.type',
+    }).state
+    const typed = type(EditorState.create({ doc: source, extensions: [java(), history()] }))
+    const after = type(runEditorCommand(typed, reformatJavaDocument))
+    expect(undoDepth(after)).toBe(3)
+    expect(applyUndo(applyUndo(after).state).state.doc.toString()).toBe(typed.doc.toString())
+  })
+
+  it('changes nothing without a complete syntax tree', () => {
+    const state = indentedJavaState('import java.util.List;\nclass A {\nint a=1;\n}\n')
+    vi.mocked(ensureSyntaxTree).mockReturnValueOnce(null)
+    const onError = vi.fn()
+    expect(runEditorCommand(state, (view) => reformatJavaDocument(view, onError))).toBe(state)
+    expect(onError).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a folded import block folded until one import is left', () => {
+    const source = 'import java.util.Set;\nimport java.util.Map;\nimport java.util.List;\n\nclass A {\n    Map<Integer, Set<Integer>> a;\n}\n'
+    const folds = (state: EditorState): string[] => {
+      const texts: string[] = []
+      foldedRanges(state).between(0, state.doc.length, (from, to) => { texts.push(state.doc.sliceString(from, to)) })
+      return texts
+    }
+    const fold = foldEffect.of({ from: 0, to: source.indexOf('\n\nclass') })
+    const formatFolded = (doc: string): string[] => folds(runEditorCommand(
+      EditorState.create({ doc, extensions: [java(), javaFolding] }).update({ effects: fold }).state,
+      reformatJavaDocument,
+    ))
+    expect(formatFolded(source)).toEqual(['import java.util.Map;\nimport java.util.Set;'])
+    expect(formatFolded(source.replace('Set<Integer>', 'Integer'))).toEqual([])
   })
 })
 

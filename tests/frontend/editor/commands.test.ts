@@ -17,6 +17,7 @@ import {
 } from '../../../src/editor'
 import { runEditorCommand, javaState } from './helpers'
 import { reformatJavaDocument } from '../../../src/editor/editing/commands'
+import { javaIndentation } from '../../../src/editor/java-indent'
 
 describe('reformat incomplete Java blocks', () => {
   const formatState = (source: string): EditorState => EditorState.create({
@@ -54,6 +55,7 @@ describe('reformat incomplete Java blocks', () => {
       `            ${statement}`,
       '        }',
       '    }',
+      '',
       '    int next() {',
       '        return 1;',
       '    }',
@@ -101,10 +103,11 @@ describe('reformat incomplete Java blocks', () => {
     const source = [
       'class S {',
       '    int[] values = {',
-      '        1, 2',
+      '            1, 2',
       '    };',
+      '',
       '    void test(',
-      '        int value) {',
+      '            int value) {',
       '        switch (value) {',
       '            case 1:',
       '                run(() -> {',
@@ -843,7 +846,7 @@ describe('Move to line end', () => {
     const state = EditorState.create({
       doc: source,
       selection: { anchor: blank },
-      extensions: [java(), indentUnit.of('    '), EditorState.tabSize.of(4)],
+      extensions: [java(), javaIndentation, indentUnit.of('    '), EditorState.tabSize.of(4)],
     })
     const moved = runEditorCommand(state, moveToJavaLineEnd)
     expect(moved.doc.toString()).toBe('class S {\n    void f() {\n        \n    }\n}')

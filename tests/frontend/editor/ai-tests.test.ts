@@ -412,12 +412,13 @@ describe('applying AI tests', () => {
       expect(result.ok).toBe(true)
       const filled = editor.getValue()
       expect(filled).toContain([
+        'import io.github.shanepark.Ps;',
         'import io.github.shanepark.leetcode.ListNode;',
         'import io.github.shanepark.leetcode.TreeNode;',
-        'import io.github.shanepark.Ps;',
+        'import org.junit.jupiter.api.Test;',
+        '',
         'import java.util.ArrayList;',
         'import java.util.List;',
-        'import org.junit.jupiter.api.Test;',
       ].join('\n'))
       expect(filled).toContain('    public void test() {\n        ListNode head = ListNode.of(1, 2, 3);\n')
       expect(filled).not.toContain('assertThat()\n')

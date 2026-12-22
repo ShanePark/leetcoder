@@ -64,6 +64,9 @@ export function maskJavaCommentsAndLiterals(source: string): string {
           index += 1
           break
         }
+        // A literal cannot span lines, so a quote that is still missing its
+        // partner must not turn the rest of the file inside out.
+        if (source[index] === '\n' || source[index] === '\r') break
         index += 1
       }
       maskedRanges.push({ from, to: index, literal: true })

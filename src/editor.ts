@@ -69,20 +69,16 @@ import {
   shortcutLabel,
   type WorkspaceShortcutId,
 } from './shortcuts'
-import { importBlockRange } from './java-format'
-import {
-  javaAutoImports,
-  javaFolding,
-  javaImportFolding,
-  javaImportPruning,
-} from './editor/auto-import'
 import {
   handleJavaIdentifierCallInput,
   handleJavaIdentifierCallKey,
 } from './editor/method-call-input'
+import { javaAutoImports, javaImportPruning } from './editor/auto-import'
+import { foldableImportBlock, javaFolding, javaImportFolding } from './editor/import-folding'
 import { leetcoderHighlight, leetcoderTheme } from './editor/theme'
 import { javaBracketMatching } from './editor/bracket-matching'
 import { insertSingleCompletion, startCompletionOrInsertSingle } from './editor/single-completion'
+import { javaIndentation } from './editor/java-indent'
 import {
   findBareJavaTest,
   findJavaTestMethodAt,
@@ -624,6 +620,7 @@ export class JavaEditor {
       ? createJavaMemberCompletionSource(callbacks.requestJavaTypeMembers)
       : javaCompletions
     const showIntentions = (view: EditorView): boolean => showJavaIntentions(view)
+    const reformat = (view: EditorView): boolean => reformatJavaDocument(view, callbacks.onRefactorError)
     const showShortcuts = (): boolean => {
       callbacks.onShowShortcuts?.()
       return true
@@ -729,8 +726,8 @@ export class JavaEditor {
       ] as Array<[(event: JavaDocAltShortcutEvent) => boolean, (view: EditorView) => boolean]> : []),
       [isProjectSearchAltShortcut, searchProject],
       [isParameterInfoAltShortcut, parameterInfo.show],
-      [isReformatShortcut, reformatJavaDocument],
       [isIntroduceVariableShortcut, introduceJavaVariable],
+      [isReformatShortcut, reformat],
       [isExtractMethodShortcut, extractMethod],
       [isInlineFieldShortcut, inlineField],
       // The other workspace chords (Cmd+1/2/4/9/K on macOS) are not in the
@@ -825,6 +822,7 @@ export class JavaEditor {
         closeBrackets(),
         javaBracketMatching(),
         indentUnit.of('    '),
+        javaIndentation,
         EditorState.tabSize.of(4),
         EditorState.allowMultipleSelections.of(true),
         // The platform default adds a cursor on Ctrl/Cmd+click, which is the
@@ -891,7 +889,7 @@ export class JavaEditor {
           ...commandBindings(findShortcuts, openFind).map((binding) => ({ ...binding, scope: 'editor search-panel' })),
           ...commandBindings(projectSearchShortcuts, searchProject),
           ...commandBindings(fileSearchShortcuts, focusFileSearch),
-          ...commandBindings(reformatShortcuts, reformatJavaDocument),
+          ...commandBindings(reformatShortcuts, reformat),
         ])),
         EditorView.domEventHandlers({ paste: handleJavaStringPaste }),
         EditorView.clipboardInputFilter.of((text, state) => state.selection.ranges.length === 1
@@ -1134,11 +1132,8 @@ export class JavaEditor {
 
   /** Collapse the leading import block, the way an IDE opens a file. */
   foldImports(): void {
-    const block = importBlockRange(this.getValue())
-    if (!block || block.count < 2 || block.to <= block.from) {
-      return
-    }
-    this.view.dispatch({ effects: foldEffect.of({ from: block.from, to: block.to }) })
+    const block = foldableImportBlock(this.getValue())
+    if (block) this.view.dispatch({ effects: foldEffect.of(block) })
   }
 
   focus(): void {

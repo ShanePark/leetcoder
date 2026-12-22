@@ -1,10 +1,12 @@
 import { acceptCompletion, nextSnippetField } from '@codemirror/autocomplete'
-import { getIndentation, indentRange, indentString, syntaxTree } from '@codemirror/language'
 import { countColumn, EditorSelection, type ChangeSpec, type SelectionRange } from '@codemirror/state'
+import { copyLineDown, isolateHistory, toggleComment } from '@codemirror/commands'
+import { ensureSyntaxTree, getIndentation, indentString } from '@codemirror/language'
 import type { EditorView } from '@codemirror/view'
 import { expandJavaPrintTemplate, expandJavaTestTemplate } from '../../completions'
-import { formatJavaSource } from '../../java-format'
+import { javaFormatEdits } from '../../java-format'
 import { diffLines } from '../../line-diff'
+import { importFoldEffects } from '../import-folding'
 
 /** Compute one CodeMirror change for replacing the differing source suffix. */
 export function minimalDocumentChange(before: string, after: string) {
@@ -52,64 +54,35 @@ export function lineDocumentChanges(before: string, after: string) {
   return changes
 }
 
-/** Reformat the whole document and then re-indent through Java language support. */
-export function reformatJavaDocument(view: EditorView): boolean {
-  const source = view.state.doc.toString()
-  const formatted = formatJavaSource(source)
-  if (formatted !== source) {
-    view.dispatch({ changes: lineDocumentChanges(source, formatted), userEvent: 'format' })
+/** Time to finish parsing the document for a reformat, in milliseconds. */
+const REFORMAT_PARSE_BUDGET = 1000
+
+/**
+ * Reformat the selected lines, or the whole document and its imports. Without
+ * a complete syntax tree nothing changes.
+ */
+export function reformatJavaDocument(view: EditorView, onError?: (message: string) => void): boolean {
+  const { state } = view
+  const tree = ensureSyntaxTree(state, state.doc.length, REFORMAT_PARSE_BUDGET)
+  if (!tree) {
+    onError?.('Could not parse the Java source safely.')
+    return true
   }
-  const indentation = indentRange(view.state, 0, view.state.doc.length)
-  if (!indentation.empty) {
-    view.dispatch({ changes: indentation, userEvent: 'format' })
-  }
-  const state = view.state
-  const tree = syntaxTree(state)
-  const closingBraces = []
-  for (let number = 1; number <= state.doc.lines; number += 1) {
-    const line = state.doc.line(number)
-    const match = /^([\t ]*)}/.exec(line.text)
-    if (!match) continue
-    const end = line.from + match[0].length
-    // An unfinished statement can own the whitespace before `}` in the
-    // recovered tree. Query inside the closing token to use its block instead.
-    const closing = tree.resolveInner(end, -1)
-    if (closing.name !== '}' || closing.parent?.name !== 'Block') continue
-    const previous = closing.prevSibling?.cursor()
-    if (!previous) continue
-    let unfinished = false
-    previous.iterate((node) => {
-      if (node.type.isError) unfinished = true
-      return !unfinished
-    })
-    if (!unfinished) continue
-    const indent = getIndentation(state, end)
-    if (indent === null) continue
-    const insert = indentString(state, indent)
-    if (insert !== match[1]) {
-      closingBraces.push({ from: line.from, to: end - 1, insert })
-    }
-  }
-  if (closingBraces.length > 0) {
-    view.dispatch({ changes: closingBraces, userEvent: 'format' })
-  }
-  // Blank lines lose their whitespace above; keep the cursor's own blank line
-  // at its block indentation so typing continues where the code belongs.
-  const cursor = view.state.selection.main
-  const cursorLine = view.state.doc.lineAt(cursor.head)
-  if (cursor.empty && cursorLine.text.trim() === '') {
-    const indent = getIndentation(view.state, cursorLine.from)
-    const insert = indent === null ? null : indentString(view.state, indent)
-    if (insert !== null && insert !== cursorLine.text) {
-      const changes = view.state.changes({ from: cursorLine.from, to: cursorLine.to, insert })
-      view.dispatch({
-        changes,
-        selection: view.state.selection.map(changes)
-          .replaceRange(EditorSelection.cursor(cursorLine.from + insert.length)),
-        userEvent: 'format',
-      })
-    }
-  }
+
+  const { from, to, head, empty } = state.selection.main
+  // A selection that ends at the start of a line does not include that line.
+  const lastSelected = to > from && to === state.doc.lineAt(to).from ? to - 1 : to
+  const edits = javaFormatEdits(state.doc.toString(), tree, empty
+    ? { cursor: head }
+    : { range: { from: state.doc.lineAt(from).from, to: state.doc.lineAt(lastSelected).to } })
+  if (edits.length === 0) return true
+  const changes = state.changes(edits)
+  view.dispatch({
+    changes,
+    effects: importFoldEffects(state, changes, changes.apply(state.doc).toString()),
+    userEvent: 'format',
+    annotations: isolateHistory.of('full'),
+  })
   return true
 }
 
