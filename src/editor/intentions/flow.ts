@@ -1,5 +1,6 @@
+import { LOOPS } from '../../java-refactor/selection'
 import { directChild } from './analysis'
-import { insideParentheses, LOOP_NODES, loopParts, ifParts, parts, statementsIn } from './statements'
+import { insideParentheses, loopParts, ifParts, parts, statementsIn } from './statements'
 import type { JavaSyntaxNode } from './types'
 
 /** Code in these nodes runs on its own, so its jumps never leave it. */
@@ -22,7 +23,7 @@ export function hasJumpTo(source: string, target: JavaSyntaxNode, jump: 'BreakSt
       return label === null ? unlabeled : label === ownLabel
     }
     const inner = unlabeled && !(node !== target
-      && (LOOP_NODES.has(node.name) || (jump === 'BreakStatement' && node.name === 'SwitchStatement')))
+      && (LOOPS.has(node.name) || (jump === 'BreakStatement' && node.name === 'SwitchStatement')))
     return parts(node).some((child) => visit(child, inner))
   }
   return visit(target, target.name !== 'LabeledStatement')

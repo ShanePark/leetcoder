@@ -73,7 +73,8 @@ export function wantedType(context: JavaIntentionContext, node: JavaSyntaxNode):
 function assignedType({ source, model }: JavaIntentionContext, assignment: JavaSyntaxNode): JavaType | null {
   const value = valueType(model, assignment.lastChild)
   const operator = directChild(assignment, 'AssignOp')
-  if (!value || !operator || textOf(source, operator) === '=') return value
+  const isSum = assignment.lastChild!.name === 'BinaryExpression' && isNumeric(value)
+  if (!value || !operator || (textOf(source, operator) === '=' && !isSum)) return value
   const primitive = unboxed(value)
   return isNumeric(primitive) && ['byte', 'short', 'char'].includes(primitive.name) ? INT : primitive ?? value
 }

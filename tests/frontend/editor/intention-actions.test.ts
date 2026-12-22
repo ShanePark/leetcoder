@@ -128,6 +128,7 @@ describe('condition actions', () => {
       ['done = n > 1 |? true : false;', 'done = n > 1;'],
       ['done = n > 1 && done |? false : true;', 'done = n <= 1 || !done;'],
       ['done = done && (n > 1 || done|) == true;', 'done = done && (n > 1 || done);'],
+      ['done = done ? (n > 1 ? done : !done) =|= true : done;', 'done = done ? n > 1 ? done : !done : done;'],
     ] as const) expectResult('simplify-condition', before, after)
     expect(ids(method('done = |!done;'))).not.toContain('simplify-condition')
     expect(ids(method('done = n > 1 ? |true : done;'))).not.toContain('simplify-condition')
@@ -139,6 +140,16 @@ describe('condition actions', () => {
     expect(ids(method('done = n++ |> nums[n];'))).not.toContain('flip-comparison')
     // The grammar reads this as `(done == n) > 1`, Java does not.
     expect(ids(method('done = done |== n > 1;'))).not.toContain('flip-comparison')
+  })
+
+  it('does not flip a comparison whose sides change what the other one reads', () => {
+    const inClass = (condition: string) => ids(`class Solution {\n    int count;\n    int next() { return ++count; }\n    int set(int n) { count = n; return n; }\n    boolean solve(Queue<Integer> q, Queue<Integer> other, int[] nums) {\n        return ${condition};\n    }\n}`)
+    for (const condition of ['q.poll() |> q.poll()', 'q.poll() |> q.size()', 'count |< next()', 'set(1) |< set(2)', 'other.foo() |< bar()']) {
+      expect(inClass(condition), condition).not.toContain('flip-comparison')
+    }
+    for (const condition of ['q.poll() |> nums.length', 'q.peek() |> other.size()', 'next() |> nums[0]', 'Math.max(1, 2) |> count']) {
+      expect(inClass(condition), condition).toContain('flip-comparison')
+    }
   })
 
   it('stays out of the arguments of a call', () => {
@@ -185,6 +196,11 @@ describe('if actions', () => {
     expectResult('invert-if', early.replace('if', '|if'), nested)
     expectResult('invert-if', '|if (done) {\n    n = 1;\n}', 'if (!done) return;\nn = 1;', 'void solve(int n, boolean done)')
     expect(ids(method('|if (done) {\n    n = 1;\n}'))).not.toContain('invert-if')
+  })
+
+  it('keeps a comment at the end of the condition', () => {
+    expectResult('invert-if', '|if (done /* found */) return 1;\nreturn 2;', 'if (!done /* found */) return 2;\nreturn 1;')
+    expectResult('invert-if', '|if (done // found\n) return 1;\nreturn 2;', 'if (!done // found\n) return 2;\nreturn 1;')
   })
 
   it('swaps an early exit with the rest of the method', () => {

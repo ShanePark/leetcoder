@@ -90,6 +90,16 @@ function usedNames(source: string, loop: JavaSyntaxNode): Set<string> {
   return new Set(member ? descendants(member, (node) => node.name === 'Identifier' || node.name === 'Definition').map((node) => textOf(source, node)) : [])
 }
 
+/** Whether a variable that starts as an element stays the same as it, so that it can stand for every read of the element. */
+function holdsElement({ source, model }: JavaIntentionContext, body: JavaSyntaxNode, declarator: JavaSyntaxNode, type: string): boolean {
+  const definition = directChild(declarator, 'Definition')!
+  const variable = model.variableOf(definition)
+  return Boolean(variable?.type) && model.format(variable!.type!, definition.from) === type && !descendants(body, (node) => (
+    node.name === 'AssignmentExpression' || node.name === 'UpdateExpression'
+  )).some((change) => children(change).some((target) => target.name === 'Identifier'
+    && (change.name === 'UpdateExpression' || target.from === change.from) && textOf(source, target) === textOf(source, definition)))
+}
+
 /** `for (int i = 0; i < nums.length; i++)` over reads of `nums[i]` -> `for (int num : nums)`. */
 function toEnhanced(context: JavaIntentionContext, loop: JavaSyntaxNode, header: JavaSyntaxNode, body: JavaSyntaxNode): JavaIntention | null {
   const { source, model } = context
@@ -112,11 +122,11 @@ function toEnhanced(context: JavaIntentionContext, loop: JavaSyntaxNode, header:
   // `int num = nums[i];` at the start of the body already names the element.
   const [first] = statementsIn(body)
   const variable = body.name === 'Block' && first?.name === 'LocalVariableDeclaration' ? directChild(first, 'VariableDeclarator') : null
-  const isNamed = variable !== null && writtenType(first!) !== null && variable.lastChild!.from === reads[0]!.from
-    && variable.lastChild!.to === reads[0]!.to
   const element = sequence.kind === 'string' ? CHAR : model.iterableElement(sequence.type)
   if (!element) return null
   const type = model.format(element, loop.from)
+  const isNamed = variable !== null && writtenType(first!) !== null && variable.lastChild!.from === reads[0]!.from
+    && variable.lastChild!.to === reads[0]!.to && (reads.length === 1 || holdsElement(context, body, variable, type))
   const taken = usedNames(source, loop)
   // The new variable may take the name of the index, unless the body has another use for it, such as a field of a class in it.
   const isIndexGone = descendants(body, (node) => (node.name === 'Identifier' || node.name === 'Definition') && textOf(source, node) === index)
@@ -130,11 +140,12 @@ function toEnhanced(context: JavaIntentionContext, loop: JavaSyntaxNode, header:
   const change = { from: header.from + 1, to: header.to - 1, insert: `${declared}${name} : ${iterated}` }
   const rest: JavaIntentionChange[] = (isNamed ? reads.slice(1) : reads).map((read) => ({ from: read.from, to: read.to, insert: name }))
   if (isNamed) {
-    // The line goes with the statement when nothing else is on it.
+    // What follows on the line takes the place of the statement. Without it, the line goes too.
     const end = statementEnd(source, first!)
-    const before = /\n[ \t]*$/.exec(source.slice(0, first!.from))?.[0].length ?? 0
-    const isAlone = before > 0 && /^[ \t]*(?:\r?\n|$)/.test(source.slice(end))
-    rest.unshift({ from: first!.from - (isAlone ? before : 0), to: end, insert: '' })
+    const before = /\n?[ \t]*$/.exec(source.slice(0, first!.from))![0].length
+    const after = before > 0 ? /^[ \t]*/.exec(source.slice(end))![0].length : 0
+    const endsLine = /^(?:\r?\n|$)/.test(source.slice(end + after))
+    rest.unshift({ from: first!.from - (endsLine ? before : 0), to: end + after, insert: '' })
   }
   const range = (other: JavaIntentionChange, from = 0): EditedRange => ({ change: other, from, to: from + name.length })
   const primary = range(change, declared.length)
@@ -177,9 +188,10 @@ function toIndexed(context: JavaIntentionContext, loop: JavaSyntaxNode, header: 
   const moved = isBlock ? '' : movedText(source, body.from, body.to, inner)
   if (moved === null) return null
   const isInline = isBlock && !textOf(source, body).includes('\n')
+  const comment = source.slice(header.to, body.from).trim()
   const added = isBlock
     ? { from: body.from + 1, to: body.from + 1, insert: isInline ? ` ${read}${name}${close};` : `${lineBreak}${inner}${read}${name}${close};` }
-    : { from: header.to, to: statementEnd(source, body), insert: ` {${lineBreak}${inner}${read}${name}${close};${lineBreak}${inner}${moved}${lineBreak}${indent}}` }
+    : { from: header.to, to: statementEnd(source, body), insert: `${comment ? ` { ${comment}` : ' {'}${lineBreak}${inner}${read}${name}${close};${lineBreak}${inner}${moved}${lineBreak}${indent}}` }
   const places: EditedRange[] = [
     ...[4, start.length - name.length, change.insert.length - 2 - name.length].map((from) => ({ change, from, to: from + name.length })),
     { change: added, from: added.insert.indexOf(read) + read.length, to: added.insert.indexOf(read) + read.length + name.length },

@@ -224,6 +224,43 @@ describe('create variable', () => {
     expect(apply(solution('list.add(|x);'), 'Create local')).toContain('        int x = 0;\n        list.add(x);')
   })
 
+  it('declares a variable in front of the loop whose rounds pass it on', () => {
+    const loop = (body: string) => apply(solution(`for (int x : list) {\n    ${body}\n}`), 'Create local').replace(/^[^]*?\{\n[^]*?\{\n|\n    \}\n\}\n$/g, '').replace(/^ {8}/gm, '')
+    for (const [body, type, value] of [
+      ['|max = Math.max(max, x);', 'int', '0'],
+      ['|count++;', 'int', '0'],
+      ['|text += "a";', 'String', '""'],
+      ['if (|last == x) n++;\n    last = x;', 'int', '0'],
+      ['for (int y : list) if (|last == y) n++;\n    last = x;', 'int', '0'],
+    ] as const) {
+      const name = /\|(\w+)/.exec(body)![1]
+      expect(loop(body)).toBe(`${type} ${name} = ${value};\nfor (int x : list) {\n    ${body.replace('|', '')}\n}`)
+    }
+    expect(loop('for (int y : list) |sum += y;\n    n = sum;')).toBe('for (int x : list) {\n    int sum = 0;\n    for (int y : list) sum += y;\n    n = sum;\n}')
+    expect(loop('|half = x / 2;\n    n = half;')).toBe('for (int x : list) {\n    int half = x / 2;\n    n = half;\n}')
+    expect(loop('if (x > |limit) n++;')).toBe('for (int x : list) {\n    int limit = 0;\n    if (x > limit) n++;\n}')
+    expect(apply(solution('|x = x + 1;'), 'Create local')).toContain('        int x = 0;\n        x = x + 1;')
+  })
+
+  it('leaves the type to the user when no use tells it, after the actions that know more', () => {
+    for (const [use, name] of [['|map.put(1, 2);', 'map'], ['System.out.println(|sum);', 'sum'], ['|head.next = null;', 'head'], ['var x = |thing;', 'thing']] as const) {
+      const [local, parameter, field] = actions(solution(use))
+      expect([local, parameter, field].map(({ detail }) => detail)).toEqual([`Object ${name} = null;`, `Object ${name}`, `private Object ${name};`])
+      const text = result(local.plan)
+      expect(local.plan.fields!.map(({ from, to }) => text.slice(from, to))).toEqual(['Object', 'null'])
+    }
+    expect(labels('class A {\n    void f(Node node) {\n        node.|children.add(1);\n    }\n    static class Node {\n    }\n}\n')).toEqual(["Create field 'children' in 'Node'"])
+    expect(labels(solution('make(|thing);'))).toEqual(["Create method 'make'", "Create local variable 'thing'", "Create parameter 'thing'", "Create field 'thing'"])
+    for (const name of ['j|ava.util.Arrays.sort(null);', '|thing;', 'Missin|g.run();']) expect(labels(solution(name)), name).toEqual([])
+  })
+
+  it('looks past `new ArrayList<>()` for what is in the list', () => {
+    const type = (body: string) => apply(solution(body, '', 'List<String> solve(int n)'), 'Create local')
+    expect(type('|answer = new ArrayList<>();\nreturn answer;')).toContain('List<String> answer = new ArrayList<>();')
+    expect(type('for (char c : "ab".toCharArray()) |text = c + text;\nreturn List.of(text.trim(), text);')).toContain('String text = "";')
+    expect(type('|answer = new ArrayList<>();\nfor (int x : answer) n++;\nreturn null;')).toContain('ArrayList<Object> answer = new ArrayList<>();')
+  })
+
   it('offers a parameter and a field after it', () => {
     const source = `class A {\n    static int seen;\n\n    static int go(int n) {\n        return n == 0 ? |start : go(n - 1);\n    }\n\n    void f() {\n        go(3);\n    }\n}\n`
     expect(labels(source).slice(0, 3)).toEqual(["Create local variable 'start'", "Create parameter 'start'", "Create field 'start'"])
@@ -239,10 +276,8 @@ describe('create variable', () => {
     expect(apply(source.replace('|', '').replace('this.data', 'this.|data'), "Create field 'data'")).toContain('        private int[] data;\n')
   })
 
-  it('stays away from names it cannot type or that may be declared elsewhere', () => {
+  it('stays away from classes and from names that may be declared elsewhere', () => {
     for (const source of [
-      solution('|thing.run();'),
-      solution('var x = |thing;'),
       solution('Missing.|size = 1;'),
       'class A extends Missing {\n    int f() {\n        return |size;\n    }\n}\n',
     ]) expect(labels(source)).toEqual([])
@@ -266,6 +301,11 @@ describe('create class', () => {
     expect(apply(solution('|Pair pair = null;'), 'Create class')).toContain('    private static class Pair {\n        \n    }\n}')
   })
 
+  it('puts the class of a nested class beside it', () => {
+    const source = (use: string, created = '') => `class Solution {\n    static class Node {\n        ${use} next;\n    }\n${created}}\n`
+    expect(apply(source('|Edge'), 'Create class')).toBe(source('Edge', '\n    private static class Edge {\n        \n    }\n'))
+  })
+
   it('leaves classes alone that may exist', () => {
     for (const source of [
       'class A {\n    |ArrayDeque x;\n}\n',
@@ -287,6 +327,64 @@ describe('types that do not fit', () => {
       ['Object o = s;\ns = |o;', "Cast to 'String'", 's = (String) o;'],
       ['list.set(|total, 1);', "Cast to 'int'", 'list.set((int) total, 1);'],
     ] as const) expect(apply(solution(before), label), before).toContain(after)
+  })
+
+  it('casts an index and the size of an array', () => {
+    for (const [before, after] of [
+      ['n = a[|total % n];', 'n = a[(int) (total % n)];'],
+      ['a[|total]++;', 'a[(int) total]++;'],
+      ['a = new int[|total + 1];', 'a = new int[(int) (total + 1)];'],
+    ] as const) {
+      const source = solution(before, '', 'void solve(int n, int[] a, long total)')
+      expect(labels(source), before).toEqual(["Cast to 'int'"])
+      expect(apply(source, 'Cast'), before).toContain(after)
+    }
+    expect(labels(solution("n = a[|s.charAt(0) - 'a'] + a[n];", '', 'void solve(int n, int[] a, String s)'))).toEqual([])
+  })
+
+  it('writes the value the place asks for before it changes the type of the place', () => {
+    for (const [before, label, after] of [
+      ['long[] dp = |new int[n + 1];', "Create 'long[]' instead", 'long[] dp = new long[n + 1];'],
+      ['long[][] dp = |new int[n][];', "Create 'long[][]' instead", 'long[][] dp = new long[n][];'],
+      ['long[] dp = |new int[]{1, n};', "Create 'long[]' instead", 'long[] dp = new long[]{1, n};'],
+      ['char c = |"a";', 'Replace with a character literal', "char c = 'a';"],
+      ['char c = |"\'";', 'Replace with a character literal', "char c = '\\'';"],
+      ["s = |'\"';", 'Replace with a string literal', 's = "\\"";'],
+      ['if (s.charAt(0) |== "a") n++;', 'Replace with a character literal', "if (s.charAt(0) == 'a') n++;"],
+      ['Integer[] a = |list;', "Convert with 'toArray()'", 'Integer[] a = list.toArray(new Integer[0]);'],
+      ['int[] a = |list;', "Convert with 'toArray()'", 'int[] a = list.stream().mapToInt(Integer::intValue).toArray();'],
+    ] as const) {
+      expect(labels(solution(before))[0], before).toBe(label)
+      expect(apply(solution(before), label), before).toContain(after)
+    }
+    for (const statement of ['int[] a = |new long[]{total};', 'char c = |"ab";', 'if (s == |"a") n++;', 'String[] a = |list;', 'long[] a = |list;']) {
+      expect(labels(solution(statement)).filter((label) => /^(?:Create|Replace with|Convert)/.test(label)), statement).toEqual([])
+    }
+  })
+
+  it('turns a list into the array that the problem asks for before it changes the signature', () => {
+    for (const value of ['list', 'list.toArray()']) {
+      const source = `${IMPORTS}class A {\n    @Test\n    void test() {\n        merge(1);\n    }\n\n    public int[][] merge(int n) {\n        List<int[]> list = new ArrayList<>();\n        return |${value};\n    }\n}\n`
+      expect(labels(source), value).toEqual(["Convert with 'toArray()'", expect.stringMatching(/^Make 'merge\(\)' return/)])
+      expect(apply(source, 'Convert')).toContain('return list.toArray(new int[0][]);')
+    }
+  })
+
+  it('asks each kind of object for its size in its own way', () => {
+    const signature = 'void solve(int n, String s, List<Integer> list, int[][] grid, StringBuilder sb, Map<String, int[]> map)'
+    for (const [before, after] of [
+      ['n = s.|length;', 'n = s.length();'],
+      ['n = s.|size() - 1;', 'n = s.length() - 1;'],
+      ['n = sb.|size();', 'n = sb.length();'],
+      ['n = grid[0].|length();', 'n = grid[0].length;'],
+      ['|for (int i = 0; i < grid.size(); i++) n++;', 'i < grid.length; i++'],
+      ['n = list.|length;', 'n = list.size();'],
+      ['n = map.|length();', 'n = map.size();'],
+      ['n = map.get(s).|size();', 'n = map.get(s).length;'],
+    ] as const) expect(apply(solution(before, '', signature), 'Replace with'), before).toContain(after)
+    for (const statement of ['n = s.|length();', 'n = grid.|length;', 'n = list.|size();', 'n = other.|size();', 'n = s.|size(1);', 'n = this.|size;']) {
+      expect(labels(solution(statement, '', signature)).filter((label) => label.startsWith('Replace')), statement).toEqual([])
+    }
   })
 
   it('changes the type of the variable when every use allows it', () => {
@@ -326,11 +424,37 @@ describe('convert loop', () => {
       .toContain('for (Integer i2 : list) {\n            n += i2;')
   })
 
+  it('keeps a variable beside the element when it does not always hold it', () => {
+    const loop = (body: string) => apply(solution(`int[] nums = {1};\n|for (int i = 0; i < nums.length; i++) {\n    ${body}\n}`), "Replace with enhanced 'for'")
+    expect(loop('int x = nums[i];\n    x /= 2;\n    n += nums[i] - x;'))
+      .toContain('for (int num : nums) {\n            int x = num;\n            x /= 2;\n            n += num - x;')
+    expect(loop('long x = nums[i];\n    int y = nums[i];')).toContain('for (int num : nums) {\n            long x = num;\n            int y = num;')
+    expect(loop('int x = nums[i];\n    x /= 2;')).toContain('for (int x : nums) {\n            x /= 2;')
+  })
+
   it('keeps the index when it means more or the elements change', () => {
     for (const body of ['nums[i] = 1;', 'n += nums[i] + i;', 'nums[0] = nums[i];', 'fill(nums, nums[i]);', 'nums = null; n = nums[i];', 'n++;']) {
       const source = solution(`int[] nums = {1};\n|for (int i = 0; i < nums.length; i++) { ${body} }`, '    void fill(int[] a, int b) {\n    }\n')
       expect(labels(source), body).not.toContain("Replace with enhanced 'for'")
     }
+  })
+
+  it('keeps comments in place', () => {
+    expect(apply(solution('int[] nums = {1};\n|for (int i = 0; i < nums.length; i++) {\n    int x = nums[i]; // the number\n    n += x;\n}'), "Replace with enhanced 'for'"))
+      .toContain('for (int x : nums) {\n            // the number\n            n += x;')
+    expect(apply(solution('|for (int x : list) // each number\n    n += x;'), "Replace with indexed 'for'"))
+      .toContain('for (int i = 0; i < list.size(); i++) { // each number\n            int x = list.get(i);\n            n += x;\n        }')
+  })
+
+  it.each([
+    ['{ int x = nums[i]; // the number\n    n += x;\n}', '{ // the number\n            n += x;\n        }'],
+    ['{ int x = nums[i]; n += x; }', '{ n += x; }'],
+    ['{int x = nums[i]; n += x;}', '{ n += x;}'],
+    ['{ int x = nums[i];\n    n += x;\n}', '{\n            n += x;\n        }'],
+    ['{\n    int x = nums[i]; n += x;\n}', '{\n            n += x;\n        }'],
+  ])('leaves no gap where the element was declared in %j', (body, expected) => {
+    expect(apply(solution(`int[] nums = {1};\n|for (int i = 0; i < nums.length; i++) ${body}`), "Replace with enhanced 'for'"))
+      .toContain(`for (int x : nums) ${expected}\n`)
   })
 
   it('introduces an index that is free', () => {

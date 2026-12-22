@@ -1,3 +1,4 @@
+import { LOOPS } from '../../java-refactor/selection'
 import { directChild, statementEnd } from './analysis'
 import { negatedCondition, plainCondition } from './conditions'
 import { canCompleteNormally } from './flow'
@@ -12,7 +13,6 @@ import {
   indentationAt,
   isCleanlyParsed,
   isComment,
-  LOOP_NODES,
   movedBody,
   movedText,
   onlyStatement,
@@ -36,7 +36,7 @@ function endJump(block: JavaSyntaxNode): 'continue;' | 'return;' | null {
   const owner = block.parent
   if (block.name === 'ConstructorBody') return 'return;'
   if (!owner) return null
-  if (LOOP_NODES.has(owner.name)) return 'continue;'
+  if (LOOPS.has(owner.name)) return 'continue;'
   // The end of a lambda body is reachable only when the lambda returns nothing.
   return owner.name === 'LambdaExpression' || (owner.name === 'MethodDeclaration' && directChild(owner, 'void'))
     ? 'return;' : null
@@ -84,7 +84,8 @@ function invertIf(context: JavaIntentionContext, statement: JavaSyntaxNode, bran
   const block = statement.parent
   if (!block || (block.name !== 'Block' && block.name !== 'ConstructorBody') || hasComment(statement)) return null
   const { indent, inner } = indentationAt(source, statement)
-  const header = source.slice(statement.from, branches.condition.from) + negatedCondition(source, branches.condition) + ')'
+  const { condition, parentheses } = branches
+  const header = source.slice(statement.from, condition.from) + negatedCondition(source, condition) + source.slice(condition.to, parentheses.to)
   const jump = endJump(block)
   const following = followingStatements(statement)
   const single = onlyStatement(branches.then)

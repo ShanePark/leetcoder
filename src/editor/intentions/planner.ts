@@ -116,6 +116,7 @@ export function javaIntentionsAt(
   const context = contextAt(source, position, model)
   if (!context) return []
   const types = typeFixes(context)
+  const variable = createVariable(context)
   const improvements = [
     ...conditionIntentions(context),
     ...ifIntentions(context),
@@ -125,10 +126,11 @@ export function javaIntentionsAt(
   return [
     ...callFixes(context),
     createClass(context),
-    ...createVariable(context),
+    ...(variable.isUntyped ? [] : variable.actions),
     ...types.fixes,
     initializeVariable(context, problems),
     addReturn(context),
+    ...(variable.isUntyped ? variable.actions : []),
     ...improvements.filter(({ id }) => !REWRITES.has(id)),
     ...improvements.filter(({ id }) => REWRITES.has(id)),
     ...types.last,

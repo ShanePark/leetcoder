@@ -12,9 +12,17 @@ export interface JavaTypeMismatch {
   wanted: JavaType
 }
 
-/** Places that take a value of one type: `int x = value`, `x = value`, `return value`, and arguments. */
+/** Places that take a value of one type: `int x = value`, `x = value`, `return value`, arguments, indexes, and array sizes. */
 export function isValuePlace(source: string, node: JavaSyntaxNode): boolean {
   const { parent } = node
+  if (parent?.name === 'ArrayAccess' || parent?.name === 'Dimension') {
+    return node.from > parent.firstChild!.from && node.name !== '[' && node.name !== ']'
+  }
+  // Java compares numbers of any types, but no text with a character.
+  if (parent?.name === 'BinaryExpression') {
+    const operator = directChild(parent, 'CompareOp')
+    return (node.name === 'StringLiteral' || node.name === 'CharacterLiteral') && operator !== null && /^[=!]=$/.test(textOf(source, operator))
+  }
   if (parent?.name === 'ReturnStatement') return node.name !== 'return' && node.name !== ';'
   if (parent?.name === 'ArgumentList') return isArgument(node)
   if (parent?.name !== 'VariableDeclarator' && parent?.name !== 'AssignmentExpression') return false
@@ -85,10 +93,8 @@ function isWrong(context: JavaIntentionContext, node: JavaSyntaxNode): boolean {
   const { source, model } = context
   if (node.parent?.name !== 'ArgumentList' && isValuePlace(source, node)) return isMisplaced(context, node)
   if (node.name === 'ArrayAccess') {
-    const [array, , index] = children(node)
-    const types = [array, index].map((child) => valueType(model, child ?? null))
-    return (types[0] ? types[0].kind !== 'array' : false)
-      || (types[1] ? model.isAssignable(types[1], { kind: 'primitive', name: 'int' }) === false : false)
+    const array = valueType(model, node.firstChild)
+    return array !== null && array.kind !== 'array'
   }
   if (node.name === 'BinaryExpression') return isWrongOperation(context, node)
   return node.name === 'ForSpec' && node.parent?.name === 'EnhancedForStatement' && iterationMismatch(context, node) !== null

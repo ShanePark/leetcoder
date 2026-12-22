@@ -115,6 +115,64 @@ describe('debug output deletion', () => {
     expect(applyUndo(editor.state()).state.doc.toString()).toBe(body(lines))
   })
 
+  it.each([
+    ['System.out.println(++x);'],
+    ['System.out.println(x = 1);'],
+    ['System.out.println("next " + q.poll());'],
+    ['System.out.println(it.next());'],
+    ['System.out.println(count());'],
+    ['System.out.println(Unknown.call(x));'],
+    ['q.forEach(y -> System.out.println(it.next() + y));'],
+  ])('keeps %s, which changes something', (print) => {
+    const source = `import java.util.*;\nclass A {\n    int n;\n    int count() { return n++; }\n    void f(int x, Queue<Integer> q, Iterator<Integer> it) {\n        ${print}\n        System.out.println(x);\n    }\n}`
+    const editor = debugEditor(source)
+    removeJavaDebugOutput(editor.view, findJavaDebugOutput(editor.state())[0])
+    expect(editor.state().doc.toString()).toBe(source)
+    removeJavaDebugOutput(editor.view)
+    expect(editor.state().doc.toString()).toBe(source.replace('        System.out.println(x);\n', ''))
+  })
+
+  it.each([
+    ['System.out.println(Arrays.toString(a) + q.peek() + q.size() + String.format("%d", a[0]));'],
+    ['System.out.println(q.stream().map(y -> y + 1).toList());'],
+    ['System.out.println(q.iterator().next());'],
+    ['System.out.println(new StringBuilder("ab").reverse());'],
+    ['System.out.println(System.nanoTime() + Math.random());'],
+    ['System.out.println(twice(1));'],
+    ['q.stream().sorted().forEach(System.out::println);'],
+    ['try { f(a, q); } catch (Exception e) { e.printStackTrace(); }'],
+  ])('deletes %s, which only looks', (print) => {
+    const source = `import java.util.*;\nclass A {\n    int twice(int n) { return 2 * n; }\n    void f(int[] a, Queue<Integer> q) {\n        ${print}\n    }\n}`
+    const editor = debugEditor(source)
+    removeJavaDebugOutput(editor.view)
+    expect(findJavaDebugOutput(editor.state())).toEqual([])
+  })
+
+  it.each([
+    ['some stay', ['1', 'q.poll()', 'n++'], ['2 debug statements were kept because they may also change something.']],
+    ['one stays', ['1', 'q.poll()'], ['1 debug statement was kept because it may also change something.']],
+    ['nothing can go', ['q.poll()'], ['1 debug statement was kept because it may also change something.']],
+    ['everything goes', ['1', 'q.peek()'], []],
+    ['there is nothing to delete', [], []],
+  ])('says why statements are kept when %s', (_name, printed, expected) => {
+    const editor = debugEditor(`import java.util.*;\nclass A {\n    void f(int n, Queue<Integer> q) {\n${printed
+      .map((value) => `        System.out.println(${value});\n`).join('')}    }\n}`)
+    const messages: string[] = []
+    removeJavaDebugOutput(editor.view, undefined, undefined, (message) => messages.push(message))
+    expect(messages).toEqual(expected)
+  })
+
+  it('says why the chosen statement is kept', () => {
+    const editor = debugEditor('class A { void f(int n) { System.out.println(n++); System.out.println(n--); System.out.println(n); } }')
+    const [first, , last] = findJavaDebugOutput(editor.state())
+    const messages: string[] = []
+    const onError = (message: string): void => { messages.push(message) }
+    removeJavaDebugOutput(editor.view, last, last.to, onError)
+    expect(messages).toEqual([])
+    removeJavaDebugOutput(editor.view, first, first.to, onError)
+    expect(messages).toEqual(['1 debug statement was kept because it may also change something.'])
+  })
+
   it('removes all solution output in one undo step while preserving harnesses and required bodies', () => {
     const editor = debugEditor(SOURCE)
     editor.view.dispatch({ changes: { from: 0, insert: '// Earlier edit\n' }, userEvent: 'input.type' })

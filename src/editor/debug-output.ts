@@ -1,10 +1,15 @@
 import { isolateHistory } from '@codemirror/commands'
 import { javaLanguage } from '../java-language'
 import { syntaxTree } from '@codemirror/language'
-import { type EditorState, type Range, Transaction } from '@codemirror/state'
+import { type EditorState, type Extension, type Range, Transaction } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'
 import { iconFor } from '../icons'
+import { createJavaEvaluation } from '../java-refactor/evaluation'
+import type { Place } from '../java-refactor/evaluation/places'
+import { readJavaCode } from '../java-refactor/scope'
+import { sameRange } from '../java-refactor/selection'
 import { isJavaTestMethod } from './test-markers'
+import { javaTypeModel } from './type-model'
 
 type JavaSyntaxNode = ReturnType<typeof syntaxTree>['topNode']
 
@@ -81,6 +86,24 @@ export function findJavaDebugOutput(state: EditorState): JavaDebugOutput[] {
   return debugStatements(state).map(({ from, to }) => ({ from, to }))
 }
 
+/** Whether no other code can see a change: the output itself, or an object that the statement has to itself. */
+function isUnseen(place: Place): boolean {
+  return place.kind === 'time' || (place.kind === 'contents' && place.holder === null && (
+    /^new\b|\.iterator\(\)$/.test(place.name)
+    || (place.type?.kind === 'class' && /^java\.(?:io\.PrintStream|util\.(?:Random|stream\.\w+))$/.test(place.type.name))))
+}
+
+/** The statements that the program does not need: `System.out.println(queue.poll())` also takes an element. */
+function removableStatements(state: EditorState, statements: JavaSyntaxNode[]): JavaSyntaxNode[] {
+  if (statements.length === 0) return []
+  const evaluation = createJavaEvaluation(readJavaCode(javaTypeModel(state)))
+  return statements.filter((statement) => {
+    const call = statement.firstChild!
+    return [...evaluation.effectsOf(call).writes.values()].every(({ node, place }) => (
+      (node.from === call.from && node.to === call.to) || isUnseen(place)))
+  })
+}
+
 function inStatementList(statement: JavaSyntaxNode): boolean {
   return statement.parent?.name === 'Block' || statement.parent?.name === 'SwitchBlock'
 }
@@ -116,13 +139,15 @@ export function removeJavaDebugOutput(
   view: Pick<EditorView, 'state' | 'dispatch'>,
   target?: JavaDebugOutput,
   anchor = target?.to,
+  onError?: (message: string) => void,
 ): void {
   const { state } = view
   if (state.readOnly) return
   const tree = syntaxTree(state)
   const completeTree = !target && tree.length < state.doc.length ? javaLanguage.parser.parse(state.doc.toString()) : tree
   const outputs = debugStatements(state, completeTree)
-  const selected = target ? outputs.filter(({ from, to }) => from === target.from && to === target.to) : outputs
+  const requested = target ? outputs.filter((output) => sameRange(output, target)) : outputs
+  const selected = removableStatements(state, requested)
   const changes: { from: number, to: number, insert?: string }[] = []
   for (let index = 0; index < selected.length; index += 1) {
     const statement = selected[index]
@@ -147,30 +172,39 @@ export function removeJavaDebugOutput(
     }
     changes.push(withBlankLine(state, removed))
   }
-  if (!changes.length) return
-  if (anchor !== undefined) {
-    // History restores the pre-edit cursor, so anchor it to the clicked widget.
-    view.dispatch({ selection: { anchor }, annotations: Transaction.addToHistory.of(false) })
+  if (changes.length) {
+    if (anchor !== undefined) {
+      // History restores the pre-edit cursor, so anchor it to the clicked widget.
+      view.dispatch({ selection: { anchor }, annotations: Transaction.addToHistory.of(false) })
+    }
+    view.dispatch({ changes, userEvent: 'delete.debug', annotations: isolateHistory.of('full') })
   }
-  view.dispatch({ changes, userEvent: 'delete.debug', annotations: isolateHistory.of('full') })
+  const kept = requested.length - selected.length
+  if (kept === 1) onError?.('1 debug statement was kept because it may also change something.')
+  else if (kept > 1) onError?.(`${kept} debug statements were kept because they may also change something.`)
 }
 
-function debugDeleteButton(view: EditorView, output: JavaDebugOutput, all: boolean): HTMLButtonElement {
+function debugDeleteButton(
+  view: EditorView,
+  output: JavaDebugOutput,
+  all: boolean,
+  onError?: (message: string) => void,
+): HTMLButtonElement {
   const button = view.dom.ownerDocument.createElement('button')
   button.type = 'button'
   button.className = 'cm-debug-output-delete'
   button.append(iconFor(all ? 'debugDeleteAll' : 'debugDelete'))
-  button.title = all ? 'Delete all debug statements in this file' : 'Delete this debug statement'
+  button.title = all ? 'Delete all debug statements in this file that only print' : 'Delete this debug statement'
   button.setAttribute('aria-label', button.title)
   button.addEventListener('click', () => {
-    removeJavaDebugOutput(view, all ? undefined : output, output.to)
+    removeJavaDebugOutput(view, all ? undefined : output, output.to, onError)
     view.focus()
   })
   return button
 }
 
 class DebugOutputControls extends WidgetType {
-  constructor(private readonly output: JavaDebugOutput) {
+  constructor(private readonly output: JavaDebugOutput, private readonly onError?: (message: string) => void) {
     super()
   }
 
@@ -185,15 +219,25 @@ class DebugOutputControls extends WidgetType {
     const label = document.createElement('span')
     label.className = 'cm-debug-output-label'
     label.textContent = 'debug'
-    label.title = 'Debug output: remove it before you submit'
-    actions.append(label, debugDeleteButton(view, this.output, false), debugDeleteButton(view, this.output, true))
+    const single = debugDeleteButton(view, this.output, false, this.onError)
+    const showUse = (isRemovable: boolean): void => {
+      label.title = isRemovable ? 'Debug output: remove it before you submit' : 'Debug output that also changes something: rewrite it before you submit'
+      single.style.visibility = isRemovable ? '' : 'hidden'
+    }
+    showUse(true)
+    // Finding this out takes too long to do for every badge while the user types.
+    actions.addEventListener('pointerenter', () => {
+      const statements = debugStatements(view.state).filter((statement) => sameRange(statement, this.output))
+      showUse(removableStatements(view.state, statements).length > 0)
+    })
+    actions.append(label, single, debugDeleteButton(view, this.output, true, this.onError))
     return actions
   }
 }
 
 const debugLine = Decoration.line({ class: 'cm-debug-output-line' })
 
-function buildDebugOutputDecorations(state: EditorState): DecorationSet {
+function buildDebugOutputDecorations(state: EditorState, onError?: (message: string) => void): DecorationSet {
   const decorations: Range<Decoration>[] = []
   const tinted = new Set<number>()
   for (const output of findJavaDebugOutput(state)) {
@@ -203,23 +247,25 @@ function buildDebugOutputDecorations(state: EditorState): DecorationSet {
       tinted.add(line)
       decorations.push(debugLine.range(state.doc.line(line).from))
     }
-    const controls = Decoration.widget({ widget: new DebugOutputControls(output), side: 1 })
+    const controls = Decoration.widget({ widget: new DebugOutputControls(output, onError), side: 1 })
     decorations.push(controls.range(output.to))
   }
   return Decoration.set(decorations, true)
 }
 
 /** Tints debug output lines so they stand out before the code is copied for submission. */
-export const debugOutputHighlighting = ViewPlugin.fromClass(class {
-  decorations: DecorationSet
+export function debugOutputHighlighting(onError?: (message: string) => void): Extension {
+  return ViewPlugin.fromClass(class {
+    decorations: DecorationSet
 
-  constructor(view: { state: EditorState }) {
-    this.decorations = buildDebugOutputDecorations(view.state)
-  }
-
-  update(update: ViewUpdate): void {
-    if (update.docChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-      this.decorations = buildDebugOutputDecorations(update.state)
+    constructor(view: { state: EditorState }) {
+      this.decorations = buildDebugOutputDecorations(view.state, onError)
     }
-  }
-}, { decorations: (plugin) => plugin.decorations })
+
+    update(update: ViewUpdate): void {
+      if (update.docChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+        this.decorations = buildDebugOutputDecorations(update.state, onError)
+      }
+    }
+  }, { decorations: (plugin) => plugin.decorations })
+}

@@ -46,6 +46,7 @@ export interface JavaIntention {
     | 'create-variable'
     | 'change-type'
     | 'convert-value'
+    | 'replace-size'
     | 'initialize-variable'
     | 'add-return'
     | 'use-equals'

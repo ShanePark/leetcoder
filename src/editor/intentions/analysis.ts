@@ -4,7 +4,7 @@ import type { JavaTypeModel } from '../../java-types'
 import type { JavaIntentionContext, JavaSyntaxNode } from './types'
 
 export { JAVA_KEYWORDS } from '../../java-refactor/names'
-export { statementEnd } from '../../java-refactor/syntax'
+export { leadingIndent, statementEnd } from '../../java-refactor/syntax'
 
 /** Class members, and the class body itself for an initializer block. */
 export const MEMBER_NODES = new Set([
@@ -77,19 +77,8 @@ export function lineEnd(source: string, position: number): number {
   return result
 }
 
-export function leadingIndent(source: string, position: number): string {
-  const prefix = source.slice(lineStart(source, position), position)
-  return /^[ \t]*/.exec(prefix)?.[0] ?? ''
-}
-
 export function textOf(source: string, node: JavaSyntaxNode): string {
   return source.slice(node.from, node.to)
-}
-
-/** The name a type, method, or variable declaration declares. */
-export function declaredName(source: string, declaration: JavaSyntaxNode): string | null {
-  const definition = directChild(declaration, 'Definition')
-  return definition && textOf(source, definition)
 }
 
 export function classBodyFor(node: JavaSyntaxNode): JavaSyntaxNode | null {

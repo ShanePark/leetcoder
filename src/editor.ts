@@ -761,7 +761,7 @@ export class JavaEditor {
         highlightActiveLineGutter(),
         testMethodMarkers,
         failureMarkers,
-        debugOutputHighlighting,
+        debugOutputHighlighting(callbacks.onRefactorError),
         failureDecorations,
         aiPendingExtension,
         diagnosticHoverTooltips,

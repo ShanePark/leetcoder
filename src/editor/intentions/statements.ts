@@ -3,7 +3,6 @@ import { indentationUnit } from './render'
 import type { JavaIntention, JavaIntentionContext, JavaSyntaxNode } from './types'
 
 const COMMENT_NODES = new Set(['LineComment', 'BlockComment'])
-export const LOOP_NODES = new Set(['WhileStatement', 'DoStatement', 'ForStatement', 'EnhancedForStatement'])
 /** Nodes that hold a sequence of statements. */
 export const SEQUENCE_NODES = new Set(['Block', 'ConstructorBody', 'SwitchBlock'])
 const EXPRESSION_BOUNDARIES = new Set([

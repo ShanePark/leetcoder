@@ -1,4 +1,4 @@
-import { isNumeric, unboxed, type JavaType } from '../../java-types'
+import { erasure, isNumeric, unboxed, type JavaType } from '../../java-types'
 import { JAVA_PRECEDENCE, javaExpressionPrecedence } from '../../java-refactor/operators'
 import { children, descendants, directChild, lineEnd, lineStart, nearestAncestor, textOf } from './analysis'
 import { allCalls, candidatesOf } from './calls'
@@ -22,12 +22,10 @@ function nodesAt({ source, root, position }: JavaIntentionContext, test: (node: 
 /** Fixes for a value that does not have the type its place asks for. The second list belongs at the end of the menu. */
 export function typeFixes(context: JavaIntentionContext): { fixes: JavaIntention[]; last: JavaIntention[] } {
   const { source } = context
-  for (const node of nodesAt(context, (candidate) => candidate.name === 'ForSpec' || isValuePlace(source, candidate))) {
-    if (node.name === 'ForSpec') {
-      const change = node.parent?.name === 'EnhancedForStatement' ? changeIterationVariable(context, node) : null
-      if (change) return { fixes: [change], last: [] }
-      continue
-    }
+  for (const node of nodesAt(context, (candidate) => ['ForSpec', 'FieldAccess', 'MethodInvocation'].includes(candidate.name) || isValuePlace(source, candidate))) {
+    const change = node.name === 'ForSpec' && node.parent?.name === 'EnhancedForStatement' ? changeIterationVariable(context, node) : replaceSize(context, node)
+    if (change) return { fixes: [change], last: [] }
+    if (!isValuePlace(source, node)) continue
     const returned = changeReturnType(context, node)
     const mismatch = mismatchAt(context, node)
     if (!mismatch && !returned) continue
@@ -40,12 +38,78 @@ export function typeFixes(context: JavaIntentionContext): { fixes: JavaIntention
   return { fixes: [], last: [] }
 }
 
+/** `word.length` for a string, `nums.length()` for an array, and `list.length()`: each of them has its own way to say its size. */
+function replaceSize({ source, model }: JavaIntentionContext, node: JavaSyntaxNode): JavaIntention | null {
+  const name = node.name === 'FieldAccess' ? node.lastChild : node.name === 'MethodInvocation' ? directChild(node, 'MethodName') : null
+  const receiver = node.firstChild!
+  if (!name || name.from === receiver.from || !/^(?:length|size)(?:\s*\(\s*\))?$/.test(source.slice(name.from, node.to))) return null
+  const type = valueType(model, receiver)
+  if (!type || valueType(model, node)) return null
+  const size = type.kind === 'array' ? 'length'
+    : model.asSuper(type, 'java.lang.CharSequence') ? 'length()'
+      : ['java.util.Collection', 'java.util.Map'].some((name) => model.asSuper(type, name)) ? 'size()' : null
+  return size && {
+    id: 'replace-size',
+    label: `Replace with '${size}'`,
+    detail: `${textOf(source, receiver)}.${size}`,
+    anchor: node.from,
+    plan: planEdits(source, [{ from: name.from, to: node.to, insert: size }], { selection: { from: node.to, to: node.to } }),
+  }
+}
+
+/** `new long[n]` for `new int[n]`, with as many dimensions. */
+function arrayCreation({ source, model }: JavaIntentionContext, { node, actual, wanted }: JavaTypeMismatch): string | null {
+  let [from, to] = [actual, wanted]
+  while (from.kind === 'array' && to.kind === 'array') [from, to] = [from.element, to.element]
+  const written = node.name === 'ArrayCreationExpression' ? children(node).find((child) => child.name !== 'new' && child.name !== 'Dimension') : null
+  // There are no arrays of `T` or `List<String>`.
+  if (!written || from.kind === 'array' || !(to.kind === 'primitive' || (to.kind === 'class' && to.args.length === 0))) return null
+  if (directChild(node, 'ArrayInitializer') && model.isAssignable(from, to) !== true) return null
+  return source.slice(node.from, written.from) + model.format(to, node.from) + source.slice(written.to, node.to)
+}
+
+/** `'a'` for `"a"`, and the reverse. */
+function otherLiteral(source: string, { node, wanted }: JavaTypeMismatch): string | null {
+  const text = textOf(source, node)
+  if (node.name === 'StringLiteral' && unboxed(wanted)?.name === 'char') {
+    const [, character] = /^"(\\[^u]|[^"\\])"$/.exec(text) ?? []
+    return character ? `'${character === "'" ? "\\'" : character}'` : null
+  }
+  const isString = wanted.kind === 'class' && wanted.name === 'java.lang.String'
+  return node.name === 'CharacterLiteral' && isString ? `"${text === `'"'` ? '\\"' : text.slice(1, -1)}"` : null
+}
+
+const UNBOXING_STREAMS: Readonly<Record<string, string>> = {
+  int: 'mapToInt(Integer::intValue)', long: 'mapToLong(Long::longValue)', double: 'mapToDouble(Double::doubleValue)',
+}
+
+/** `list.toArray(new int[0][])` for a list of arrays, or for its `toArray()`, which makes an `Object[]`. */
+function collectionToArray({ source, model }: JavaIntentionContext, { node, wanted }: JavaTypeMismatch): string | null {
+  const isCall = node.name === 'MethodInvocation' && /\.\s*toArray\s*\(\s*\)$/.test(textOf(source, node))
+  const collection = isCall ? node.firstChild! : node
+  const type = valueType(model, collection)
+  const supertype = type && model.asSuper(type, 'java.util.Collection')
+  const element = supertype?.kind === 'class' ? supertype.args[0] : undefined
+  if (wanted.kind !== 'array' || !element) return null
+  const text = textOf(source, collection)
+  const receiver = javaExpressionPrecedence(source, collection) < JAVA_PRECEDENCE.primary ? `(${text})` : text
+  if (wanted.element.kind === 'primitive') {
+    const stream = unboxed(element)?.name === wanted.element.name && UNBOXING_STREAMS[wanted.element.name]
+    return stream ? `${receiver}.stream().${stream}.toArray()` : null
+  }
+  const array = erasure(wanted)
+  if (!model.isAssignable(element, wanted.element) || !model.isAssignable(array, wanted)) return null
+  return `${receiver}.toArray(new ${model.format(array, node.from).replace('[]', '[0]')})`
+}
+
 const PARSERS: Readonly<Record<string, string>> = {
   int: 'Integer.parseInt', long: 'Long.parseLong', double: 'Double.parseDouble', boolean: 'Boolean.parseBoolean',
 }
 
-/** Convert a value where it stands: a cast, `String.valueOf`, or a parse method. */
-function convertValue({ source, model }: JavaIntentionContext, { node, actual, wanted }: JavaTypeMismatch): JavaIntention | null {
+/** Convert a value where it stands: another literal or array, a cast, `String.valueOf`, or a parse method. */
+function convertValue(context: JavaIntentionContext, mismatch: JavaTypeMismatch): JavaIntention | null {
+  const { source, model } = context
+  const { node, actual, wanted } = mismatch
   const text = textOf(source, node)
   const converted = (label: string, insert: string): JavaIntention => {
     const change = { from: node.from, to: node.to, insert }
@@ -57,6 +121,13 @@ function convertValue({ source, model }: JavaIntentionContext, { node, actual, w
       plan: planEdits(source, [change], { selection: { change, from: insert.length, to: insert.length } }),
     }
   }
+  const literal = otherLiteral(source, mismatch)
+  if (literal) return converted(`Replace with a ${node.name === 'StringLiteral' ? 'character' : 'string'} literal`, literal)
+  if (node.parent!.name === 'BinaryExpression') return null
+  const creation = arrayCreation(context, mismatch)
+  if (creation) return converted(`Create '${model.format(wanted, node.from)}' instead`, creation)
+  const array = collectionToArray(context, mismatch)
+  if (array) return converted("Convert with 'toArray()'", array)
   const operand = (precedence: number): string => (javaExpressionPrecedence(source, node) < precedence ? `(${text})` : text)
   const isClass = (type: JavaType, ...names: string[]): boolean => type.kind === 'class' && names.includes(type.name)
   const isNarrower = wanted.kind !== 'primitive' && actual.kind !== 'primitive' && model.isAssignable(wanted, actual) === true

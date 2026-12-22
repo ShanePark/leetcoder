@@ -1,5 +1,7 @@
 import { sameType, unboxed } from '../../java-types'
+import { createJavaEvaluation, type JavaEffects } from '../../java-refactor/evaluation'
 import { JAVA_PRECEDENCE, javaExpressionPrecedence } from '../../java-refactor/operators'
+import { readJavaCode } from '../../java-refactor/scope'
 import { valueType } from './expected'
 import {
   containsNode,
@@ -175,6 +177,7 @@ function simplified(source: string, node: JavaSyntaxNode): Condition | null {
 }
 
 const STRING_LITERALS = new Set(['StringLiteral', 'TextBlock'])
+const CALLS = new Set(['MethodInvocation', 'ObjectCreationExpression'])
 
 /** `s == t` compares whether two strings, or two boxed numbers, are the same object. */
 function useEquals(context: JavaIntentionContext): JavaIntention | null {
@@ -213,6 +216,16 @@ function simplifyCondition(context: JavaIntentionContext): JavaIntention | null 
   return replacement(context, { id: 'simplify-condition', label: 'Simplify boolean expression', detail: text }, node, text)
 }
 
+/** Whether it makes a difference which of two expressions is evaluated first. */
+function dependOnOrder({ model }: JavaIntentionContext, left: JavaSyntaxNode, right: JavaSyntaxNode): boolean {
+  if (![left, right].some((side) => containsNode(side, (node) => CALLS.has(node.name)))) return false
+  const evaluation = createJavaEvaluation(readJavaCode(model))
+  const [first, second] = [left, right].map((side) => evaluation.effectsOf(side)) as [JavaEffects, JavaEffects]
+  const meets = (writer: JavaEffects, other: JavaEffects): boolean => (
+    evaluation.disturbs(writer, { ...other, reads: new Map([...other.reads, ...other.writes]) }) !== null)
+  return meets(first, second) || meets(second, first)
+}
+
 function flipComparison(context: JavaIntentionContext): JavaIntention | null {
   const { source } = context
   const node = enclosingExpression(context, (candidate) => comparison(source, candidate) !== null)
@@ -222,6 +235,7 @@ function flipComparison(context: JavaIntentionContext): JavaIntention | null {
     return null
   }
   const { left, operator, right, symbol } = compared
+  if (dependOnOrder(context, left, right)) return null
   const mirrored = MIRRORED[symbol]!
   const text = source.slice(right.from, right.to) + source.slice(left.to, operator.from) + mirrored
     + source.slice(operator.to, right.from) + source.slice(left.from, left.to)

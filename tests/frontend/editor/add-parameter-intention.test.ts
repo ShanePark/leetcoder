@@ -128,6 +128,14 @@ describe('Add method parameter intention', () => {
     expect(offers(screenshot.replace('dfs(answer, sb, 0, n)', 'dfs(sb, 0, n)'))).toEqual([])
   })
 
+  it('adds no parameter of a type variable that the method does not know', () => {
+    const labels = (type: string, method: string) => (
+      actions(`class ${type} {\n    ${method} {\n        dfs(1, value);\n    }\n\n    void dfs(int k) { }\n}`).map(({ label }) => label)
+    )
+    expect(labels('Tree', '<T> void visit(T value)')).toEqual(["Create method 'dfs'"])
+    expect(labels('Tree<T>', 'void visit(T value)')).toEqual(["Add 'T' as 2nd parameter to method 'dfs()'", "Create method 'dfs'"])
+  })
+
   it('passes the new argument to calls that still use the old signature', () => {
     const source = `import java.util.*;
 

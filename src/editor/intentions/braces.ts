@@ -1,3 +1,4 @@
+import { LOOPS } from '../../java-refactor/selection'
 import { statementEnd } from './analysis'
 import { canCompleteNormally, hasJumpTo } from './flow'
 import {
@@ -11,7 +12,6 @@ import {
   ifParts,
   indentationAt,
   isCleanlyParsed,
-  LOOP_NODES,
   loopParts,
   movedBody,
   movedText,
@@ -45,7 +45,7 @@ function controlledBodies(statement: JavaSyntaxNode): Controlled[] {
     }
     return result
   }
-  const loop = LOOP_NODES.has(statement.name) ? loopParts(statement) : null
+  const loop = LOOPS.has(statement.name) ? loopParts(statement) : null
   if (!loop) return []
   if (!loop.header) {
     const [first, , tail] = parts(statement)
@@ -72,7 +72,7 @@ function takesElse(statement: JavaSyntaxNode): boolean {
     return !otherwise || takesElse(otherwise)
   }
   if (statement.name === 'LabeledStatement') return takesElse(parts(statement).at(-1)!)
-  const loop = statement.name !== 'DoStatement' && LOOP_NODES.has(statement.name) ? loopParts(statement) : null
+  const loop = statement.name !== 'DoStatement' && LOOPS.has(statement.name) ? loopParts(statement) : null
   return loop !== null && takesElse(loop.body)
 }
 
@@ -160,7 +160,7 @@ function unwrap(context: JavaIntentionContext, controlled: Controlled): JavaInte
   const { statement, keyword, header, body, tail } = controlled
   const parent = statement.parent
   if (!parent || hasComment(statement) || (keyword === 'if' && tail) || body.name === ';') return null
-  const loop = LOOP_NODES.has(statement.name)
+  const loop = LOOPS.has(statement.name)
   if (loop && (hasJumpTo(source, statement, 'BreakStatement') || hasJumpTo(source, statement, 'ContinueStatement'))) return null
   const statements = statementsIn(body)
   if (statements.length === 0 || mentions(source, [body], headerNames(source, controlled))) return null
@@ -188,7 +188,7 @@ function unwrap(context: JavaIntentionContext, controlled: Controlled): JavaInte
 /** Whether nothing but the next round of a loop depends on the end of this statement. */
 function endsLoopBody(statement: JavaSyntaxNode): boolean {
   const owner = statement.parent?.name === 'Block' ? statement.parent.parent : statement.parent
-  return owner !== null && owner !== undefined && owner.name !== 'DoStatement' && LOOP_NODES.has(owner.name)
+  return owner !== null && owner !== undefined && owner.name !== 'DoStatement' && LOOPS.has(owner.name)
 }
 
 /** Actions for the control statement whose header holds the cursor. */
