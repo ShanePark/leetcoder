@@ -1,6 +1,6 @@
 // Scores the test-generation prompt against invented problems, reusing the app's own
 // code so a pass means the app would succeed. See docs/ai-test-generation.md.
-import { java } from '@codemirror/lang-java'
+import { java } from '../src/java-language'
 import { EditorState } from '@codemirror/state'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'

@@ -1,4 +1,4 @@
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { EditorState } from '@codemirror/state'
 import { showTooltip, runScopeHandlers, EditorView as EditorViewClass, type EditorView, type ViewUpdate, ViewPlugin } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'

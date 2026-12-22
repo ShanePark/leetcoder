@@ -1,4 +1,4 @@
-import { javaLanguage } from '@codemirror/lang-java'
+import { javaLanguage } from '../src/java-language'
 import { findJavaTestBlock } from '../src/editor/test-markers'
 
 const ASSERT_THAT_IMPORT = 'import static org.assertj.core.api.Assertions.assertThat;'

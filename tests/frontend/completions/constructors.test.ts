@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 

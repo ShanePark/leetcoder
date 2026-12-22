@@ -1,4 +1,4 @@
-import { javaLanguage } from '@codemirror/lang-java'
+import { javaLanguage } from './java-language'
 
 import type { JavaMethodExtractionResult } from './java-refactor/types'
 import { collectDeclarations, collectMethods } from './java-refactor/declarations'

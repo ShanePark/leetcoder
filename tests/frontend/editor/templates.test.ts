@@ -8,7 +8,7 @@ import {
   CompletionContext,
 } from '@codemirror/autocomplete'
 import { defaultKeymap, history, redo } from '@codemirror/commands'
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { indentUnit } from '@codemirror/language'
 import { EditorState, Prec, type TransactionSpec } from '@codemirror/state'
 import { keymap, runScopeHandlers, type EditorView } from '@codemirror/view'

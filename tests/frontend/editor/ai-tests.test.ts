@@ -1,6 +1,6 @@
 import { completionStatus } from '@codemirror/autocomplete'
 import { history } from '@codemirror/commands'
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { syntaxTree } from '@codemirror/language'
 import { EditorState, type TransactionSpec } from '@codemirror/state'
 import { describe, expect, it, vi } from 'vitest'

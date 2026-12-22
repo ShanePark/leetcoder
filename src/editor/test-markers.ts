@@ -1,4 +1,4 @@
-import { javaLanguage } from '@codemirror/lang-java'
+import { javaLanguage } from '../java-language'
 import { syntaxTree } from '@codemirror/language'
 import type { EditorState } from '@codemirror/state'
 

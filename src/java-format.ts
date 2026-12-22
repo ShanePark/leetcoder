@@ -4,7 +4,7 @@ import {
   maskJavaCommentsAndLiterals,
   type ImportLine,
 } from './completions'
-import { javaLanguage } from '@codemirror/lang-java'
+import { javaLanguage } from './java-language'
 
 /** A run of import statements separated only by blank lines. */
 export interface ImportBlock {

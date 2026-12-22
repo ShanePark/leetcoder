@@ -1,4 +1,4 @@
-import type { javaLanguage } from '@codemirror/lang-java'
+import type { javaLanguage } from '../../java-language'
 
 /** A source edit expressed in the coordinates of the document it was planned from. */
 export interface JavaIntentionChange {

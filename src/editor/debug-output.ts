@@ -1,5 +1,5 @@
 import { isolateHistory } from '@codemirror/commands'
-import { javaLanguage } from '@codemirror/lang-java'
+import { javaLanguage } from '../java-language'
 import { syntaxTree } from '@codemirror/language'
 import { type ChangeSpec, type EditorState, type Range, Transaction } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'

@@ -1,4 +1,4 @@
-import { javaLanguage } from '@codemirror/lang-java'
+import { javaLanguage } from '../java-language'
 import { EditorSelection, type StateEffect } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import type { SyntaxNode, Tree } from '@lezer/common'

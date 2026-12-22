@@ -1,4 +1,4 @@
-import { javaLanguage } from '@codemirror/lang-java'
+import { javaLanguage } from '../../java-language'
 import { addMethodParameterIntention } from './add-parameter'
 import {
   children,

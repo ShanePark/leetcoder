@@ -1,4 +1,4 @@
-import { javaLanguage } from '@codemirror/lang-java'
+import { javaLanguage } from '../java-language'
 import type { SyntaxNode } from '@lezer/common'
 import { isJavaTestMethod } from './test-markers'
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { history, undo } from '@codemirror/commands'
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { EditorState, StateEffect } from '@codemirror/state'
 
 import {

@@ -1,4 +1,4 @@
-import { java } from '@codemirror/lang-java'
+import { java } from '../java-language'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import {
   EditorSelection,

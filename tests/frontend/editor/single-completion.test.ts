@@ -1,5 +1,5 @@
 import { autocompletion, completionStatus, CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 

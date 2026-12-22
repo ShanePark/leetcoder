@@ -1,4 +1,4 @@
-import { javaLanguage } from '@codemirror/lang-java'
+import { javaLanguage } from '../java-language'
 import type { JavaRefactorChange, JavaSyntaxNode } from './types'
 import { children, descendants, methodInvocationReceiverText, nearestAncestor, TYPE_NODES, EXPRESSION_NODES } from './syntax'
 import { collectDeclarations, collectMethods } from './declarations'

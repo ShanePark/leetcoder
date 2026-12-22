@@ -1,4 +1,4 @@
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 import { javaSymbolHighlights } from '../../../src/editor/symbol-highlighting'

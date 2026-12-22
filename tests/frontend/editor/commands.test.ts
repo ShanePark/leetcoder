@@ -1,6 +1,6 @@
 import { closeBrackets, insertBracket } from '@codemirror/autocomplete'
 import { moveLineDown, moveLineUp } from '@codemirror/commands'
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { indentUnit } from '@codemirror/language'
 import { EditorSelection, EditorState, type Transaction, type TransactionSpec } from '@codemirror/state'
 import { runScopeHandlers, type EditorView } from '@codemirror/view'

@@ -7,7 +7,7 @@ import {
   completionStatus,
   startCompletion,
 } from '@codemirror/autocomplete'
-import { java } from '@codemirror/lang-java'
+import { java } from './java-language'
 import {
   foldEffect,
   foldGutter,
