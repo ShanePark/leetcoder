@@ -5,14 +5,14 @@ import type { EditorView } from '@codemirror/view'
 
 import { psLibraryExtension, setPsLibraryMetadata } from '../../../src/completions/library'
 import { javaAutoImports } from '../../../src/editor/auto-import'
-import { applyCompletion, complete, labels } from './helpers'
+import { applyCompletion, complete, labels, shownLabel } from './helpers'
 
 /** Options in popup order for an empty prefix: boost first, then label. */
 function ranked(source: string): string[] {
   const options = complete(source, true)?.options ?? []
   return [...options]
-    .sort((left, right) => (right.boost ?? 0) - (left.boost ?? 0) || left.label.localeCompare(right.label))
-    .map((option) => option.label)
+    .sort((left, right) => (right.boost ?? 0) - (left.boost ?? 0) || shownLabel(left).localeCompare(shownLabel(right)))
+    .map(shownLabel)
 }
 
 function boosted(source: string): string[] {
@@ -20,13 +20,13 @@ function boosted(source: string): string[] {
   return [...options]
     .filter((option) => (option.boost ?? 0) > 0)
     .sort((left, right) => (right.boost ?? 0) - (left.boost ?? 0))
-    .map((option) => option.label)
+    .map(shownLabel)
 }
 
 function applyWithCursor(source: string, label: string): { text: string, cursor: number } {
   const marker = source.indexOf('|')
   const result = complete(source, true)!
-  const completion = result.options.find((option) => option.label === label)!
+  const completion = result.options.find((option) => shownLabel(option) === label)!
   let state = EditorState.create({ doc: `${source.slice(0, marker)}${source.slice(marker + 1)}` })
   const view = {
     get state() { return state },
@@ -57,7 +57,7 @@ describe('completions after new', () => {
   })
 
   it('ranks common implementations for collection interfaces', () => {
-    expect(boosted(method('Map<String, Integer> counts = new |'))).toEqual(['HashMap<>', 'TreeMap<>', 'LinkedHashMap<>'])
+    expect(boosted(method('Map<String, Integer> counts = new |'))).toEqual(['HashMap<>', 'TreeMap<>', 'LinkedHashMap<>', 'EnumMap<>', 'ConcurrentHashMap<>'])
     expect(boosted(method('Set<Integer> seen = new |'))).toEqual(['HashSet<>', 'TreeSet<>', 'LinkedHashSet<>'])
     expect(boosted(method('Deque<int[]> queue = new |'))).toEqual(['ArrayDeque<>', 'LinkedList<>'])
     expect(boosted(method('Queue<Integer> queue = new |'))).toEqual(['ArrayDeque<>', 'LinkedList<>', 'PriorityQueue<>'])
@@ -92,7 +92,7 @@ describe('completions after new', () => {
   it('does not offer anything special without an expected type or outside code', () => {
     expect(boosted(method('var list = new |'))).toEqual([])
     expect(labels(method('var list = new |'), true)).toContain('ArrayList<>')
-    expect(labels(method('String text = "new |"'), true)).toContain('abstract')
+    expect(labels(method('String text = "new |"'), true)).toEqual([])
     expect(complete(method('String text = "new |"'))).toBeNull()
   })
 
@@ -167,7 +167,7 @@ describe.each(['ListNode', 'TreeNode'])('constructor completion of the helper ty
   /** Pick an option in a state running the real import filter, as the editor does. */
   function pick(source: string, label: string, library: boolean): { text: string, cursor: number } {
     const marker = source.indexOf('|')
-    const completion = complete(source, true)!.options.find((option) => option.label === label)!
+    const completion = complete(source, true)!.options.find((option) => shownLabel(option) === label)!
     let state = EditorState.create({
       doc: `${source.slice(0, marker)}${source.slice(marker + 1)}`,
       extensions: [java(), javaAutoImports, psLibraryExtension],

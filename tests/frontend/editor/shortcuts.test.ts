@@ -15,6 +15,7 @@ import {
   isFileSearchAltShortcut,
   isFindAltShortcut,
   isGitCommitAltShortcut,
+  isGoToDefinitionAltShortcut,
   isGitCommitPushShortcut,
   isProjectSearchAltShortcut,
   isShowGitPanelAltShortcut,
@@ -42,15 +43,11 @@ const primaryModifier = typeof navigator !== 'undefined' && /Mac/.test(navigator
 
 const parameterInfoMocks = vi.hoisted(() => ({
   show: vi.fn(() => true),
-  create: vi.fn(),
   handlers: [] as Array<{ keydown?: (event: KeyboardEvent, view: EditorView) => boolean }>,
 }))
 
 vi.mock('../../../src/editor/parameter-info', () => ({
-  createJavaParameterInfo: (request: unknown) => {
-    parameterInfoMocks.create(request)
-    return { extension: [], show: parameterInfoMocks.show }
-  },
+  createJavaParameterInfo: () => ({ extension: [], show: parameterInfoMocks.show }),
 }))
 
 // Verify the editor's actual keymap composition without browser layout.
@@ -113,6 +110,8 @@ describe('Option shortcut matchers', () => {
     expect(isFileSearchAltShortcut({ ...base, code: 'KeyO', shiftKey: true })).toBe(true)
     expect(isProjectSearchAltShortcut({ ...base, code: 'KeyF', shiftKey: true })).toBe(true)
     expect(isFindAltShortcut({ ...base, code: 'KeyF' })).toBe(true)
+    expect(isGoToDefinitionAltShortcut({ ...base, code: 'KeyB' })).toBe(true)
+    expect(isGoToDefinitionAltShortcut({ ...base, code: 'KeyB', shiftKey: true })).toBe(false)
     expect(isShortcutHelpAltShortcut({ ...base, code: 'Slash', shiftKey: true })).toBe(true)
     expect(isLineCutAltShortcut({ ...base, code: 'KeyV' })).toBe(false)
   })
@@ -234,9 +233,7 @@ describe('workspace shortcut matchers', () => {
 describe('parameter info shortcut integration', () => {
   it.each([false, true])('registers both bindings and physical Alt+P on macOS=%s', (mac) => {
     vi.stubGlobal('navigator', { platform: mac ? 'MacIntel' : 'Linux', userAgent: '' })
-    const requestJavaTypeMembers = vi.fn()
-    const editor = new JavaEditor({ ownerDocument: { body: {} } } as HTMLElement, { requestJavaTypeMembers })
-    expect(parameterInfoMocks.create).toHaveBeenCalledWith(requestJavaTypeMembers)
+    const editor = new JavaEditor({ ownerDocument: { body: {} } } as HTMLElement)
     const keys = editor.view.state.facet(keymap).flat().map((binding) => binding.key)
     expect(keys).toContain('Mod-p')
     expect(keys).toContain('Alt-p')

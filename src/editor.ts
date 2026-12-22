@@ -1,10 +1,13 @@
 import {
   autocompletion,
+  clearSnippet,
   closeBrackets,
   closeBracketsKeymap,
   closeCompletion,
   completionKeymap,
   completionStatus,
+  prevSnippetField,
+  snippetKeymap,
   startCompletion,
 } from '@codemirror/autocomplete'
 import { java } from './java-language'
@@ -42,12 +45,13 @@ import {
   tooltips,
 } from '@codemirror/view'
 import {
-  createJavaMemberCompletionSource,
-  javaCompletions,
+  javaCompletionSource,
   finishJavaTemplate,
   javaIterTemplateExtension,
   maskJavaCommentsAndLiterals,
 } from './completions'
+import { replacingRestOfWord } from './completions/accept'
+import { acceptedWordSpacing } from './completions/keywords'
 import type { JavaTypeMembersMetadata } from './backend'
 import { createEditorFontSizeControls } from './editor/font-size'
 import { createJavaParameterInfo } from './editor/parameter-info'
@@ -58,6 +62,7 @@ import {
   setPsLibraryMetadata,
   type PsLibraryMetadata,
 } from './completions/library'
+import { introduceVariableForTemplate } from './completions/templates'
 import type { ClipboardBridge } from './clipboard'
 import { createClipboardBridge } from './clipboard'
 import {
@@ -71,9 +76,9 @@ import { foldableImportBlock, javaFolding, javaImportFolding } from './editor/im
 import { handleJavaIdentifierCallInput } from './editor/method-call-input'
 import { leetcoderHighlight, leetcoderTheme } from './editor/theme'
 import { javaBracketMatching } from './editor/bracket-matching'
-import { insertSingleCompletion, startCompletionOrInsertSingle } from './editor/single-completion'
 import { deleteJavaBracketPair, handleJavaCloserInput } from './editor/closer-input'
 import { javaIndentation } from './editor/java-indent'
+import { completionHistory, insertSingleCompletion, startCompletionOrInsertSingle } from './editor/single-completion'
 import {
   findBareJavaTest,
   findJavaTestMethodAt,
@@ -121,6 +126,7 @@ import {
   insertJavaNewline,
   insertJavaTab,
   introduceJavaVariable,
+  introduceJavaVariableForTemplate,
   javaReindentOnInput,
   lineDocumentChanges,
   moveJavaStatementDown,
@@ -550,7 +556,7 @@ export class JavaEditor {
   constructor(parent: HTMLElement, callbacks: EditorCallbacks = {}) {
     const macPlatform = isMacPlatform()
     const fontSize = createEditorFontSizeControls(macPlatform, callbacks.storage)
-    const parameterInfo = createJavaParameterInfo(callbacks.requestJavaTypeMembers)
+    const parameterInfo = createJavaParameterInfo()
     const save = () => callbacks.onSave?.() !== false
     const run = () => callbacks.onRun?.() !== false
     const runTestAtCursor = (view: EditorView): boolean => {
@@ -599,9 +605,6 @@ export class JavaEditor {
     const introduceVariable = (view: EditorView): boolean => introduceJavaVariable(view, callbacks.onRefactorError)
     const extractMethod = (view: EditorView): boolean => extractJavaMethod(view, callbacks.onRefactorError)
     const inlineField = (view: EditorView): boolean => inlineJavaField(view, callbacks.onRefactorError)
-    const javaCompletionSource = callbacks.requestJavaTypeMembers
-      ? createJavaMemberCompletionSource(callbacks.requestJavaTypeMembers)
-      : javaCompletions
     const reformat = (view: EditorView): boolean => reformatJavaDocument(view, callbacks.onRefactorError)
     const renameSymbol = (view: EditorView): boolean => (
       renameJavaSymbol(view, callbacks.onRefactorError, callbacks.onRenameFile)
@@ -741,6 +744,9 @@ export class JavaEditor {
         syntaxHighlighting(leetcoderHighlight),
         java(),
         javaIterTemplateExtension,
+        introduceVariableForTemplate.of((view, expression, keyTo) => (
+          introduceJavaVariableForTemplate(view, expression, keyTo, callbacks.onRefactorError)
+        )),
         psLibraryExtension,
         javaAutoImports,
         javaImportPruning,
@@ -832,6 +838,11 @@ export class JavaEditor {
         javaRenameExtension,
         fieldEnds,
         Prec.highest(keymap.of(commandBindings(finishTemplateShortcuts, finishJavaTemplate, false))),
+        // An active template takes these keys before all others, so Tab has to be left to `expand-template`.
+        snippetKeymap.of([
+          { key: 'Shift-Tab', run: prevSnippetField },
+          { key: 'Escape', run: (target) => closeCompletion(target) || clearSnippet(target) },
+        ]),
         // Autocompletion's own Prec.highest keymap also binds Ctrl-Space to a
         // plain popup start; this command must run first.
         Prec.highest(keymap.of(commandBindings(completeShortcuts, startCompletionOrInsertSingle, false))),
@@ -850,7 +861,7 @@ export class JavaEditor {
           ...commandBindings(shortcutBindings('increase-editor-font-size'), fontSize.increase),
           ...commandBindings(shortcutBindings('decrease-editor-font-size'), fontSize.decrease),
           ...commandBindings(parameterInfoShortcuts, parameterInfo.show),
-          ...commandBindings(bindings('expand-template'), expandJavaTemplateOnTab, false),
+          ...commandBindings(bindings('expand-template'), replacingRestOfWord(expandJavaTemplateOnTab), false),
           // Run chords intentionally use Ctrl on both macOS and Linux.
           ...commandBindings(saveShortcuts, save),
           ...commandBindings(runTestAtCursorShortcuts, runTestAtCursor),
@@ -898,8 +909,12 @@ export class JavaEditor {
             ? null
             : javaCompletionSource(context))],
           activateOnTyping: true,
+          // As after the space that is typed behind it.
+          activateOnCompletion: ({ label, type }) => type === 'keyword' && label === 'new',
           maxRenderedOptions: 24,
         }),
+        completionHistory,
+        acceptedWordSpacing,
         // Keep tooltips outside the panes that clip the editor's contents.
         tooltips({ parent: parent.ownerDocument.body }),
         EditorView.updateListener.of((update) => {

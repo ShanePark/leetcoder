@@ -7,7 +7,8 @@ import {
   type CompletionResult,
   type CompletionSource,
 } from '@codemirror/autocomplete'
-import { StateEffect, StateField } from '@codemirror/state'
+import { isolateHistory } from '@codemirror/commands'
+import { EditorState, StateEffect, StateField } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 
 const setSingleCompletionRequest = StateEffect.define<boolean>()
@@ -44,13 +45,15 @@ function insertSingleMatch(context: CompletionContext, result: CompletionResult 
   const to = result.to ?? context.pos
   const typed = context.state.sliceDoc(result.from, to).toLowerCase()
   const matches = result.options.filter((option) => option.label.toLowerCase().startsWith(typed))
-  if (matches.length !== 1) return result
+  // The overloads of a call insert the same text, and one with parameters leaves room to choose among them.
+  if (matches.length === 0 || matches.some((option) => option.label !== matches[0].label || option.type !== matches[0].type)) return result
+  const match = matches.find(({ displayLabel }) => displayLabel && !displayLabel.endsWith('()')) ?? matches[0]
   const { state } = context
   // Completion sources run inside CodeMirror's query cycle; apply afterwards,
   // and only if the document and cursor are still where the user asked.
   queueMicrotask(() => {
     if (view.state.doc !== state.doc || !view.state.selection.eq(state.selection)) return
-    applyCompletion(view, matches[0], result.from, to)
+    applyCompletion(view, match, result.from, to)
   })
   return null
 }
@@ -67,6 +70,11 @@ export function insertSingleCompletion(source: CompletionSource): CompletionSour
       : insertSingleMatch(context, result)
   }
 }
+
+/** Undo takes back an accepted suggestion by itself, without what was typed before or after it. */
+export const completionHistory = EditorState.transactionExtender.of((transaction) => (
+  transaction.annotation(pickedCompletion) ? { annotations: isolateHistory.of('full') } : null
+))
 
 /** Explicitly start completion, inserting a lone matching suggestion directly. */
 export function startCompletionOrInsertSingle(view: EditorView): boolean {

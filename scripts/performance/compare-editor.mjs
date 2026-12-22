@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const baselineRef = '87dab17'
 const logPath = process.env.EDITOR_COMPARISON_LOG ?? '/tmp/leetcoder-editor-comparison.log'
-const sourceFiles = ['src/completions/source.ts', 'src/java-format.ts']
+const sourceFiles = ['src/completions/source.ts']
 
 function git(...args) {
   return execFileSync('git', args, { cwd: repository, encoding: 'utf8' }).trim()
@@ -46,14 +46,10 @@ function quote(value) {
 function benchmarkTestSource(baselineRoot, currentRoot) {
   const baselineSource = join(baselineRoot, 'src/completions/source.ts')
   const currentSource = join(currentRoot, 'src/completions/source.ts')
-  const baselineFormat = join(baselineRoot, 'src/java-format.ts')
-  const currentFormat = join(currentRoot, 'src/java-format.ts')
 
   return `import { describe, expect, it } from 'vitest'
 import * as baselineCompletion from ${quote(baselineSource)}
 import * as currentCompletion from ${quote(currentSource)}
-import * as baselineJavaFormat from ${quote(baselineFormat)}
-import * as currentJavaFormat from ${quote(currentFormat)}
 
 const WARMUP_SAMPLES = 4
 const MEASUREMENT_SAMPLES = 20
@@ -91,17 +87,7 @@ const fixtures = [
 ]
 
 function consume(value) {
-  if (typeof value === 'string') {
-    return value.length + (value.charCodeAt(0) || 0)
-  }
-  if (value === null) return 0
-  if ('maskedSource' in value) {
-    return value.maskedSource.length + value.symbols.length * 13 + value.methods.length * 17
-  }
-  if ('parameters' in value) {
-    return value.name.length + value.parameters.length * 11 + value.declaredAt
-  }
-  return 0
+  return value.length + (value.charCodeAt(0) || 0)
 }
 
 function measure(fn, repetitions) {
@@ -174,34 +160,20 @@ describe('editor baseline comparison', () => {
   it('compares baseline and current implementations on identical fixtures', () => {
     console.log('fixtures: UTF-16 code units and UTF-8 bytes')
     for (const fixture of fixtures) {
-      const callName = \`helper\${Math.floor(fixture.methodCount / 2)}(input)\`
-      const callPosition = fixture.source.indexOf(callName) + 3
       const baselineMask = baselineCompletion.maskJavaCommentsAndLiterals(fixture.source)
       const currentMask = currentCompletion.maskJavaCommentsAndLiterals(fixture.source)
-      const baselineFormatted = baselineJavaFormat.formatJavaSource(fixture.source)
-      const currentFormatted = currentJavaFormat.formatJavaSource(fixture.source)
 
       expect(currentMask).toBe(baselineMask)
-      expect(currentFormatted).toBe(baselineFormatted)
       console.log(
         \`\${fixture.name}: utf16=\${fixture.source.length} utf8=\${Buffer.byteLength(fixture.source, 'utf8')} \`
-          + \`mask output equal (length=\${currentMask.length}), format output equal (length=\${currentFormatted.length})\`,
+          + \`mask output equal (length=\${currentMask.length})\`,
       )
 
-      const analyzeBaseline = () => baselineCompletion.analyzeJavaSource(fixture.source, fixture.source.length)
-      const analyzeCurrent = () => currentCompletion.analyzeJavaSource(fixture.source, fixture.source.length)
-      const resolveBaseline = () => baselineCompletion.resolveJavaDefinition(fixture.source, callPosition)
-      const resolveCurrent = () => currentCompletion.resolveJavaDefinition(fixture.source, callPosition)
-      const formatBaseline = () => baselineJavaFormat.formatJavaSource(fixture.source)
-      const formatCurrent = () => currentJavaFormat.formatJavaSource(fixture.source)
       const maskBaseline = () => baselineCompletion.maskJavaCommentsAndLiterals(fixture.source)
       const maskCurrent = () => currentCompletion.maskJavaCommentsAndLiterals(fixture.source)
 
       const repetitions = fixture.methodCount === 12 ? 10 : 1
       runOperation(\`\${fixture.name} mask\`, maskBaseline, maskCurrent, repetitions)
-      runOperation(\`\${fixture.name} analyze\`, analyzeBaseline, analyzeCurrent, repetitions)
-      runOperation(\`\${fixture.name} resolve\`, resolveBaseline, resolveCurrent, repetitions)
-      runOperation(\`\${fixture.name} format\`, formatBaseline, formatCurrent, repetitions)
     }
     console.log(\`measurement sink=\${sink}\`)
   }, 30_000)

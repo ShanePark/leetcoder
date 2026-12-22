@@ -1,9 +1,13 @@
-import { acceptCompletion, nextSnippetField } from '@codemirror/autocomplete'
+import { nextSnippetField } from '@codemirror/autocomplete'
 import { copyLineDown, isolateHistory, toggleComment } from '@codemirror/commands'
 import { ensureSyntaxTree, getIndentation, indentString } from '@codemirror/language'
 import { countColumn, EditorSelection, type ChangeSpec, type SelectionRange, type Text } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
-import { expandJavaPrintTemplate, expandJavaTestTemplate } from '../../completions'
+import {
+  acceptJavaTemplateCompletion,
+  expandJavaLiveTemplate,
+  expandJavaPostfixTemplate,
+} from '../../completions/templates'
 import { javaFormatEdits } from '../../java-format'
 import { diffLines } from '../../line-diff'
 import { importFoldEffects } from '../import-folding'
@@ -87,12 +91,15 @@ export function reformatJavaDocument(view: EditorView, onError?: (message: strin
   return true
 }
 
-/** Snippet navigation takes precedence over expanding a fresh abbreviation. */
+/**
+ * Tab accepts the selected completion, goes to the next template field, expands
+ * the abbreviation before the cursor, or leaves the bracket or string around it.
+ */
 export function expandJavaTemplateOnTab(view: EditorView): boolean {
-  return nextSnippetField(view)
-    || acceptCompletion(view)
-    || expandJavaTestTemplate(view)
-    || expandJavaPrintTemplate(view)
+  return acceptJavaTemplateCompletion(view)
+    || nextSnippetField(view)
+    || expandJavaLiveTemplate(view)
+    || expandJavaPostfixTemplate(view)
     || leaveJavaBracket(view)
 }
 

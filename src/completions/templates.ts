@@ -1,136 +1,54 @@
 import {
   acceptCompletion,
   clearSnippet,
+  closeCompletion,
   completionStatus,
   hasNextSnippetField,
-  hasPrevSnippetField,
   nextSnippetField,
-  pickedCompletion,
   selectedCompletion,
-  snippet,
-  closeCompletion,
   type Completion,
 } from '@codemirror/autocomplete'
-import {
-  Annotation,
-  EditorSelection,
-  EditorState,
-  MapMode,
-  StateEffect,
-  StateField,
-  type Extension,
-  type Transaction,
-  type TransactionSpec,
-} from '@codemirror/state'
-import { ensureSyntaxTree } from '@codemirror/language'
+import { StateEffect, StateField, type EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 
-import {
-  collectJavaSymbols,
-  iterableElementTypeForExpression,
-  iterableVariableNameForExpression,
-  javaIterableCandidates,
-  javaIterableCandidatesFromAnalysis,
-  maskJavaCommentsAndLiterals,
-} from './source'
+import { javaTypeModel } from '../editor/type-model'
+import type { JavaTypeModel } from '../java-types'
 import { importLines } from './imports'
-import type { JavaSymbolAnalysis } from './source'
+import {
+  elementLoopTemplate,
+  extremeVariable,
+  indexLoopTemplate,
+  nearestArray,
+  nearestCollection,
+  nullableVariable,
+  toArrayTemplate,
+} from './live-templates'
+import {
+  finishJavaLoop,
+  insertJavaLoop,
+  isJavaIterVariableNameField,
+  mapTemplateRange,
+} from './loop-template'
 import type { JavaIterableCandidate, JavaPrintTemplateKind } from './model'
+import { javaTemplatePlace, type JavaTemplatePlace } from './template-context'
+import { insertJavaTemplate, type JavaTemplateApply } from './template-insertion'
+import { isJavaArray, isJavaSubtype, iterableCandidates, nearestVariables } from './template-variables'
 
 export type { JavaIterableCandidate, JavaPrintTemplateKind }
+export { isJavaIterVariableNameField, javaIterTemplateExtension } from './loop-template'
+export { expandJavaPostfixTemplate, introduceVariableForTemplate, javaPostfixCompletions } from './postfix-templates'
+export { javaTemplateContext, type JavaTemplateContext } from './template-context'
+export { linkedSnippet } from './template-insertion'
 
-type JavaTemplateKind = JavaPrintTemplateKind | 'mod' | 'iter'
-
-const JAVA_TEMPLATE_KINDS = new Set<JavaTemplateKind>(['sout', 'soutv', 'serr', 'serrv', 'mod', 'iter'])
-
-function isJavaTemplateKind(value: string): value is JavaTemplateKind {
-  return JAVA_TEMPLATE_KINDS.has(value as JavaTemplateKind)
-}
-
-function javaPrintVariable(source: string, position: number): string {
-  // Local/parameter symbols are more useful to print than fields. Keep the
-  // choice deterministic so an abbreviation expands the same way as a picked
-  // completion.
-  const symbols = collectJavaSymbols(source, position)
-    .filter((symbol) => symbol.scopeStart <= position
-      && position <= symbol.scopeEnd
-      && (symbol.kind === 'field' || symbol.declaredAt <= position))
-    .sort((left, right) => {
-      const leftKind = left.kind === 'field' ? 0 : 1
-      const rightKind = right.kind === 'field' ? 0 : 1
-      return rightKind - leftKind || right.declaredAt - left.declaredAt
-    })
-  return symbols[0]?.name ?? 'value'
-}
-
-const SNIPPET_FIELD = /[#$]\{(?:(\d+)(?::([^{}]*))?|([^{}]*))\}/g
-
-/**
- * Like `snippet`, but when several cursors edit a linked field, such as the
- * label and expression of `soutv`, the same text goes in at every cursor and
- * the first placeholder is selected in each. A plain snippet only applies at
- * the main cursor, which splits the linked copies apart.
- */
-export function linkedSnippet(
-  template: string,
-): (view: EditorView, completion: Completion | null, from: number, to: number) => void {
-  const single = snippet(template)
-  let text = ''
-  let placeholder: { from: number; to: number } | null = null
-  let last = 0
-  for (const match of template.matchAll(SNIPPET_FIELD)) {
-    const name = match[2] ?? match[3] ?? ''
-    text += template.slice(last, match.index)
-    if (!placeholder && match[1] !== '0') placeholder = { from: text.length, to: text.length + name.length }
-    text += name
-    last = match.index + match[0].length
-  }
-  text += template.slice(last)
-  const selected = placeholder ?? { from: text.length, to: text.length }
-  return (view, completion, from, to) => {
-    const { state } = view
-    if (state.selection.ranges.length < 2 || /[\r\n]/.test(text)) {
-      single(view, completion, from, to)
-      return
-    }
-    const main = state.selection.main
-    const typed = state.sliceDoc(from, main.from)
-    const trailing = to - main.to
-    view.dispatch(state.update(state.changeByRange((range) => {
-      const start = range.from - typed.length
-      if (state.sliceDoc(start, range.from) !== typed) return { range }
-      return {
-        changes: { from: start, to: range.to + trailing, insert: text },
-        range: EditorSelection.range(start + selected.from, start + selected.to),
-      }
-    }), {
-      scrollIntoView: true,
-      annotations: completion ? [pickedCompletion.of(completion)] : [],
-      userEvent: 'input.complete',
-    }))
-  }
-}
-
-function javaPrintTemplateBody(
-  kind: JavaTemplateKind,
-  variable: string,
-  includeSemicolon: boolean,
-): string {
-  const suffix = includeSemicolon ? ';' : ''
-  if (kind === 'mod') {
-    return `final int MOD = (int) 1e9 + 7${suffix}`
-  }
-
+function javaPrintTemplateBody(kind: JavaPrintTemplateKind, variable: string): string {
   const stream = kind.startsWith('sout') ? 'out' : 'err'
-  if (!kind.endsWith('v')) {
-    return `System.${stream}.println(\${})${suffix}`
-  }
+  if (!kind.endsWith('v')) return `System.${stream}.println(\${})`
 
   // The two occurrences share snippet field 1. CodeMirror selects the first
   // field on activation, so the inferred variable can be replaced while the
   // string label and the expression stay in sync.
   const field = `\${1:${variable}}`
-  return `System.${stream}.println("${field} = " + ${field})${suffix}\${0}`
+  return `System.${stream}.println("${field} = " + ${field})`
 }
 
 function javaIterTemplateBody(candidate: JavaIterableCandidate | null): string {
@@ -221,49 +139,16 @@ function javaTestImportChange(source: string): JavaTestImportChange | null {
   }
 }
 
-function javaTestAbbreviation(source: string, position: number): { from: number } | null {
-  const before = source.slice(0, position)
-  const match = /(?:^|[^A-Za-z0-9_$])(test)$/.exec(before)
-  if (!match) return null
-  return { from: position - match[1].length }
-}
-
-function javaDeclarationContext(state: EditorView['state'], position: number): boolean {
-  const tree = ensureSyntaxTree(state, state.doc.length, 1000)
-  if (!tree) return false
-  let node: typeof tree.topNode | null = tree.resolveInner(position, 1)
-  while (node) {
-    if (node.name === 'Block') return false
-    if (node.name === 'ClassBody' || node.name === 'InterfaceBody' || node.name === 'EnumBody') {
-      return true
-    }
-    node = node.parent
-  }
-  return false
-}
-
 function applyJavaTestTemplate(
   view: EditorView,
   completion: Completion | null,
   from: number,
   to: number,
 ): void {
-  if (!javaDeclarationContext(view.state, to)) return
-  const importChange = javaTestImportChange(view.state.doc.toString())
-  if (importChange) {
-    view.dispatch({
-      changes: { from: importChange.from, insert: importChange.insert },
-      userEvent: 'input.complete',
-    })
-    if (importChange.from <= from) {
-      const offset = importChange.insert.length
-      from += offset
-      to += offset
-    }
-  }
-  snippet(JAVA_TEST_TEMPLATE_BODY)(view, completion, from, to)
-  const name = view.state.selection.main
-  const effects: StateEffect<unknown>[] = [setJavaTestNameField.of({ from: name.from, to: name.to })]
+  const imports = javaTestImportChange(view.state.doc.toString()) ?? []
+  const name = insertJavaTemplate(view, completion, JAVA_TEST_TEMPLATE_BODY, from, to, imports)?.fields.get(1)
+  if (!name) return
+  const effects: StateEffect<unknown>[] = [setJavaTestNameField.of(name)]
   if (view.state.field(javaTestNameField, false) === undefined) {
     effects.unshift(StateEffect.appendConfig.of(javaTestNameField))
   }
@@ -279,7 +164,7 @@ const javaTestNameField = StateField.define<{ from: number, to: number } | null>
       if (effect.is(setJavaTestNameField)) return effect.value
     }
     if (!value) return null
-    const mapped = tr.docChanged ? mapIterTemplateRange(value.from, value.to, tr.changes) : value
+    const mapped = tr.docChanged ? mapTemplateRange(value, tr.changes) : value
     if (!mapped || (tr.selection && !tr.newSelection.ranges.every(
       (range) => range.from >= mapped.from && range.to <= mapped.to,
     ))) return null
@@ -299,180 +184,6 @@ export function isJavaTestNameField(state: EditorState, position = state.selecti
     && position <= name.to
 }
 
-/** Completion entry for the JUnit test live template. */
-export function javaTestCompletion(): Completion {
-  return {
-    label: 'test',
-    type: 'snippet',
-    detail: 'Creates a JUnit test method',
-    apply: (view, completion, from, to) => applyJavaTestTemplate(view, completion, from, to),
-  }
-}
-
-interface JavaIterTemplateSession {
-  targetFrom: number
-  targetTo: number
-  typeFrom: number
-  typeTo: number
-  variableFrom: number
-  variableTo: number
-  loopFrom: number
-  loopTo: number
-  bodyFrom: number
-  bodyTo: number
-  lastAutomaticType: string
-  automaticType: boolean
-  lastAutomaticVariable: string
-  automaticVariable: boolean
-}
-
-const javaIterAutomaticType = Annotation.define<boolean>()
-const javaIterAutomaticVariable = Annotation.define<boolean>()
-const setJavaIterTemplateSession = StateEffect.define<JavaIterTemplateSession | null>()
-
-function mapIterTemplateRange(
-  from: number,
-  to: number,
-  changes: Transaction['changes'],
-): { from: number, to: number } | null {
-  const mappedFrom = changes.mapPos(from, -1, MapMode.TrackDel)
-  const mappedTo = changes.mapPos(to, 1, MapMode.TrackDel)
-  return mappedFrom === null || mappedTo === null ? null : { from: mappedFrom, to: mappedTo }
-}
-
-function mapJavaIterTemplateSession(
-  session: JavaIterTemplateSession,
-  changes: Transaction['changes'],
-): JavaIterTemplateSession | null {
-  const target = mapIterTemplateRange(session.targetFrom, session.targetTo, changes)
-  const type = mapIterTemplateRange(session.typeFrom, session.typeTo, changes)
-  const variable = mapIterTemplateRange(session.variableFrom, session.variableTo, changes)
-  const loop = mapIterTemplateRange(session.loopFrom, session.loopTo, changes)
-  const body = mapIterTemplateRange(session.bodyFrom, session.bodyTo, changes)
-  if (!target || !type || !variable || !loop || !body) return null
-  return {
-    ...session,
-    targetFrom: target.from,
-    targetTo: target.to,
-    typeFrom: type.from,
-    typeTo: type.to,
-    variableFrom: variable.from,
-    variableTo: variable.to,
-    loopFrom: loop.from,
-    loopTo: loop.to,
-    bodyFrom: body.from,
-    bodyTo: body.to,
-  }
-}
-
-function selectionInsideIterLoop(
-  selection: { ranges: readonly { from: number, to: number }[] },
-  session: JavaIterTemplateSession,
-): boolean {
-  return selection.ranges.every((range) => range.from >= session.loopFrom && range.to <= session.loopTo)
-}
-
-function selectionInsideIterVariable(
-  selection: { ranges: readonly { from: number, to: number }[] },
-  session: JavaIterTemplateSession,
-): boolean {
-  return selection.ranges.length === 1
-    && selection.ranges.every((range) => range.from >= session.variableFrom && range.to <= session.variableTo)
-}
-
-/** Whether the active iter snippet is editing its loop variable name. */
-export function isJavaIterVariableNameField(
-  state: EditorState,
-  position = state.selection.main.head,
-): boolean {
-  const session = state.field(javaIterTemplateState, false)
-  if (!session
-    || (!hasNextSnippetField(state) && !hasPrevSnippetField(state))
-    || !selectionInsideIterVariable(state.selection, session)) {
-    return false
-  }
-  return position >= session.variableFrom && position <= session.variableTo
-}
-
-function javaIterTemplateTransactionFilter(tr: Transaction): TransactionSpec | readonly TransactionSpec[] | Transaction {
-  const session = tr.startState.field(javaIterTemplateState, false)
-  if (!session || !tr.docChanged || !tr.changes.touchesRange(session.targetFrom, session.targetTo)) {
-    return tr
-  }
-
-  const mapped = mapJavaIterTemplateSession(session, tr.changes)
-  if (!mapped) return tr
-  const source = tr.newDoc.toString()
-  const target = tr.newDoc.sliceString(mapped.targetFrom, mapped.targetTo)
-  const changes: Array<{ from: number, to: number, insert: string }> = []
-  const annotations = []
-
-  // Type and name choices are independent: changing either field manually
-  // must leave the other field linked to the target.
-  const desiredType = iterableElementTypeForExpression(source, target, mapped.loopFrom)
-  const currentType = tr.newDoc.sliceString(mapped.typeFrom, mapped.typeTo)
-  if (session.automaticType && !tr.changes.touchesRange(session.typeFrom, session.typeTo)
-    && desiredType && currentType === session.lastAutomaticType && currentType !== desiredType) {
-    changes.push({ from: mapped.typeFrom, to: mapped.typeTo, insert: desiredType })
-    annotations.push(javaIterAutomaticType.of(true))
-  }
-  const desiredVariable = iterableVariableNameForExpression(source, target, mapped.loopFrom)
-  const currentVariable = tr.newDoc.sliceString(mapped.variableFrom, mapped.variableTo)
-  if (session.automaticVariable && !tr.changes.touchesRange(session.variableFrom, session.variableTo)
-    && desiredVariable && currentVariable === session.lastAutomaticVariable && currentVariable !== desiredVariable) {
-    changes.push({ from: mapped.variableFrom, to: mapped.variableTo, insert: desiredVariable })
-    annotations.push(javaIterAutomaticVariable.of(true))
-  }
-  return changes.length ? [tr, { changes, sequential: true, annotations }] : tr
-}
-
-const javaIterTemplateState = StateField.define<JavaIterTemplateSession | null>({
-  create: () => null,
-  update(value, tr) {
-    for (const effect of tr.effects) {
-      if (effect.is(setJavaIterTemplateSession)) return effect.value
-    }
-    if (!value) return null
-    const mapped = tr.docChanged ? mapJavaIterTemplateSession(value, tr.changes) : value
-    if (!mapped || (tr.selection && (!selectionInsideIterLoop(tr.newSelection, mapped)
-      || tr.newSelection.ranges.every((range) => range.from >= mapped.bodyFrom && range.to <= mapped.bodyTo)))) return null
-
-    if (tr.isUserEvent('undo') || tr.isUserEvent('redo')) {
-      const source = tr.newDoc.toString()
-      const target = tr.newDoc.sliceString(mapped.targetFrom, mapped.targetTo)
-      const inferred = iterableElementTypeForExpression(source, target, mapped.loopFrom)
-      const inferredVariable = iterableVariableNameForExpression(source, target, mapped.loopFrom)
-      const currentType = tr.newDoc.sliceString(mapped.typeFrom, mapped.typeTo)
-      const currentVariable = tr.newDoc.sliceString(mapped.variableFrom, mapped.variableTo)
-      return {
-        ...mapped,
-        automaticType: inferred === null || inferred === currentType,
-        lastAutomaticType: currentType,
-        automaticVariable: inferredVariable === null || inferredVariable === currentVariable,
-        lastAutomaticVariable: currentVariable,
-      }
-    }
-
-    if (tr.docChanged && tr.changes.touchesRange(value.typeFrom, value.typeTo)) {
-      if (tr.annotation(javaIterAutomaticType) === true) {
-        mapped.lastAutomaticType = tr.newDoc.sliceString(mapped.typeFrom, mapped.typeTo)
-      } else mapped.automaticType = false
-    }
-    if (tr.docChanged && tr.changes.touchesRange(value.variableFrom, value.variableTo)) {
-      if (tr.annotation(javaIterAutomaticVariable) === true) {
-        mapped.lastAutomaticVariable = tr.newDoc.sliceString(mapped.variableFrom, mapped.variableTo)
-      } else mapped.automaticVariable = false
-    }
-    return mapped
-  },
-})
-
-/** State needed to keep an expanded iter target, type, and name linked. */
-export const javaIterTemplateExtension: Extension = [
-  javaIterTemplateState,
-  EditorState.transactionFilter.of(javaIterTemplateTransactionFilter),
-]
-
 /** Finish the active iter template at its body placeholder. */
 export function finishJavaIterTemplate(view: EditorView): boolean {
   // Completion's own keymap normally runs first. Keep the same precedence for
@@ -483,48 +194,12 @@ export function finishJavaIterTemplate(view: EditorView): boolean {
   // interaction delay. Keep Enter with the popup until it can be accepted.
   if (completionStatus(view.state) === 'active' && selectedCompletion(view.state)) return true
 
-  const session = view.state.field(javaIterTemplateState, false)
-  if (!session
-    || !selectionInsideIterLoop(view.state.selection, session)
-    // Escape is handled by CodeMirror's private snippet state. If it has
-    // already cleared that state, do not let the stale custom session turn a
-    // later ordinary Enter into a template finish.
-    || (!hasNextSnippetField(view.state) && !hasPrevSnippetField(view.state))) return false
-
-  const bodyPosition = session.bodyFrom
-  // clearSnippet removes snippet field ranges; the custom state effect below
-  // clears the reactive iter linkage in the same user-visible action.
-  clearSnippet(view)
-  view.dispatch({
-    selection: { anchor: bodyPosition },
-    effects: setJavaIterTemplateSession.of(null),
-    scrollIntoView: true,
-  })
-  return true
+  return finishJavaLoop(view)
 }
 
-/**
- * Finish the active live template at its final field.
- *
- * Completion acceptance and snippet navigation share the Enter key in the
- * editor. Once a completion is accepted, advance through the remaining
- * snippet fields in the same command so linked fields cannot receive a
- * newline as multiple cursors.
- */
+/** Go to the final field of the active live template, so that no linked field receives a line break. */
 function finishActiveJavaTemplate(view: EditorView): boolean {
-  const session = view.state.field(javaIterTemplateState, false)
-  if (session && selectionInsideIterLoop(view.state.selection, session)
-    && (hasNextSnippetField(view.state) || hasPrevSnippetField(view.state))) {
-    const bodyPosition = session.bodyFrom
-    clearSnippet(view)
-    view.dispatch({
-      selection: { anchor: bodyPosition },
-      effects: setJavaIterTemplateSession.of(null),
-      scrollIntoView: true,
-    })
-    return true
-  }
-
+  if (finishJavaLoop(view)) return true
   if (hasNextSnippetField(view.state)) {
     while (nextSnippetField(view)) {
       // The last call selects the final field and clears CodeMirror's active
@@ -541,53 +216,30 @@ function finishActiveJavaTemplate(view: EditorView): boolean {
   return true
 }
 
-function selectionInsideJavaIterTarget(
-  selection: { ranges: readonly { from: number, to: number }[] },
-  session: JavaIterTemplateSession,
-): boolean {
-  return selection.ranges.length === 1
-    && selection.ranges.every((range) => range.from >= session.targetFrom && range.to <= session.targetTo)
+/** Whether the cursor is in the name of something new, which no completion may replace. */
+function isJavaTemplateNameField(state: EditorState): boolean {
+  return isJavaTestNameField(state) || isJavaIterVariableNameField(state)
 }
 
-function isJavaIterCompletion(completion: Completion | null): boolean {
-  return completion?.label === 'iter' || completion?.label.startsWith('iter (') === true
+/**
+ * Accept the selected completion. The cursor stays in its template field, as
+ * the accepted name may be the start of an expression: `s` of
+ * `s.toCharArray()`.
+ */
+export function acceptJavaTemplateCompletion(view: EditorView): boolean {
+  if (isJavaTemplateNameField(view.state)) {
+    closeCompletion(view)
+    return false
+  }
+  return acceptCompletion(view)
 }
 
 export function finishJavaTemplate(view: EditorView): boolean {
-  if (isJavaTestNameField(view.state)) {
+  if (isJavaTemplateNameField(view.state)) {
     closeCompletion(view)
     return finishActiveJavaTemplate(view)
   }
-  const iterSessionBeforeAccept = view.state.field(javaIterTemplateState, false)
-  const hadActiveSnippetBeforeAccept = hasNextSnippetField(view.state) || hasPrevSnippetField(view.state)
-  if (iterSessionBeforeAccept
-    && hadActiveSnippetBeforeAccept
-    && selectionInsideIterVariable(view.state.selection, iterSessionBeforeAccept)) {
-    closeCompletion(view)
-    return finishActiveJavaTemplate(view)
-  }
-  const iterTargetBeforeAccept = iterSessionBeforeAccept
-    && selectionInsideJavaIterTarget(view.state.selection, iterSessionBeforeAccept)
-  const selectedBeforeAccept = selectedCompletion(view.state)
-  if (acceptCompletion(view)) {
-    // The target expression is the first stop when an iter template is
-    // expanded. Once the user accepts a completion while editing that target,
-    // skip the inferred type and select the editable loop variable instead.
-    // Keep a newly inserted iter completion on its first target stop so a
-    // nested template does not skip its own expression field.
-    if (hadActiveSnippetBeforeAccept
-      && iterTargetBeforeAccept
-      && !isJavaIterCompletion(selectedBeforeAccept)) {
-      nextSnippetField(view)
-      nextSnippetField(view)
-    } else if (hadActiveSnippetBeforeAccept && !iterSessionBeforeAccept
-      && view.state.selection.ranges.every((range) => range.empty)) {
-      // A selected range is the accepted completion's own placeholder, such
-      // as the argument of `toString(${array})`; stay there to fill it in.
-      finishActiveJavaTemplate(view)
-    }
-    return true
-  }
+  if (acceptCompletion(view)) return true
 
   // A selected completion can be temporarily unaccepted during CodeMirror's
   // interaction delay. Keep Enter with the popup until it can be accepted.
@@ -598,100 +250,34 @@ export function finishJavaTemplate(view: EditorView): boolean {
   return finishActiveJavaTemplate(view)
 }
 
-function matchingLoopEnd(source: string, loopFrom: number): number {
-  const masked = maskJavaCommentsAndLiterals(source)
-  const open = masked.indexOf('{', loopFrom)
-  if (open < 0) return source.length
-  let depth = 0
-  for (let index = open; index < masked.length; index += 1) {
-    if (masked[index] === '{') depth += 1
-    else if (masked[index] === '}' && --depth === 0) return index + 1
-  }
-  return source.length
+/** The semicolon that ends a template's statement, unless one is there already or a lambda takes none. */
+function statementEnd(source: string, position: number): string {
+  return /^[\t ]*;/.test(source.slice(position)) || javaTemplatePlace(source, position).lambdaBody ? '' : ';'
 }
 
-function registerJavaIterTemplateSession(view: EditorView, from: number): void {
-  const state = view.state
-  const targetSelection = state.selection.main
-  if (state.selection.ranges.length !== 1 || targetSelection.empty) return
-  const source = state.doc.toString()
-  const loopFrom = source.indexOf('for (', from)
-  if (loopFrom < 0) return
-  const lineEnd = source.indexOf('\n', loopFrom)
-  const header = source.slice(loopFrom, lineEnd < 0 ? source.length : lineEnd)
-  const headerMatch = /^for \((.+?)\s+([A-Za-z_$][\w$]*)\s*:\s*(.+?)\)\s*\{/.exec(header)
-  if (!headerMatch) return
-  const parsedTypeFrom = loopFrom + 'for ('.length
-  const parsedTypeTo = parsedTypeFrom + headerMatch[1].length
-  const variableFrom = parsedTypeTo + (/^[\t ]*/.exec(source.slice(parsedTypeTo))?.[0].length ?? 0)
-  const variableTo = variableFrom + headerMatch[2].length
-  const bodyLineStart = source.indexOf('\n', loopFrom) + 1
-  const bodyIndent = /^[\t ]*/.exec(source.slice(bodyLineStart))?.[0].length ?? 0
-  const effects: StateEffect<unknown>[] = [setJavaIterTemplateSession.of({
-    targetFrom: targetSelection.from,
-    targetTo: targetSelection.to,
-    typeFrom: parsedTypeFrom,
-    typeTo: parsedTypeTo,
-    variableFrom,
-    variableTo,
-    loopFrom,
-    loopTo: matchingLoopEnd(source, loopFrom),
-    bodyFrom: bodyLineStart + bodyIndent,
-    bodyTo: bodyLineStart + bodyIndent,
-    lastAutomaticType: source.slice(parsedTypeFrom, parsedTypeTo),
-    automaticType: true,
-    lastAutomaticVariable: source.slice(variableFrom, variableTo),
-    automaticVariable: true,
-  })]
-  if (state.field(javaIterTemplateState, false) === undefined) {
-    effects.unshift(StateEffect.appendConfig.of(javaIterTemplateExtension))
+/** An `apply` that inserts a template built from the code around it. */
+function insertBuilt(build: (model: JavaTypeModel, position: number, end: string) => string): JavaTemplateApply {
+  return (view, completion, from, to) => {
+    const end = statementEnd(view.state.doc.toString(), to)
+    insertJavaTemplate(view, completion, build(javaTypeModel(view.state), from, end), from, to)
   }
-  view.dispatch({ effects })
 }
 
-function followingJavaSemicolon(source: string, position: number): boolean {
-  return /^[\t ]*;/.test(source.slice(position))
+function applyJavaPrintTemplate(kind: JavaPrintTemplateKind): JavaTemplateApply {
+  return insertBuilt((model, position, end) => {
+    const body = javaPrintTemplateBody(kind, nearestVariables(model, position)[0]?.name ?? 'value')
+    return `${body}${end}${kind.endsWith('v') ? '${0}' : ''}`
+  })
 }
 
-function applyJavaPrintTemplate(
-  view: EditorView,
-  kind: JavaTemplateKind,
-  from: number,
-  to: number,
-  completion: Completion | null,
-): void {
-  const source = view.state.doc.toString()
-  if (kind === 'iter') {
-    const candidate = javaIterableCandidates(source, to)[0] ?? null
-    snippet(javaIterTemplateBody(candidate))(view, completion, from, to)
-    registerJavaIterTemplateSession(view, from)
-    return
-  }
-  const variable = javaPrintVariable(source, to)
-  const body = javaPrintTemplateBody(kind, variable, !followingJavaSemicolon(source, to))
-  snippet(body)(view, completion, from, to)
+function applyIndexLoop(view: EditorView, completion: Completion | null, from: number, to: number): void {
+  insertJavaTemplate(view, completion, indexLoopTemplate(javaTypeModel(view.state), from), from, to)
+  // The limit is what changes most; the index is one step back.
+  nextSnippetField(view)
 }
 
-export function javaPrintCompletion(kind: JavaPrintTemplateKind | 'mod'): Completion {
-  if (kind === 'mod') {
-    return {
-      label: kind,
-      type: 'snippet',
-      detail: 'Declares the common modulo constant',
-      apply: (view, completion, from, to) => applyJavaPrintTemplate(view, kind, from, to, completion),
-    }
-  }
-
-  const stream = kind.startsWith('sout') ? 'out' : 'err'
-  const detail = kind.endsWith('v')
-    ? `Prints a value to System.${stream}`
-    : `Prints a string to System.${stream}`
-  return {
-    label: kind,
-    type: 'snippet',
-    detail,
-    apply: (view, completion, from, to) => applyJavaPrintTemplate(view, kind, from, to, completion),
-  }
+function applyJavaIterTemplate(candidate: JavaIterableCandidate | null): JavaTemplateApply {
+  return (view, completion, from, to) => insertJavaLoop(view, completion, javaIterTemplateBody(candidate), from, to)
 }
 
 export function javaIterCompletion(candidate: JavaIterableCandidate | null, label = 'iter'): Completion {
@@ -702,99 +288,194 @@ export function javaIterCompletion(candidate: JavaIterableCandidate | null, labe
     label,
     type: 'snippet',
     detail,
-    apply: (view, completion, from, to) => {
-      snippet(javaIterTemplateBody(candidate))(view, completion, from, to)
-      registerJavaIterTemplateSession(view, from)
-    },
+    apply: applyJavaIterTemplate(candidate),
   }
 }
 
-export function javaIterCompletions(
-  source: string,
-  position: number,
-  analysis?: JavaSymbolAnalysis,
-): Completion[] {
-  const candidates = analysis
-    ? javaIterableCandidatesFromAnalysis(source, position, analysis)
-    : javaIterableCandidates(source, position)
+function javaIterCompletions(model: JavaTypeModel, position: number): Completion[] {
+  const candidates = iterableCandidates(model, position)
   if (candidates.length <= 1) {
     return [javaIterCompletion(candidates[0] ?? null)]
   }
-  return candidates.map((candidate) => javaIterCompletion(candidate, `iter (${candidate.name})`))
+  // The popup sorts equal matches by name; the boosts keep the order in which Tab picks.
+  return candidates.map((candidate, index) => ({
+    ...javaIterCompletion(candidate, `iter (${candidate.name})`),
+    boost: Math.max(-99, -index),
+  }))
 }
 
-function javaPrintAbbreviation(source: string, position: number): { kind: JavaTemplateKind, from: number } | null {
-  const before = source.slice(0, position)
-  const match = /(?:^|[^A-Za-z0-9_$])((?:soutv|serrv|sout|serr|mod|iter))$/.exec(before)
-  if (!match || !isJavaTemplateKind(match[1])) {
-    return null
+const elementLoopCandidates = {
+  array: (model: JavaTypeModel, position: number) => iterableCandidates(model, position, isJavaArray),
+  list: (model: JavaTypeModel, position: number) => (
+    iterableCandidates(model, position, (variable) => isJavaSubtype(model, variable, 'java.util.List'))
+  ),
+}
+
+function applyElementLoop(kind: 'array' | 'list', backwards = false): JavaTemplateApply {
+  return (view, completion, from, to) => {
+    const model = javaTypeModel(view.state)
+    const candidate = elementLoopCandidates[kind](model, from)[0] ?? { name: kind, variableName: 'item' }
+    insertJavaLoop(view, completion, elementLoopTemplate(model, from, candidate, kind, backwards), from, to)
   }
-  return { kind: match[1], from: position - match[1].length }
 }
 
-/** Expand a Java live-template abbreviation at the current cursor. */
-export function expandJavaPrintTemplate(view: EditorView): boolean {
+function applyExtreme(method: 'max' | 'min'): JavaTemplateApply {
+  return insertBuilt((model, position, end) => {
+    const target = `\${1:${extremeVariable(model, position, method)?.name ?? method}}`
+    return `${target} = Math.${method}(${target}, \${2})${end}\${0}`
+  })
+}
+
+function applyNullCheck(operator: '==' | '!='): JavaTemplateApply {
+  return insertBuilt((model, position) => (
+    `if (\${1:${nullableVariable(model, position)?.name ?? 'value'}} ${operator} null) {\n\t\${0}\n}`
+  ))
+}
+
+const isStatement = (place: JavaTemplatePlace): boolean => place.context === 'statement'
+const isPrintable = (place: JavaTemplatePlace): boolean => isStatement(place) || place.lambdaBody
+const isMember = (place: JavaTemplatePlace): boolean => place.context === 'member' && place.inType && place.fresh
+const isValue = (place: JavaTemplatePlace): boolean => place.context === 'expression' && place.fresh
+
+/** A live template, expanded by Tab after its key or picked in the completion popup. */
+interface JavaLiveTemplate {
+  key: string
+  detail: string
+  fits: (place: JavaTemplatePlace) => boolean
+  /** Whether the code around has something for the template to work on. The popup leaves it out otherwise. */
+  isUseful?: (model: JavaTypeModel, position: number) => boolean
+  apply: JavaTemplateApply
+}
+
+const JAVA_LIVE_TEMPLATES: readonly JavaLiveTemplate[] = [
+  { key: 'sout', detail: 'Prints a string to System.out', fits: isPrintable, apply: applyJavaPrintTemplate('sout') },
+  { key: 'soutv', detail: 'Prints a value to System.out', fits: isPrintable, apply: applyJavaPrintTemplate('soutv') },
+  { key: 'serr', detail: 'Prints a string to System.err', fits: isPrintable, apply: applyJavaPrintTemplate('serr') },
+  { key: 'serrv', detail: 'Prints a value to System.err', fits: isPrintable, apply: applyJavaPrintTemplate('serrv') },
+  {
+    key: 'mod',
+    detail: 'Declares the common modulo constant',
+    fits: (place) => isStatement(place) || isMember(place),
+    apply: insertBuilt((_model, _position, end) => `final int MOD = (int) 1e9 + 7${end}`),
+  },
+  { key: 'fori', detail: 'Creates an index loop', fits: isStatement, apply: applyIndexLoop },
+  {
+    key: 'iter',
+    detail: 'Creates an enhanced for loop',
+    fits: isStatement,
+    apply: (view, completion, from, to) => {
+      const candidate = iterableCandidates(javaTypeModel(view.state), from)[0] ?? null
+      applyJavaIterTemplate(candidate)(view, completion, from, to)
+    },
+  },
+  {
+    key: 'itar',
+    detail: 'Loops over an array by index',
+    fits: isStatement,
+    isUseful: (model, position) => elementLoopCandidates.array(model, position).length > 0,
+    apply: applyElementLoop('array'),
+  },
+  {
+    key: 'ritar',
+    detail: 'Loops over an array from its end',
+    fits: isStatement,
+    isUseful: (model, position) => elementLoopCandidates.array(model, position).length > 0,
+    apply: applyElementLoop('array', true),
+  },
+  {
+    key: 'itli',
+    detail: 'Loops over a List by index',
+    fits: isStatement,
+    isUseful: (model, position) => elementLoopCandidates.list(model, position).length > 0,
+    apply: applyElementLoop('list'),
+  },
+  {
+    key: 'mx',
+    detail: 'Raises a variable to a larger value',
+    fits: isStatement,
+    isUseful: (model, position) => extremeVariable(model, position, 'max') !== undefined,
+    apply: applyExtreme('max'),
+  },
+  {
+    key: 'mn',
+    detail: 'Lowers a variable to a smaller value',
+    fits: isStatement,
+    isUseful: (model, position) => extremeVariable(model, position, 'min') !== undefined,
+    apply: applyExtreme('min'),
+  },
+  {
+    key: 'ifn',
+    detail: 'Checks whether a value is null',
+    fits: isStatement,
+    isUseful: (model, position) => nullableVariable(model, position) !== undefined,
+    apply: applyNullCheck('=='),
+  },
+  {
+    key: 'inn',
+    detail: 'Checks whether a value is not null',
+    fits: isStatement,
+    isUseful: (model, position) => nullableVariable(model, position) !== undefined,
+    apply: applyNullCheck('!='),
+  },
+  {
+    key: 'lst',
+    detail: 'Reads the last element of an array',
+    fits: (place) => isStatement(place) || isValue(place),
+    isUseful: (model, position) => nearestArray(model, position) !== undefined,
+    apply: insertBuilt((model, position) => {
+      const target = `\${1:${nearestArray(model, position)?.name ?? 'array'}}`
+      return `${target}[${target}.length - 1]\${0}`
+    }),
+  },
+  {
+    key: 'toar',
+    detail: 'Copies a collection into an array',
+    fits: isValue,
+    isUseful: (model, position) => nearestCollection(model, position) !== undefined,
+    apply: insertBuilt((model, position) => toArrayTemplate(model, position, nearestCollection(model, position))),
+  },
+  { key: 'thr', detail: 'Throws a new exception', fits: isStatement, apply: insertBuilt(() => 'throw new ${0}') },
+  {
+    key: 'St',
+    detail: 'Inserts the String type',
+    fits: (place) => isStatement(place) || isValue(place) || (place.context === 'member' && place.inType),
+    // The type itself is in the popup already.
+    isUseful: () => false,
+    apply: insertBuilt(() => 'String ${0}'),
+  },
+  { key: 'psf', detail: 'Declares a constant', fits: isMember, apply: insertBuilt(() => 'public static final ${0}') },
+  {
+    key: 'psvm',
+    detail: 'Creates a main method',
+    fits: isMember,
+    apply: insertBuilt(() => 'public static void main(String[] args) {\n\t${0}\n}'),
+  },
+  { key: 'test', detail: 'Creates a JUnit test method', fits: isMember, apply: applyJavaTestTemplate },
+]
+
+/** Completion entries of the live templates that fit at a position. */
+export function javaTemplateCompletions(state: EditorState, position: number): Completion[] {
+  const place = javaTemplatePlace(state.doc.toString(), position)
+  const model = javaTypeModel(state)
+  return JAVA_LIVE_TEMPLATES
+    .filter(({ fits, isUseful }) => fits(place) && (isUseful?.(model, position) ?? true))
+    .flatMap(({ key, detail, apply }) => key === 'iter'
+      ? javaIterCompletions(model, position)
+      : [{ label: key, type: 'snippet', detail, apply }])
+}
+
+/** Expand the live-template abbreviation that ends at the cursor, or at every one of several cursors. */
+export function expandJavaLiveTemplate(view: EditorView): boolean {
   const { state } = view
-  if (state.selection.ranges.length !== 1 || !state.selection.main.empty) {
-    return false
-  }
+  if (!state.selection.ranges.every(({ empty }) => empty)) return false
   const position = state.selection.main.head
   const source = state.doc.toString()
-  const abbreviation = javaPrintAbbreviation(source, position)
-  if (!abbreviation) {
-    return false
-  }
-
-  // Keep abbreviations in comments and literals inert. Masking preserves
-  // source offsets, which lets the same range be passed to the snippet API.
-  const masked = maskJavaCommentsAndLiterals(source)
-  if (masked.slice(abbreviation.from, position) !== source.slice(abbreviation.from, position)) {
-    return false
-  }
-  if (/[A-Za-z0-9_$]/.test(source[position] ?? '')) {
-    return false
-  }
-
-  // Live templates produce a statement. Requiring the abbreviation to be the
-  // only code on its line prevents accidental expansion of `return sout` or a
-  // property-like expression while retaining normal indentation.
-  const lineStart = source.lastIndexOf('\n', abbreviation.from - 1) + 1
-  const linePrefix = source.slice(lineStart, abbreviation.from)
-  if (!/^[\t ]*$/.test(linePrefix)) {
-    return false
-  }
-
-  applyJavaPrintTemplate(view, abbreviation.kind, abbreviation.from, position, null)
-  return true
-}
-
-/** Expand the `test` live-template abbreviation at a class declaration. */
-export function expandJavaTestTemplate(view: EditorView): boolean {
-  const { state } = view
-  if (state.selection.ranges.length !== 1 || !state.selection.main.empty) {
-    return false
-  }
-  const position = state.selection.main.head
-  const source = state.doc.toString()
-  const abbreviation = javaTestAbbreviation(source, position)
-  if (!abbreviation || !javaDeclarationContext(state, abbreviation.from)) {
-    return false
-  }
-
-  const masked = maskJavaCommentsAndLiterals(source)
-  if (masked.slice(abbreviation.from, position) !== source.slice(abbreviation.from, position)) {
-    return false
-  }
-  if (/[A-Za-z0-9_$]/.test(source[position] ?? '')) {
-    return false
-  }
-
-  const lineStart = source.lastIndexOf('\n', abbreviation.from - 1) + 1
-  const linePrefix = source.slice(lineStart, abbreviation.from)
-  if (!/^[\t ]*$/.test(linePrefix)) {
-    return false
-  }
-
-  applyJavaTestTemplate(view, null, abbreviation.from, position)
+  if (/[\w$]/.test(source[position] ?? '')) return false
+  const key = /[\w$]*$/.exec(source.slice(0, position))![0]
+  const from = position - key.length
+  const template = JAVA_LIVE_TEMPLATES.find((candidate) => candidate.key === key)
+  if (!template?.fits(javaTemplatePlace(source, position))
+    || javaTypeModel(state).visibleVariables(from).some(({ name }) => name === key)) return false
+  template.apply(view, null, from, position)
   return true
 }

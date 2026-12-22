@@ -2,60 +2,24 @@ import { describe, expect, it } from 'vitest'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { CompletionContext } from '@codemirror/autocomplete'
 import type { EditorView } from '@codemirror/view'
-import { collectJavaSymbols, javaCompletions, psLibraryExtension, setPsLibraryMetadata } from '../../../src/completions'
+import { javaCompletions, psLibraryExtension } from '../../../src/completions'
 import type { PsLibraryMetadata } from '../../../src/completions'
-import { complete, labels, applyCompletion } from './helpers'
+import {
+  applyCompletion, applyCompletionState, complete, completeWithLookup, labels, members, projectType, projectTypes, ranked, shownLabel,
+} from './helpers'
 
-const psV1: PsLibraryMetadata = {
-  fingerprint: 'ps-v1',
-  methods: [
-    { name: 'strList', returnType: 'java.util.List<java.util.List<java.lang.String>>', parameters: [{ name: 'input', typeName: 'java.lang.String' }] },
-    { name: 'intList', returnType: 'java.util.List<java.util.List<java.lang.Integer>>', parameters: [{ name: null, typeName: 'java.lang.String' }] },
-    { name: 'intArray', returnType: 'int[][]', parameters: [{ name: null, typeName: 'int[]' }] },
-    { name: 'flag', returnType: 'boolean', parameters: [{ name: null, typeName: 'boolean' }] },
-  ],
-}
+const psAvailable: PsLibraryMetadata = { fingerprint: 'ps', methods: [{ name: 'intList', returnType: 'int', parameters: [] }] }
+const Ps = projectType('io.github.shanepark.Ps', { methods: [
+  'static java.util.List<java.util.List<java.lang.String>> strList(java.lang.String input)',
+  'static java.util.List<java.util.List<java.lang.Integer>> intList(java.lang.String)',
+  'static int[][] intArray(int[])',
+  'static boolean flag(boolean)',
+] })
 
-function completeWithPs(source: string, metadata: PsLibraryMetadata | null = psV1) {
-  const marker = source.indexOf('|')
-  const cursor = marker >= 0 ? marker : source.length
-  const document = marker >= 0 ? `${source.slice(0, marker)}${source.slice(marker + 1)}` : source
-  let state = EditorState.create({ doc: document, extensions: [psLibraryExtension] })
-  if (metadata) state = state.update({ effects: setPsLibraryMetadata.of(metadata) }).state
-  const context = {
-    state,
-    pos: cursor,
-    explicit: false,
-    matchBefore(pattern: RegExp) {
-      const before = document.slice(0, cursor)
-      const anchoredPattern = new RegExp(`(?:${pattern.source})$`, pattern.flags.replace(/[gy]/g, ''))
-      const match = anchoredPattern.exec(before)
-      if (!match) return null
-      return { from: cursor - match[0].length, to: cursor, text: match[0] }
-    },
-  } as unknown as CompletionContext
-  return { state, result: javaCompletions(context), cursor, document }
-}
-
-function psLabels(source: string, metadata: PsLibraryMetadata | null = psV1): string[] {
-  return completeWithPs(source, metadata).result?.options.map((option) => option.label) ?? []
-}
-
-function applyPsCompletion(source: string, label: string, metadata: PsLibraryMetadata = psV1): string {
-  const { state: initialState, result, cursor } = completeWithPs(source, metadata)
-  if (!result) throw new Error('No completion result')
-  const completion = result.options.find((option) => option.label === label)
-  if (!completion) throw new Error(`Completion not found: ${label}`)
-  let state = initialState
-  const view = {
-    get state() { return state },
-    dispatch(spec: Parameters<EditorState['update']>[0]) {
-      state = state.update(spec).state
-    },
-  } as unknown as import('@codemirror/view').EditorView
-  if (typeof completion.apply === 'function') completion.apply(view, completion, result.from, cursor)
-  else state = state.update({ changes: { from: result.from, to: cursor, insert: completion.apply ?? completion.label } }).state
-  return state.doc.toString()
+/** Complete in a project that has the `Ps` library. */
+async function psLabels(source: string, type = Ps): Promise<string[]> {
+  const extensions = psLibraryExtension.init(() => psAvailable)
+  return (await completeWithLookup(source, projectTypes(type), extensions))?.options.map(shownLabel) ?? []
 }
 
 describe('lightweight Java completions', () => {
@@ -67,9 +31,9 @@ describe('lightweight Java completions', () => {
     expect(result?.options.map((option) => option.label)).not.toContain('const')
   })
 
-  it('preserves ordinary keyword completion insertion', () => {
-    expect(applyCompletion('class Solution { void solve() { while (true) { bre| } } }', 'break'))
-      .toBe('class Solution { void solve() { while (true) { break } } }')
+  it.each(['bre|', 'bre|;'])('completes the break statement in %s', (word) => {
+    expect(applyCompletion(`class Solution { void solve() { while (true) { ${word} } } }`, 'break'))
+      .toBe('class Solution { void solve() { while (true) { break; } } }')
   })
 
   it.each([
@@ -167,107 +131,61 @@ it('keeps static imports in a separate group', () => {
     )
   })
 
-it('uses project Ps metadata for type and method completions, including return types and snippets', () => {
-    const source = 'package example;\n\nclass Solution { Ps| value; }'
-    expect(applyPsCompletion(source, 'Ps')).toBe(
+it('completes the project Ps type with its import, and its methods with their return types', async () => {
+    const source = 'package example;\n\nclass Solution { P| value; }'
+    expect(applyCompletion(source, 'Ps', psLibraryExtension.init(() => psAvailable))).toBe(
       'package example;\n\nimport io.github.shanepark.Ps;\n\nclass Solution { Ps value; }',
     )
 
     const imported = 'import io.github.shanepark.Ps;\nclass Solution { void test() { Ps.| } }'
-    expect(psLabels(imported)).toEqual(expect.arrayContaining([
-      'strList(java.lang.String input)',
-      'intList(java.lang.String value)',
-      'intArray(int[] array)',
-      'flag(boolean condition)',
+    expect(await psLabels(imported)).toEqual(expect.arrayContaining([
+      'strList(String input)', 'intList(String)', 'intArray(int[])', 'flag(boolean)',
     ]))
-    expect(psLabels(imported)).not.toContain('toString()')
-
-    const typed = 'import io.github.shanepark.Ps;\nclass Solution { void test() { Ps.intL| } }'
-    const result = completeWithPs(typed)
-    expect(result.result?.from).toBe(typed.indexOf('|') - 'intL'.length)
-    const option = result.result?.options.find((item) => item.label === 'intList(java.lang.String value)')
-    expect(option?.detail).toBe('java.util.List<java.util.List<java.lang.Integer>>')
-    expect(applyPsCompletion(typed, 'intList(java.lang.String value)')).toContain('Ps.intList(value)')
-    expect(applyPsCompletion(typed.replace('intL|', 'flag|'), 'flag(boolean condition)')).toContain('Ps.flag(condition)')
+    expect(await psLabels(imported)).not.toContain('toString()')
+    const result = await completeWithLookup(imported.replace('Ps.|', 'Ps.intL|'), projectTypes(Ps))
+    expect(result?.options.find((option) => option.label === 'intList')?.detail).toBe('List<List<Integer>>')
   })
 
 it('does not suggest Ps when the project metadata is missing or has no public methods', () => {
-    expect(psLabels('class Solution { Ps| value; }', null)).not.toContain('Ps')
-    expect(psLabels('class Solution { void test() { Ps.| } }', null)).toEqual([])
-
-    const emptyMetadata: PsLibraryMetadata = { fingerprint: 'empty', methods: [] }
-    expect(psLabels('class Solution { Ps| value; }', emptyMetadata)).not.toContain('Ps')
-    expect(psLabels('class Solution { void test() { Ps.| } }', emptyMetadata)).toEqual([])
-
-    expect(psLabels('class Solution { void test() { intL| } }')).not.toContain('intList(java.lang.String value)')
+    const source = 'class Solution { P| value; }'
+    expect(labels(source)).not.toContain('Ps')
+    expect(complete(source, false, psLibraryExtension.init(() => ({ fingerprint: 'empty', methods: [] })))
+      ?.options.map(shownLabel)).not.toContain('Ps')
   })
 
-it('deduplicates Ps type imports and does not expose static helpers without a static import', () => {
-    expect(applyPsCompletion(
-      'import io.github.shanepark.Ps;\nclass Solution { Ps| value; }',
-      'Ps',
-    )).toBe('import io.github.shanepark.Ps;\nclass Solution { Ps value; }')
-    expect(applyPsCompletion(
-      'import io.github.shanepark.*;\nclass Solution { Ps| value; }',
-      'Ps',
-    )).toBe('import io.github.shanepark.*;\nclass Solution { Ps value; }')
-    expect(psLabels('class Solution { void test() { intL| } }')).not.toContain('intList(java.lang.String value)')
+it('deduplicates Ps type imports', () => {
+    for (const line of ['import io.github.shanepark.Ps;', 'import io.github.shanepark.*;']) {
+      expect(applyCompletion(`${line}\nclass Solution { P| value; }`, 'Ps', psLibraryExtension.init(() => psAvailable)))
+        .toBe(`${line}\nclass Solution { Ps value; }`)
+    }
   })
 
-it('reflects added, removed, and overloaded Ps methods when the project version changes', () => {
+it('reflects added, removed, and overloaded Ps methods when the project version changes', async () => {
     const source = 'import io.github.shanepark.Ps;\nclass Solution { void test() { Ps.| } }'
-    const versionOne: PsLibraryMetadata = {
-      fingerprint: 'ps-v1',
-      methods: [
-        { name: 'convert', returnType: 'java.lang.String', parameters: [{ name: 'input', typeName: 'java.lang.String' }] },
-        { name: 'removed', returnType: 'void', parameters: [] },
-      ],
-    }
-    const versionTwo: PsLibraryMetadata = {
-      fingerprint: 'ps-v2',
-      methods: [
-        { name: 'convert', returnType: 'java.lang.String', parameters: [{ name: 'input', typeName: 'java.lang.String' }] },
-        { name: 'convert', returnType: 'java.lang.String', parameters: [{ name: 'input', typeName: 'int' }] },
-        { name: 'added', returnType: 'java.lang.String', parameters: [{ name: null, typeName: 'java.lang.String' }] },
-      ],
-    }
-    const labelsV1 = psLabels(source, versionOne)
-    const labelsV2 = psLabels(source, versionTwo)
-    expect(labelsV1).toContain('convert(java.lang.String input)')
-    expect(labelsV1).toContain('removed()')
-    expect(labelsV2).toEqual(expect.arrayContaining([
-      'convert(java.lang.String input)', 'convert(int input)', 'added(java.lang.String value)',
-    ]))
+    const version = (...methods: string[]) => projectType('io.github.shanepark.Ps', { methods })
+    const labelsV1 = await psLabels(source, version('static void convert(java.lang.String input)', 'static void removed()'))
+    const labelsV2 = await psLabels(source, version(
+      'static void convert(java.lang.String input)', 'static void convert(int number)', 'static void added(java.lang.String)'))
+    expect(labelsV1).toEqual(expect.arrayContaining(['convert(String input)', 'removed()']))
+    expect(labelsV2).toEqual(expect.arrayContaining(['convert(String input)', 'convert(int number)', 'added(String)']))
     expect(labelsV2).not.toContain('removed()')
   })
 
-it('offers dynamic Ps methods through exact and wildcard static imports only', () => {
-    const exactImport = psLabels(
-      'import static io.github.shanepark.Ps.intList;\nclass Solution { void test() { intL| } }',
-    )
-    expect(exactImport).toContain('intList(java.lang.String value)')
-    expect(exactImport).not.toContain('strList(java.lang.String input)')
-
-    const wildcardImport = psLabels(
-      'import static io.github.shanepark.Ps.*;\nclass Solution { void test() { intL| } }',
-    )
-    expect(wildcardImport).toEqual(expect.arrayContaining([
-      'intList(java.lang.String value)', 'intArray(int[] array)', 'flag(boolean condition)',
-    ]))
-    expect(applyPsCompletion(
-      'import static io.github.shanepark.Ps.intList;\nclass Solution { void test() { intL|; } }',
-      'intList(java.lang.String value)',
-    )).toContain('intList(value);')
-    expect(psLabels(`/*
-      import static io.github.shanepark.Ps.*;
-    */
-    class Solution { void test() { intL| } }`)).not.toContain('intList(java.lang.String value)')
+it('offers Ps methods as bare names through exact and wildcard static imports only', async () => {
+    const at = (line: string) => psLabels(`${line}\nclass Solution { void test() { intL|; } }`)
+    const exactImport = await at('import static io.github.shanepark.Ps.intList;')
+    expect(exactImport).toContain('intList(String)')
+    expect(exactImport).not.toContain('strList(String input)')
+    expect(await at('import static io.github.shanepark.Ps.*;')).toEqual(expect.arrayContaining(['intList(String)', 'strList(String input)']))
+    for (const line of ['', 'import io.github.shanepark.Ps;', '/*\nimport static io.github.shanepark.Ps.*;\n*/']) {
+      expect(await at(line)).not.toContain('intList(String)')
+    }
   })
 
-it('keeps a local Ps variable ahead of the dynamic static type catalog', () => {
-    const options = psLabels('class Solution { void test() { Object Ps = null; Ps.| } }')
+it('keeps a local Ps variable ahead of the type', async () => {
+    const options = await psLabels('class Solution { void test() { Object Ps = null; Ps.| } }')
     expect(options).toContain('toString()')
-    expect(options).not.toContain('intList(java.lang.String value)')
+    expect(options).not.toContain('intList(String)')
   })
 
 it('does not import over a type declared in the same source file', () => {
@@ -277,18 +195,19 @@ it('does not import over a type declared in the same source file', () => {
     )).toBe('class List {}\nclass Solution { List value; }')
   })
 
-it('does not add an import when a completion is applied inside a literal', () => {
-    expect(applyCompletion(
-      'class Solution { String value = "Li|"; }',
-      'List',
-    )).toBe('class Solution { String value = "List"; }')
+it.each([
+    'String value = "Li|";', 'String value = "nums.|";', "char value = 'a|';", '// use a queu|', '// sort nums.|',
+    '/* nums.| */', '/** Uses a map| */', 'String open = "Li|', 'int count = 12|;', 'double half = 1.|;',
+  ])('offers nothing inside comments, literals, and numbers: %s', (code) => {
+    expect(complete(`class Solution { int[] nums; ${code}\n}`)).toBeNull()
+    expect(labels(`class Solution { int[] nums; ${code}\n}`, true)).toEqual([])
   })
 
 it('offers methods from the declared interface and the new implementation', () => {
     const options = labels('class Solution { void solve() { List<Integer> l = new ArrayList<>(); l.| } }')
     expect(options).toContain('size()')
-    expect(options).toContain('get(index)')
-    expect(options).toContain('add(element)')
+    expect(options).toContain('get(int index)')
+    expect(options).toContain('add(Integer e)')
     expect(options).toContain('isEmpty()')
   })
 
@@ -302,9 +221,9 @@ it('infers var, multiline declarations, arrays, and static utility classes', () 
     }`
     expect(labels(source)).toContain('size()')
     expect(labels(source.replace('values.|', 'nums.|'))).toContain('length')
-    expect(labels('class Solution { void solve() { Arrays.| } }')).toContain('copyOf(original, newLength)')
+    expect(labels('class Solution { void solve() { Arrays.| } }')).toContain('copyOf(original, int newLength)')
     expect(labels('class Solution { void solve() { Math.| } }')).toContain('max(a, b)')
-    expect(labels('class Solution { void solve() { Character.| } }')).toContain('isDigit(ch)')
+    expect(labels('class Solution { void solve() { Character.| } }')).toContain('isDigit(char ch)')
   })
 
 it('uses parameters, fields, local shadowing, and current methods', () => {
@@ -315,50 +234,55 @@ it('uses parameters, fields, local shadowing, and current methods', () => {
       }
       int helper(int index) { return index; }
     }`
-    const symbols = collectJavaSymbols(source, source.indexOf('values.') + 7)
-    expect(symbols.filter((symbol) => symbol.name === 'values')).toHaveLength(2)
-    expect(labels(source.replace('values.|', 'values;'), true)).toContain('helper(index)')
-    expect(labels(source.slice(0, source.indexOf('values.') + 'values.'.length))).toContain('get(index)')
+    expect(labels(source.replace('values.|', 'values.get(0).|'))).toContain('charAt(int index)')
+    expect(labels(source.replace('values.|', '|'), true)).toContain('helper(int index)')
+    expect(labels(source.slice(0, source.indexOf('values.') + 'values.'.length))).toContain('get(int index)')
   })
 
-it('supports AssertJ chains and unknown receivers with useful fallback methods', () => {
-    expect(labels('class Solution { void test() { assertThat(values).| } }')).toContain('isEqualTo(expected)')
-    expect(labels('class Solution { void test() { unknown.| } }')).toContain('toString()')
-    expect(labels('class Solution { void test() { unknown.| } }')).not.toContain('size()')
+it('imports assertThat with the call and with each assertion, unless the name is there already', () => {
+    const at = (code: string, head = '', members = '') => `${head}class SolutionTest { ${members}void test() {\n${code}\n} }`
+    const statement = 'import static org.assertj.core.api.Assertions.assertThat;'
+    for (const label of ['assertThat(actual)', 'assertThat(...).isEqualTo(...)']) {
+      expect(applyCompletion(at('assertT|'), label)).toMatch(new RegExp(`^${statement}\n\nclass`))
+      expect(applyCompletion(at('assertT|', `${statement}\n\n`), label).match(/import/g)).toHaveLength(1)
+      expect(applyCompletion(at('assertT|', 'import static org.assertj.core.api.Assertions.*;\n\n'), label).match(/import/g)).toHaveLength(1)
+      expect(applyCompletion(at('assertT|', '', 'void assertThat(int value) { } '), label)).not.toContain('import')
+    }
+    const state = applyCompletionState(at('assertT|'), 'assertThat(actual)')
+    expect(state.sliceDoc(0, state.selection.main.head)).toBe(`${statement}\n\nclass SolutionTest { void test() {\nassertThat(`)
   })
 
-it('keeps arrays and primitive receivers narrow', () => {
+it('offers the common assertions while the asserted value is unknown, and nothing for an unknown receiver', () => {
+    expect(labels('class Solution { void test() { assertThat(values).| } }')).toContain('isEqualTo(Object)')
+    expect(complete('class Solution { void test() { unknown.| } }')).toBeNull()
+  })
+
+it('offers the length of an array and no members for a primitive value', () => {
     const arrayOptions = labels('class Solution { void test() { int[] nums = new int[3]; nums.| } }')
     expect(arrayOptions).toEqual(expect.arrayContaining(['length', 'clone()']))
     expect(arrayOptions).not.toContain('size()')
-    expect(arrayOptions).not.toContain('toString()')
-
-    const primitiveOptions = labels('class Solution { void test() { int count = 0; count.| } }')
-    expect(primitiveOptions).toContain('toString()')
-    expect(primitiveOptions).not.toContain('size()')
-    expect(primitiveOptions).not.toContain('get(index)')
+    expect(members(complete('class Solution { void test() { int count = 0; count.| } }'))).toEqual([])
   })
 
 it('separates static factories/utilities from instance methods', () => {
     const listStatic = labels('class Solution { void test() { List.| } }')
     expect(listStatic).toContain('of()')
-    expect(listStatic).not.toContain('add(element)')
-    expect(listStatic).not.toContain('get(index)')
+    expect(listStatic).not.toContain('add(E e)')
+    expect(listStatic).not.toContain('get(int index)')
 
     const implementationStatic = labels('class Solution { void test() { ArrayList.| } }')
-    expect(implementationStatic).not.toContain('add(element)')
-    expect(implementationStatic).not.toContain('get(index)')
+    expect(implementationStatic).toEqual(['class'])
 
     const integerStatic = labels('class Solution { void test() { Integer.| } }')
-    expect(integerStatic).toContain('parseInt(value)')
-    expect(integerStatic).toContain('valueOf(value)')
+    expect(integerStatic).toContain('parseInt(String s)')
+    expect(integerStatic).toContain('valueOf(int i)')
     expect(integerStatic).not.toContain('intValue()')
   })
 
 it('completes System fields and static utilities', () => {
     const system = labels('class Solution { void test() { System.| } }')
-    expect(system).toEqual(expect.arrayContaining(['out', 'err', 'in', 'currentTimeMillis()', 'nanoTime()', 'arraycopy(source, sourcePosition, destination, destinationPosition, length)']))
-    expect(system).not.toContain('println(value)')
+    expect(system).toEqual(expect.arrayContaining(['out', 'err', 'in', 'currentTimeMillis()', 'nanoTime()', 'arraycopy(Object src, int srcPos, Object dest, int destPos, int length)']))
+    expect(system).not.toContain('println(x)')
 
     const explicit = labels('class Solution { void test() { Sys| } }')
     expect(explicit).toContain('System')
@@ -367,13 +291,13 @@ it('completes System fields and static utilities', () => {
 it('completes PrintStream methods for System.out and System.err chains', () => {
     const stdout = labels('class Solution { void test() { System.out.| } }')
     expect(stdout).toEqual(expect.arrayContaining([
-      'print()', 'print(value)', 'println()', 'println(value)', 'printf(format, args)',
-      'format(format, args)', 'append(value)', 'flush()', 'close()', 'checkError()',
+      'print(b)', 'println()', 'println(x)', 'printf(String format, Object... args)',
+      'format(String format, Object... args)', 'append(char c)', 'flush()', 'close()', 'checkError()',
     ]))
     expect(stdout).not.toContain('currentTimeMillis()')
 
     const stderr = labels('class Solution { void test() { System.err.| } }')
-    expect(stderr).toContain('println(value)')
+    expect(stderr).toContain('println(x)')
 
     const input = labels('class Solution { void test() { System.in.| } }')
     expect(input).toContain('read()')
@@ -383,7 +307,7 @@ it('keeps the completion range for a typed dotted receiver and adds print snippe
     const source = 'class Solution { void test() { System.out.pr| } }'
     const result = complete(source)
     expect(result?.from).toBe(source.indexOf('|') - 2)
-    expect(result?.options.map((option) => option.label)).toContain('println(value)')
+    expect(result?.options.map(shownLabel)).toContain('println(x)')
 
     const topLevel = labels('class Solution { void test() { sout| } }')
     expect(topLevel).toContain('sout')
@@ -397,11 +321,11 @@ it('keeps the completion range for a typed dotted receiver and adds print snippe
         if (y < 0 && x == grid.l|) return 0;
     }
 }`
-    expect(labels(source)).toEqual(['length', 'clone()'])
+    expect(ranked(complete(source)).slice(0, 2)).toEqual(['length', 'clone()'])
     expect(applyCompletion(source, 'length')).toContain('x == grid.length) return 0;')
 
     const row = source.replace('grid.l|', 'grid[0].|')
-    expect(labels(row)).toEqual(['length', 'clone()'])
+    expect(ranked(complete(row)).slice(0, 2)).toEqual(['length', 'clone()'])
     expect(applyCompletion(row.replace('grid[0].|', 'grid[y][x - 1].|').replace('int[][] grid', 'int[][][] grid'), 'length'))
       .toContain('x == grid[y][x - 1].length) return 0;')
     expect(labels(row.replace('grid[0].|', 'grid[0][1].|'))).not.toContain('length')
@@ -413,7 +337,7 @@ it('keeps the completion range for a typed dotted receiver and adds print snippe
         return grid[0].|
     }
 }`
-    const boosts = new Map(complete(source)?.options.map((option) => [option.label, option.boost ?? 0]))
+    const boosts = new Map(complete(source)?.options.map((option) => [shownLabel(option), option.boost ?? 0]))
     expect(boosts.get('length')!).toBeGreaterThan(boosts.get('clone()')!)
   })
 })

@@ -430,6 +430,9 @@ describe('Introduce Variable for a template key', () => {
   })
 
   it.each([
+    ['«deque.poll()».var', 'int[] cur = deque.poll();|'],
+    ['«deque.poll()».var;', 'int[] cur = deque.poll();|'],
+    ['if (n > 0) «deque.poll()».var;', 'if (n > 0) {\n            int[] cur = deque.poll();|\n        }'],
     ['use(«deque.poll()».var);', 'int[] cur| = deque.poll();\n        use(cur);'],
   ])('leaves the cursor behind the declaration that a whole statement became in %s', (before, after) => {
     const method = (body: string) => `class S {\n    void f(Deque<int[]> deque, int n) {\n        ${body}\n    }\n}`

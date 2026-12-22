@@ -4,13 +4,14 @@ import {
   completionStatus,
   hasNextSnippetField,
   hasPrevSnippetField,
+  prevSnippetField,
   startCompletion,
   CompletionContext,
 } from '@codemirror/autocomplete'
 import { defaultKeymap, history, redo } from '@codemirror/commands'
 import { java } from '../../../src/java-language'
 import { indentUnit } from '@codemirror/language'
-import { EditorState, Prec, type TransactionSpec } from '@codemirror/state'
+import { EditorSelection, EditorState, Prec, StateEffect, type TransactionSpec } from '@codemirror/state'
 import { keymap, runScopeHandlers, type EditorView } from '@codemirror/view'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -22,16 +23,40 @@ vi.mock('@codemirror/autocomplete', async (importOriginal) => {
 })
 
 import { expandJavaTemplateOnTab } from '../../../src/editor'
+import { javaAutoImports } from '../../../src/editor/auto-import'
+import { javaIndentation } from '../../../src/editor/java-indent'
 import {
   finishJavaIterTemplate,
   finishJavaTemplate,
   javaCompletions,
-  createJavaMemberCompletionSource,
+  javaCompletionSource,
   javaIterTemplateExtension,
   isJavaIterVariableNameField,
 } from '../../../src/completions'
 import { javaIterCompletion, isJavaTestNameField, linkedSnippet } from '../../../src/completions/templates'
 import { runEditorCommand, mutableEditorView, javaState, applyUndo } from './helpers'
+
+/** A state that indents like the app and has the template extensions. */
+function templateState(source: string): EditorState {
+  return EditorState.create({
+    doc: source,
+    extensions: [
+      java(),
+      javaIterTemplateExtension,
+      indentUnit.of('    '),
+      javaIndentation,
+      history(),
+      EditorState.allowMultipleSelections.of(true),
+    ],
+  })
+}
+
+/** The same with a view, its cursor at `|`. */
+function javaTemplateHarness(source: string) {
+  return mutableEditorView(
+    templateState(source.replace('|', '')).update({ selection: { anchor: source.indexOf('|') } }).state,
+  )
+}
 
 describe('Java template Tab command', () => {
   function testNameHarness() {
@@ -54,15 +79,13 @@ describe('Java template Tab command', () => {
     return harness
   }
 
-  it('keeps a typed test method name literal when Enter finishes the template', async () => {
+  it('keeps a typed test method name literal when Enter finishes the template', () => {
     const harness = testNameHarness()
     const state = harness.state()
     const context = new CompletionContext(state, state.selection.main.head, false)
-    const inspect = vi.fn()
     expect(isJavaTestNameField(state)).toBe(true)
     expect(javaCompletions(context)).toBeNull()
-    expect(await createJavaMemberCompletionSource(inspect)(context)).toBeNull()
-    expect(inspect).not.toHaveBeenCalled()
+    expect(javaCompletionSource(context)).toBeNull()
     const beforeExpansion = EditorState.create({ doc: 'class S { test' })
     const cached = javaCompletions(new CompletionContext(beforeExpansion, beforeExpansion.doc.length, false))
     if (typeof cached?.validFor !== 'function') throw new Error('Java completion must validate cached options')
@@ -97,10 +120,7 @@ describe('Java template Tab command', () => {
   it('restores completion when the test name snippet is cancelled', () => {
     const harness = testNameHarness()
     expect(clearSnippet(harness.view)).toBe(true)
-    const state = harness.state()
-    const result = javaCompletions(new CompletionContext(state, state.selection.main.head, false))
-    expect(isJavaTestNameField(state)).toBe(false)
-    expect(result).not.toBeNull()
+    expect(isJavaTestNameField(harness.state())).toBe(false)
     acceptCompletionMock.mockClear()
     expect(finishJavaTemplate(harness.view)).toBe(false)
     expect(acceptCompletionMock).toHaveBeenCalledOnce()
@@ -140,7 +160,7 @@ class S {
 }`
     const cursor = source.indexOf('test') + 'test'.length
     const harness = mutableEditorView(
-      javaState(source, true).update({ selection: { anchor: cursor } }).state,
+      templateState(source).update({ selection: { anchor: cursor } }).state,
     )
 
     expect(expandJavaTemplateOnTab(harness.view)).toBe(false)
@@ -173,7 +193,7 @@ class S {
 }`
     const cursor = source.indexOf('sout') + 'sout'.length
     const state = runEditorCommand(
-      javaState(source, true).update({ selection: { anchor: cursor } }).state,
+      templateState(source).update({ selection: { anchor: cursor } }).state,
       expandJavaTemplateOnTab,
     )
 
@@ -305,7 +325,7 @@ class S {
 }`
     const cursor = source.indexOf('mod') + 'mod'.length
     const state = runEditorCommand(
-      javaState(source, true).update({ selection: { anchor: cursor } }).state,
+      templateState(source).update({ selection: { anchor: cursor } }).state,
       expandJavaTemplateOnTab,
     )
 
@@ -324,7 +344,7 @@ class S {
 }`
     const cursor = source.indexOf('iter') + 'iter'.length
     const state = runEditorCommand(
-      javaState(source, true).update({ selection: { anchor: cursor } }).state,
+      templateState(source).update({ selection: { anchor: cursor } }).state,
       expandJavaTemplateOnTab,
     )
 
@@ -419,7 +439,7 @@ class S {
     expect(harness.state().doc.toString()).toContain('for (int digit : digits)')
   })
 
-  it('moves to the inferred name after changing an iter target and accepting completion', () => {
+  it('stays in the iter target after accepting completion and finishes with the inferred name', () => {
     const source = `class S {
     void f(boolean[] appear, int[] digits) {
         iter
@@ -427,7 +447,7 @@ class S {
 }`
     const cursor = source.indexOf('iter') + 'iter'.length
     const harness = mutableEditorView(
-      javaState(source, true).update({ selection: { anchor: cursor } }).state,
+      templateState(source).update({ selection: { anchor: cursor } }).state,
     )
     const completion = javaIterCompletion({ name: 'appear', elementType: 'boolean', variableName: 'item' })
 
@@ -455,16 +475,10 @@ class S {
     })
 
     expect(finishJavaTemplate(harness.view)).toBe(true)
-    const moved = harness.state()
-    expect(moved.sliceDoc(moved.selection.main.from, moved.selection.main.to)).toBe('digit')
+    const accepted = harness.state()
+    expect(accepted.sliceDoc(0, accepted.selection.main.head)).toMatch(/for \(int digit : digits$/)
 
-    const item = moved.selection.main
-    harness.view.dispatch({
-      changes: { from: item.from, to: item.to, insert: 'digit' },
-      selection: { anchor: item.from + 'digit'.length },
-      userEvent: 'input.type',
-    })
-    expect(finishJavaIterTemplate(harness.view)).toBe(true)
+    expect(finishJavaTemplate(harness.view)).toBe(true)
     const finished = harness.state()
     const loopFrom = finished.doc.toString().indexOf('for (int digit : digits)')
     const bodyPosition = finished.doc.toString().indexOf('\n', loopFrom) + 1 + 12
@@ -481,7 +495,7 @@ class S {
 }`
     const cursor = source.indexOf('iter') + 'iter'.length
     const harness = mutableEditorView(
-      javaState(source, true).update({ selection: { anchor: cursor } }).state,
+      templateState(source).update({ selection: { anchor: cursor } }).state,
     )
 
     expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
@@ -504,7 +518,7 @@ class S {
     let state = EditorState.create({
       doc: source,
       extensions: [
-        java(),
+        java(), indentUnit.of('    '),
         history(),
         javaIterTemplateExtension,
         keymap.of(defaultKeymap),
@@ -672,7 +686,7 @@ class S {
 
     const undone = applyUndo(replaced)
     expect(undone.handled).toBe(true)
-    expect(undone.state.doc.toString()).toContain('for (Integer integer : list)')
+    expect(undone.state.doc.toString()).toContain('for (Integer i : list)')
     const redone = runEditorCommand(undone.state, redo)
     expect(redone.doc.toString()).toContain('for (char c : s.toCharArray())')
     expect(applyUndo(redone).state.doc.toString()).toBe(undone.state.doc.toString())
@@ -685,6 +699,188 @@ class S {
     expect(reapplied.doc.toString()).toContain('for (char c : s.toCharArray())')
   })
 
+  it.each([
+    ['names', 'for (String name : names)'],
+    ['rows.get(0)', 'for (Integer i : rows.get(0))'],
+    ['map.entrySet()', 'for (Map.Entry<Integer, int[]> e : map.entrySet())'],
+    ['map.keySet()', 'for (Integer key : map.keySet())'],
+    ['names[0].split(" ")', 'for (String s : names[0].split(" "))'],
+    ['unknown.children', 'for (var child : unknown.children)'],
+    ['', 'for (int num : )'],
+  ])('declares the loop variable for the iter target %j', (target, header) => {
+    const harness = javaTemplateHarness('class S {\n    void f(String[] names, List<List<Integer>> rows, Map<Integer, int[]> map, int[] nums) {\n        iter|\n    }\n}')
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    expect(harness.state().doc.toString()).toContain('for (int num : nums)')
+    harness.view.dispatch(harness.state().replaceSelection(target))
+    expect(harness.state().doc.toString()).toContain(header)
+  })
+
+  it('keeps the element of an index loop in step with both places of its target', () => {
+    const harness = javaTemplateHarness('class S {\n    void f(String[] names, int[] nums) {\n        itar|\n    }\n}')
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    harness.view.dispatch(harness.state().replaceSelection('names'))
+    expect(harness.state().doc.toString()).toContain([
+      '        for (int i = 0; i < names.length; i++) {',
+      '            String name = names[i];',
+      '            ',
+      '        }',
+    ].join('\n'))
+    expect(finishJavaTemplate(harness.view)).toBe(true)
+    expect(harness.state().selection.ranges).toHaveLength(1)
+    expect(harness.state().doc.lineAt(harness.state().selection.main.head).text).toBe(' '.repeat(12))
+  })
+
+  it('starts an index loop at its limit and goes back to the index', () => {
+    const harness = javaTemplateHarness('class S {\n    void f(int[] nums) {\n        fori|\n    }\n}')
+    const selected = () => harness.state().selection.ranges.map(({ from, to }) => harness.state().sliceDoc(from, to))
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    expect(selected()).toEqual(['nums.length'])
+    expect(prevSnippetField(harness.view)).toBe(true)
+    expect(selected()).toEqual(['i', 'i', 'i'])
+  })
+
+  it('puts a template where its line belongs', () => {
+    const harness = javaTemplateHarness('class S {\n    void f(int[] nums) {\niter|\n    }\n}')
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    const { main } = harness.state().selection
+    expect(harness.state().sliceDoc(main.from, main.to)).toBe('nums')
+    expect(harness.state().doc.toString()).toContain(
+      `\n        for (int num : nums) {\n${' '.repeat(12)}\n        }\n    }`,
+    )
+  })
+
+  it('finds its fields again after imports were added above', () => {
+    const source = 'class S {\n    void f(ArrayList<List<Integer>> rows, int[] nums) {\n        iter|\n    }\n}'
+    const harness = mutableEditorView(templateState(source.replace('|', '')).update({
+      selection: { anchor: source.indexOf('|') },
+      effects: StateEffect.appendConfig.of(javaAutoImports),
+    }).state)
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    expect(harness.state().doc.toString()).toContain('import java.util.ArrayList;')
+    harness.view.dispatch(harness.state().replaceSelection('rows'))
+    expect(harness.state().doc.toString()).toContain('for (List<Integer> row : rows)')
+  })
+
+  it.each([
+    ['iter', 'class S {\n    void f(int[] nums) {\n        iter|\n    }\n}'],
+    ['test', 'import java.util.List;\n\nclass S {\n    test|\n}'],
+  ])('undoes %s on its own, back to the typed abbreviation', (key, source) => {
+    const harness = javaTemplateHarness(source.replace(`${key}|`, '|'))
+    for (const letter of key) harness.view.dispatch({ ...harness.state().replaceSelection(letter), userEvent: 'input.type' })
+    const typed = harness.state().doc.toString()
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    const field = harness.state().selection.main
+    harness.view.dispatch({ ...harness.state().replaceSelection('x'), userEvent: 'input.type' })
+    expect(harness.state().doc.toString()).not.toBe(typed)
+    const expanded = applyUndo(harness.state()).state
+    expect(expanded.selection.main).toEqual(field)
+    expect(applyUndo(expanded).state.doc.toString()).toBe(typed)
+  })
+
+  it('expands at every cursor that follows the abbreviation', () => {
+    const source = 'class S {\n    void f(int n) {\n        soutv\n        soutv\n        other\n    }\n}'
+    const ends = [source.indexOf('soutv') + 5, source.lastIndexOf('soutv') + 5]
+    const harness = mutableEditorView(EditorState.create({
+      doc: source,
+      extensions: [java(), EditorState.allowMultipleSelections.of(true)],
+      selection: EditorSelection.create(ends.map((end) => EditorSelection.cursor(end)), 1),
+    }))
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    expect(harness.state().doc.toString()).toBe(source.replaceAll('soutv', 'System.out.println("n = " + n);'))
+  })
+
+  it.each([
+    ['call(a|);', 'call(a)|;'],
+    ['call("a|");', 'call("a"|);'],
+    ["char c = 'a|';", "char c = 'a'|;"],
+    ['int x = nums[0|];', 'int x = nums[0]|;'],
+    ['int[] x = {1, 2|};', 'int[] x = {1, 2}|;'],
+    ['List<String|> x;', 'List<String>| x;'],
+    ['call(|);', 'call()|;'],
+    ['String t = """\n            a|""";', 'String t = """\n            a"""|;'],
+  ])('leaves the bracket or literal that ends at the cursor in %j', (before, after) => {
+    const harness = javaTemplateHarness(`class S {\n    void f() {\n        ${before}\n    }\n}`)
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    const head = harness.state().selection.main.head
+    const source = harness.state().doc.toString()
+    expect(`${source.slice(0, head)}|${source.slice(head)}`).toBe(`class S {\n    void f() {\n        ${after}\n    }\n}`)
+  })
+
+  it.each([
+    'call(a| );', 'call(|"a");', 'call("(|)");', 'if (a |> b) {}', '|}', '// call(a|)', 'call(a)|;',
+  ])('leaves Tab to the indentation in %j', (code) => {
+    const harness = javaTemplateHarness(`class S {\n    void f() {\n        ${code}\n    }\n}`)
+    const before = harness.state()
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(false)
+    expect(harness.state()).toBe(before)
+  })
+
+  it('expands a postfix template', () => {
+    const harness = javaTemplateHarness('class S {\n    void f(int[] nums) {\n        nums.for|\n    }\n}')
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    expect(harness.state().doc.toString()).toContain('        for (int num : nums) {')
+  })
+
+  it('goes on to the next field with the Tab after the one that accepted a completion', () => {
+    const harness = javaTemplateHarness('class S {\n    void f(int[] nums) {\n        iter|\n    }\n}')
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    const accept = (insert: string) => acceptCompletionMock.mockImplementationOnce((view: EditorView) => {
+      view.dispatch(view.state.replaceSelection(insert))
+      return true
+    })
+    accept('items')
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    const { head } = harness.state().selection.main
+    expect(harness.state().sliceDoc(head - 'items'.length, head + 1)).toBe('items)')
+
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    const { main } = harness.state().selection
+    expect(harness.state().sliceDoc(main.from, main.to)).toBe('var')
+    expect(harness.state().doc.toString()).toContain(' : items) {')
+  })
+
+  it.each([
+    ['fori', 'Enter', 'parent', '.length', 'for (int i = 0; i < parent.length; i++) {'],
+    ['fori', 'Tab', 'parent', '.length', 'for (int i = 0; i < parent.length; i++) {'],
+    ['iter', 'Enter', 's', '.toCharArray()', 'for (char c : s.toCharArray()) {'],
+    ['iter', 'Tab', 's', '.toCharArray()', 'for (char c : s.toCharArray()) {'],
+  ])('lets a variable accepted in the field of %s with %s go on as an expression', (key, accepts, variable, rest, header) => {
+    const harness = javaTemplateHarness(`class S {\n    void f(int[] nums, int[] parent, String s) {\n        ${key}|\n    }\n}`)
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    acceptCompletionMock.mockImplementationOnce((view: EditorView) => {
+      view.dispatch(view.state.replaceSelection(variable))
+      return true
+    })
+    const accept = accepts === 'Enter' ? finishJavaTemplate : expandJavaTemplateOnTab
+    expect(accept(harness.view)).toBe(true)
+    harness.view.dispatch(harness.state().replaceSelection(rest))
+    expect(harness.state().doc.toString()).toContain(`        ${header}\n            \n        }`)
+
+    expect(finishJavaTemplate(harness.view)).toBe(true)
+    harness.view.dispatch(harness.state().replaceSelection('x();'))
+    expect(harness.state().doc.toString()).toContain(`        ${header}\n            x();\n        }`)
+  })
+
+  it.each([
+    ['fori', 'for (int i = 0; i < nums.length; i++) {'],
+    ['iter', 'for (int num : nums) {'],
+  ])('leaves a complete loop and an indented body after %s and a second Enter', (key, header) => {
+    const harness = javaTemplateHarness(`class S {\n    void f(int[] nums) {\n        ${key}|\n    }\n}`)
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    expect(finishJavaTemplate(harness.view)).toBe(true)
+    const { main } = harness.state().selection
+    expect(main.empty).toBe(true)
+    expect(harness.state().sliceDoc(0, main.head)).toBe(`class S {\n    void f(int[] nums) {\n        ${header}\n            `)
+  })
+
+  it('goes back from the limit of an index loop to its index', () => {
+    const harness = javaTemplateHarness('class S {\n    void f(int[] nums) {\n        fori|\n    }\n}')
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    expect(prevSnippetField(harness.view)).toBe(true)
+    harness.view.dispatch(harness.state().replaceSelection('k'))
+    expect(harness.state().doc.toString()).toContain('for (int k = 0; k < nums.length; k++) {')
+  })
+
   it('moves to the next snippet field before trying another expansion', () => {
     const source = `class S {
     void f(int[] nums) {
@@ -693,7 +889,7 @@ class S {
 }`
     const cursor = source.indexOf('soutv') + 'soutv'.length
     const harness = mutableEditorView(
-      javaState(source, true).update({ selection: { anchor: cursor } }).state,
+      templateState(source).update({ selection: { anchor: cursor } }).state,
     )
 
     expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
@@ -748,6 +944,8 @@ describe('Linked template fields and snippet completions', () => {
 
     expect(expandJavaTemplateOnTab(view)).toBe(true)
     expect(state.selection.ranges).toHaveLength(2)
+    // Completion works at the main cursor, and has nothing to say in the printed text.
+    expect(state.sliceDoc(state.selection.main.from - 2, state.selection.main.from)).toBe('+ ')
     view.dispatch(state.replaceSelection('Arrays.toStrin'))
     const main = state.selection.main
     const from = main.from - 'toStrin'.length
