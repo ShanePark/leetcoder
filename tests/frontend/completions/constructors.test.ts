@@ -86,7 +86,7 @@ describe('completions after new', () => {
     expect(ranked(source)[0]).toBe('Node')
     expect(labels(source, true)).not.toContain('Shape')
     expect(boosted(method('TreeNode root = new |'))).toEqual(['TreeNode'])
-    expect(boosted(method('int[][] grid = new |'))).toEqual(['int[][]'])
+    expect(boosted(method('int[][] grid = new |'))).toEqual(['int[][]', 'int[][]{…}'])
   })
 
   it('does not offer anything special without an expected type or outside code', () => {
@@ -99,8 +99,8 @@ describe('completions after new', () => {
   it('infers the expected type after a condition or annotation', () => {
     expect(boosted(method('List<Integer> list = null;\n        if (answer == Integer.MAX_VALUE) list = new |'))[0])
       .toBe('ArrayList<>')
-    expect(boosted(method('int[] dp = null;\n        if (Foo) dp = new |'))).toEqual(['int[]'])
-    expect(boosted(method('@SuppressWarnings("unchecked") List<Integer>[] g = new |'))).toEqual(['List[]'])
+    expect(boosted(method('int[] dp = null;\n        if (Foo) dp = new |'))).toEqual(['int[]', 'int[]{…}'])
+    expect(boosted(method('@SuppressWarnings("unchecked") List<Integer>[] g = new |'))).toEqual(['List[]', 'List[]{…}'])
     expect(boosted(method('@Deprecated Set<Integer> seen = new |'))[0]).toBe('HashSet<>')
     for (const body of [
       'List<Integer> list = null;\n        if (map.get(Key) == null) list = new |',

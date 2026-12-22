@@ -134,9 +134,31 @@ describe('types', () => {
     expect(order).toEqual(['this', 'throw'])
   })
 
+  it('finds Map.Entry by its own name and imports the map', () => {
+    const accepted = applyCompletion(inMethod('for (Ent|)'), 'Entry')
+    expect(accepted).toMatch(/^import java\.util\.Map;\n\nclass Solution/)
+    expect(accepted).toContain('for (Map.Entry)')
+    expect(applyCompletion(`import java.util.*;\n${inMethod('Ent|')}`, 'Entry')).toBe(`import java.util.*;\n${inMethod('Map.Entry')}`)
+    expect(applyCompletion(`import java.util.Map.Entry;\n${inMethod('Ent|')}`, 'Entry')).toBe(`import java.util.Map.Entry;\n${inMethod('Entry')}`)
+    expect(applyCompletion(`class Entry { }\n${inMethod('Ent|')}`, 'Entry')).toBe(`class Entry { }\n${inMethod('Entry')}`)
+  })
+
   it('completes an annotation with its import', () => {
     expect(applyCompletion('class SolutionTest { @Te| void solve() { } }', 'Test')).toContain('import org.junit.jupiter.api.Test;')
     expect(labels('class Solution { @|\n public String toString() { return ""; } }')).toContain('Override')
+  })
+
+  it.each([
+    ['class SolutionTest { @|', 'Test'],
+    ['class Solution { |', 'Deque'],
+    ['class Solution { void solve() throws |', 'IOException'],
+  ])('leaves Enter alone in %s once the whole name %s is typed, as typing brings the import', (before, name) => {
+    const source = (typed: string) => `${before.replace('|', `${typed}|`)} }`
+    expect(complete(source(name))).toBeNull()
+    const result = complete(source(name.slice(0, -1)))!
+    const state = EditorState.create({ doc: source(name).replace('|', '') })
+    expect((result.validFor as (...parts: unknown[]) => boolean)(name, 0, 0, state)).toBe(false)
+    expect(labels(source(name), true)).toContain(name)
   })
 })
 
@@ -185,5 +207,15 @@ describe('matching and order', () => {
     const used = inMethod('String s = null; s.repeat(2); s.|')
     expect(boost(plain, 'repeat')).toBeLessThan(boost(plain, 'length'))
     expect(boost(used, 'repeat')).toBeGreaterThan(boost(used, 'length'))
+  })
+
+  it.each([
+    ['List<Integer> list', 'list.addAll(list); list.|', 'add', 'addAll'],
+    ['Map<Integer, Integer> map', 'map.putAll(map); map.|', 'put', 'putAll'],
+    ['Set<Integer> set', 'set.removeAll(set); set.|', 'remove', 'removeAll'],
+  ])('keeps the common member in front of a longer name that the file uses: %s, %s', (parameter, code, name, longer) => {
+    const order = complete(`class Solution { void f(${parameter}) { ${code} } }`)!.options
+      .sort((left, right) => right.boost! - left.boost!).map((option) => option.label)
+    expect(order.indexOf(name)).toBeLessThan(order.indexOf(longer))
   })
 })

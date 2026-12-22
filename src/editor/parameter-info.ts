@@ -2,9 +2,18 @@ import { pickedCompletion } from '@codemirror/autocomplete'
 import { StateEffect, StateField, type EditorState, type Extension, type Transaction } from '@codemirror/state'
 import { EditorView, ViewPlugin, keymap, showTooltip, type Tooltip, type ViewUpdate } from '@codemirror/view'
 import { rowTypeText } from '../completions/members'
-import type { JavaCall, JavaMethod, JavaTypeModel } from '../java-types'
+import { maskJavaCommentsAndLiterals } from '../completions/source'
+import { sameType, type JavaCall, type JavaMethod, type JavaType, type JavaTypeModel } from '../java-types'
+import { shortcutLabel } from '../shortcuts'
 import { documentLoad } from './document-load'
 import { javaTypeModel, lookUpJavaTypes } from './type-model'
+
+/** Who knows the arguments types on before this is over. */
+const AUTOMATIC_DELAY_MS = 700
+/** More rows would cover the code above the statement that is being typed. */
+const AUTOMATIC_ROWS = 5
+/** The types of first arguments that solutions pass most, which come first while nothing is typed. */
+const COMMON_ARGUMENTS = ['int', 'String', 'char', 'int[]', 'boolean', 'long', 'double']
 
 interface ParameterInfo {
   call: JavaCall
@@ -101,6 +110,69 @@ function applicable({ candidates, argumentIndex }: JavaCall): readonly JavaMetho
   return fitting.length > 0 ? fitting : candidates
 }
 
+/** The types of the arguments, null for one that is missing, unfinished, or unknown. */
+function argumentTypes({ call, model }: ParameterInfo): (JavaType | null)[] {
+  const { from, to } = call.argumentList
+  const code = maskJavaCommentsAndLiterals(model.source)
+  const end = code[to - 1] === ')' ? to - 1 : to
+  const types: (JavaType | null)[] = []
+  let start = from + 1
+  for (let at = start; at <= end; at += 1) {
+    if (at < end) {
+      if (code[at] !== ',') continue
+      const next = model.callAt(at + 1)
+      if (next?.argumentList.from !== from || next.argumentIndex <= types.length) continue
+    }
+    types.push(model.typeAt(start, at))
+    start = at + 1
+  }
+  return types
+}
+
+/** Whether a type parameter of the method, which stays open in its rows, can make the value fit. */
+function mayInfer(model: JavaTypeModel, value: JavaType, wanted: JavaType): boolean {
+  if (wanted.kind === 'array') {
+    return value.kind === 'array' && value.element.kind !== 'primitive' && mayInfer(model, value.element, wanted.element)
+  }
+  return wanted.kind === 'typeVariable' || (wanted.kind === 'class' && wanted.args.length > 0 && model.asSuper(value, wanted.name) !== null)
+}
+
+/** The overloads for the arguments typed so far and the value asked for, the best first. */
+function byFit(info: ParameterInfo): JavaMethod[] {
+  const { call, model } = info
+  const typed = argumentTypes(info)
+  const expected = model.expectedTypeAt(call.argumentList.from)
+  const match = (value: JavaType | null, wanted: JavaType): number => {
+    if (!value) return 0
+    if (sameType(value, wanted)) return 1
+    return model.isAssignable(value, wanted) === false && !mayInfer(model, value, wanted) ? -Infinity : 0
+  }
+  const isSelected = ({ parameters }: JavaMethod): boolean => call.selected?.parameters.length === parameters.length
+    && parameters.every(({ type }, index) => sameType(type, call.selected!.parameters[index].type))
+  const rate = (method: JavaMethod): number => {
+    const { parameters, isVarargs, returnType } = method
+    let rating = typed.some(Boolean) && isSelected(method) ? 1 : 0
+    for (const [index, value] of parameters.length ? typed.entries() : []) {
+      const { type } = parameters[Math.min(index, parameters.length - 1)]
+      const isRepeated = isVarargs && index >= parameters.length - 1 && type.kind === 'array'
+      rating += Math.max(match(value, type), isRepeated ? match(value, type.element) : -Infinity)
+    }
+    return rating + (expected ? Math.max(match(returnType, expected), -1) / 2 : 0)
+  }
+  const order = ({ parameters: [first] }: JavaMethod): number => {
+    const index = first ? COMMON_ARGUMENTS.indexOf(model.format(first.type)) : -1
+    return index < 0 ? COMMON_ARGUMENTS.length : index
+  }
+  return applicable(call)
+    .map((method) => ({ method, rating: rate(method), order: order(method) }))
+    .sort((left, right) => {
+      if (left.rating !== right.rating) return left.rating < right.rating ? 1 : -1
+      if (left.rating === -Infinity) return 0
+      return left.method.parameters.length - right.method.parameters.length || left.order - right.order
+    })
+    .map(({ method }) => method)
+}
+
 function signatureRow({ call, model }: ParameterInfo, method: JavaMethod): HTMLElement {
   const row = document.createElement('div')
   row.className = 'cm-parameter-signature'
@@ -129,7 +201,16 @@ function parameterTooltip(info: ParameterInfo): Tooltip {
       dom.setAttribute('role', 'tooltip')
       dom.setAttribute('aria-label', `Parameters for ${info.call.name}`)
       if (!info.call.candidates.length) dom.textContent = 'Loading parameters…'
-      for (const method of applicable(info.call)) dom.append(signatureRow(info, method))
+      const methods = byFit(info)
+      const rows = info.automatic ? AUTOMATIC_ROWS : methods.length
+      for (const method of methods.slice(0, rows)) dom.append(signatureRow(info, method))
+      if (methods.length > rows) {
+        const more = document.createElement('div')
+        more.className = 'cm-parameter-more'
+        const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+        more.textContent = `${methods.length - rows} more (${shortcutLabel('show-parameter-info', isMac)})`
+        dom.append(more)
+      }
       return { dom }
     },
   }
@@ -140,6 +221,13 @@ export function createJavaParameterInfo(): { extension: Extension; show: (view: 
   const setInfo = StateEffect.define<ParameterInfo | null>()
   /** Changes whenever an answer that is still awaited is no longer wanted. */
   let request = 0
+  /** Runs while a call was begun and the pause that opens the info has not come yet. */
+  let pause: ReturnType<typeof setTimeout> | undefined
+  const cancel = (): void => {
+    request += 1
+    clearTimeout(pause)
+    pause = undefined
+  }
   const field = StateField.define<ParameterInfo | null>({
     create: () => null,
     update(value, transaction) {
@@ -149,7 +237,7 @@ export function createJavaParameterInfo(): { extension: Extension; show: (view: 
     provide: (stateField) => showTooltip.from(stateField, (info) => info && parameterTooltip(info)),
   })
   const close = (view: EditorView): boolean => {
-    request += 1
+    cancel()
     if (!view.state.field(field)) return false
     view.dispatch({ effects: setInfo.of(null) })
     return true
@@ -161,9 +249,13 @@ export function createJavaParameterInfo(): { extension: Extension; show: (view: 
       close(view)
       return false
     }
-    const current = ++request
-    if (!automatic || takesParameters(call)) {
-      view.dispatch({ effects: setInfo.of({ call, model: javaTypeModel(view.state), automatic }) })
+    cancel()
+    const current = request
+    // The call of a method without parameters, or of one that is not known yet, may be an argument itself.
+    const described = automatic ? describedCall(view.state) : call
+    const isRequested = !automatic || view.state.field(field)?.automatic === false
+    if (described) {
+      view.dispatch({ effects: setInfo.of({ call: described, model: javaTypeModel(view.state), automatic: !isRequested }) })
     }
     if (call.candidates.length > 0) return true
     void lookUpJavaTypes(view).then((found) => {
@@ -175,26 +267,32 @@ export function createJavaParameterInfo(): { extension: Extension; show: (view: 
     })
     return true
   }
+  const wait = (view: EditorView): void => {
+    clearTimeout(pause)
+    pause = setTimeout(() => { open(view, true) }, AUTOMATIC_DELAY_MS)
+  }
   return {
     show: (view) => open(view, false),
     extension: [
       field,
-      ViewPlugin.define(() => ({ destroy() { request += 1 } })),
+      ViewPlugin.define(() => ({ destroy: cancel })),
       keymap.of([{ key: 'Escape', run: close }]),
       EditorView.domEventHandlers({ blur: (_event, view) => { close(view) } }),
       EditorView.updateListener.of((update) => {
-        if (update.transactions.some((transaction) => transaction.annotation(documentLoad))) request += 1
-        if (!mayStartArgument(update)) return
-        const current = request
-        // A listener cannot dispatch during an update.
-        queueMicrotask(() => {
-          if (request === current && startsArgument(update.view.state)) open(update.view, true)
-        })
+        if (update.transactions.some((transaction) => transaction.annotation(documentLoad))) cancel()
+        if (mayStartArgument(update) && startsArgument(update.state)) {
+          if (!update.state.field(field)) return wait(update.view)
+          const current = request
+          // A listener cannot dispatch during an update.
+          queueMicrotask(() => { if (request === current) open(update.view, true) })
+        } else if (pause !== undefined) {
+          if (update.docChanged) wait(update.view)
+          else if (update.selectionSet) cancel()
+        }
       }),
       EditorView.baseTheme({
-        '.cm-parameter-info': { maxHeight: '280px', maxWidth: 'min(720px, 90vw)', overflow: 'auto', padding: '4px 12px', fontSize: '13px' },
-        '.cm-parameter-signature': { padding: '7px 0', whiteSpace: 'nowrap', color: 'var(--text-dim)', borderBottom: '1px solid var(--border)' },
-        '.cm-parameter-signature:last-child': { borderBottom: 'none' },
+        '.cm-parameter-info': { maxHeight: '280px', maxWidth: 'min(720px, 90vw)', overflow: 'auto', padding: '3px 10px', fontSize: '13px' },
+        '.cm-parameter-signature, .cm-parameter-more': { padding: '1px 0', whiteSpace: 'nowrap', color: 'var(--text-dim)' },
         '.cm-parameter-signature strong': { color: 'var(--text)', fontWeight: '700' },
       }),
     ],

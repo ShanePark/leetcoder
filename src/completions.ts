@@ -22,10 +22,10 @@ import {
   javaPostfixCompletions,
   javaTemplateCompletions,
 } from './completions/templates'
-import { javaAnnotationCompletions, javaImportCompletions, javaTypeCompletions } from './completions/type-options'
+import { addsOnlyImport, javaAnnotationCompletions, javaImportCompletions, javaTypeCompletions } from './completions/type-options'
 import { typeUseBoost } from './completions/type-use'
 import { javaTypeModel, lookUpJavaTypes } from './editor/type-model'
-import { simpleTypeName, type JavaMethod, type JavaReceiver, type JavaType, type JavaTypeModel } from './java-types'
+import { simpleTypeName, unboxed, type JavaMethod, type JavaReceiver, type JavaType, type JavaTypeModel } from './java-types'
 
 export type {
   JavaIdentifier,
@@ -67,9 +67,9 @@ function uniqueOptions(options: Completion[]): Completion[] {
   })
 }
 
-/** Accepting the option would add nothing, or only a space, to its label when that is typed. */
+/** Accepting the option would add nothing to its label when that is typed, or only a space or an import. */
 function addsNothing(option: Completion): boolean {
-  return option.apply === undefined || option.apply === option.label || option.apply === applyWithSpace
+  return option.apply === undefined || option.apply === option.label || option.apply === applyWithSpace || addsOnlyImport(option)
 }
 
 /** The words after which the popup only stands in the way of Enter: they are complete and begin no longer option. */
@@ -148,10 +148,35 @@ function caseCompletions(model: JavaTypeModel, from: number, position: number): 
 /** A condition is compared or combined with something else than `true`, and `if (true)` says nothing. */
 const BEFORE_CONDITION = /(?:\bif\s*\(|[=!]=|&&|\|\||!)\s*$/
 
+/** The operand of `==` or `!=` at the end of the text: names, calls, and indices joined by dots. */
+const COMPARED = /((?:[\w$.]|\((?:[^()]|\([^()]*\))*\)|\[[^[\]]*\])+)\s*[=!]=\s*$/
+/** A value begins here that is not part of a longer expression. */
+const BEFORE_WHOLE_VALUE = /(?:[\w$\])>]\s*=|\breturn|\?)\s*$/
+
+/**
+ * Rates `null` and `new`: nothing is compared with a new object, solutions leave strings, boxes, and results that are
+ * nodes empty, and create all others. Where a whole value is asked for, both are above variables of other types.
+ */
+function objectWordBoost(model: JavaTypeModel, from: number, position: number, word: 'null' | 'new'): number {
+  const before = model.source.slice(Math.max(0, from - 200), from)
+  if (/[=!]=\s*$/.test(before)) {
+    if (word === 'new') return -60
+    const operand = COMPARED.exec(before)
+    return operand && model.typeOfExpression(operand[1], from)?.kind !== 'primitive' ? 85 : 0
+  }
+  const expected = model.expectedTypeAt(position)
+  if (!expected || expected.kind === 'primitive') return 0
+  const isLeftEmpty = unboxed(expected) !== null || (expected.kind === 'class' && (expected.name === 'java.lang.String'
+    || (/(?:\breturn|\?)\s*$/.test(before) && !expected.name.startsWith('java.util.'))))
+  const place = BEFORE_WHOLE_VALUE.test(before) ? 45 : 0
+  return word === 'new' ? place : place + (isLeftEmpty ? 16 : place && 14)
+}
+
 /** Rates the literals and `this` by the type that is asked for, above the variables of other types. */
 function valueWordBoost(
-  model: JavaTypeModel, { kind, from }: JavaPlace, word: string, fit: (type: JavaType | null) => number,
+  model: JavaTypeModel, { kind, from }: JavaPlace, position: number, word: string, fit: (type: JavaType | null) => number,
 ): number {
+  if (word === 'null' || word === 'new') return kind === 'expression' ? objectWordBoost(model, from, position, word) : 0
   // A statement begins with `this` for a field, but as a value `true` is more likely.
   if (word === 'this') return kind === 'statement' ? 1 : fit(model.typeOfExpression('this', from)) - 5
   if (word !== 'true' && word !== 'false') return 0
@@ -164,7 +189,7 @@ function wordCompletions(
   const position = context.pos
   const isValue = place.kind === 'statement' || place.kind === 'expression'
   const fit = isValue ? expectedTypeBoost(model, position) : () => 0
-  const keywords = keywordCompletions(place, isValue ? (word) => valueWordBoost(model, place, word, fit) : undefined)
+  const keywords = keywordCompletions(place, isValue ? (word) => valueWordBoost(model, place, position, word, fit) : undefined)
   if (place.kind === 'words' || (place.kind === 'member' && place.topLevel)) return keywords
   const types = javaTypeCompletions(
     model, maskJavaCommentsAndLiterals(model.source), position, psLibraryAvailable(context.state),
@@ -285,6 +310,8 @@ function answer(context: CompletionContext): Answer {
   switch (place.kind) {
     case 'reference': {
       const keywords = keywordCompletions(place)
+      // An array type has nothing but its constructor to refer to.
+      if (/\]\s*::\s*$/.test(source.slice(0, place.from))) return { result: complete(keywords) }
       const receiver = model.receiverBefore(position)
       if (!receiver || isUnknown(receiver.type)) return { result: complete(keywords), incomplete: true }
       const weight = memberWeight(maskJavaCommentsAndLiterals(source), receiver)

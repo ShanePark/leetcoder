@@ -27,7 +27,7 @@ const COMMON_MEMBERS_BY_TYPE: Readonly<Record<string, string>> = {
   Deque: 'isEmpty push pop peek offer poll size addLast addFirst pollFirst pollLast peekFirst peekLast offerLast offerFirst',
   Entry: 'getKey getValue comparingByValue comparingByKey',
   IntStream: 'range rangeClosed map filter sum max min boxed mapToObj toArray forEach count average',
-  Integer: 'MAX_VALUE MIN_VALUE compare parseInt valueOf bitCount toBinaryString toString max min',
+  Integer: 'MAX_VALUE MIN_VALUE compare parseInt valueOf bitCount toBinaryString toString sum max min',
   List: 'get add size isEmpty of contains remove set stream sort addAll forEach subList indexOf',
   Map: 'get put getOrDefault containsKey merge entrySet size keySet values computeIfAbsent remove isEmpty of putIfAbsent',
   Math: 'max min abs pow sqrt floorMod ceil floor',
@@ -59,9 +59,12 @@ const RARE_MEMBERS = new Set([
 export const USUALLY_WITH_ARGUMENTS: ReadonlySet<string> = new Set(['println', 'of', 'remove', 'toArray', 'nextInt'])
 
 /** Rates a member by its name; one that every class inherits counts for less, unless it is common on the type. */
-export type MemberWeight = (name: string, isInheritedByAll?: boolean) => number
+export type MemberWeight = (name: string, isInheritedByAll?: boolean, isUseless?: boolean) => number
 
-/** Rank the members of a type by how often solutions use them, those already used in this file above the others. */
+/**
+ * Rank the members of a type by how often solutions use them, those already used in this file above the others.
+ * What the code at the position has no use for gains nothing by an earlier use, as a question that was just asked.
+ */
 export function memberBoosts(maskedSource: string, position: number, typeName: string): MemberWeight {
   const used = new Set<string>()
   for (const match of maskedSource.slice(0, position).matchAll(/\.\s*([A-Za-z_$][\w$]*)(?![\w$])/g)) {
@@ -69,15 +72,19 @@ export function memberBoosts(maskedSource: string, position: number, typeName: s
   }
   const own = weightsOf(typeName)
   const common = own.size > 0 ? 0.3 : 1
-  return (name, isInheritedByAll = false) => (used.has(name) ? 48 : 0)
-    + (own.get(name) ?? common * (MEMBER_WEIGHT.get(name) ?? 0) - (isInheritedByAll ? 50 : 0))
+  const weight = (name: string): number => own.get(name) ?? common * (MEMBER_WEIGHT.get(name) ?? 0)
+  // A call of `addAll` does not make `add` any rarer.
+  const isUsed = (name: string): boolean => used.has(name)
+    || [...used].some((longer) => longer.startsWith(name) && weight(longer) < weight(name))
+  return (name, isInheritedByAll = false, isUseless = false) => (isUsed(name) && !isUseless ? 48 : 0)
+    + (own.get(name) ?? weight(name) - (isInheritedByAll ? 50 : 0))
     - (RARE_MEMBERS.has(name) ? 10 : 0)
 }
 
 const COMMON_TYPES = [
   'String', 'Integer', 'List', 'Map', 'ArrayList', 'HashMap', 'Math', 'Arrays', 'Set', 'HashSet', 'Queue', 'Character',
   'Long', 'Deque', 'ArrayDeque', 'StringBuilder', 'PriorityQueue', 'TreeNode', 'ListNode', 'LinkedList', 'Stack',
-  'Object', 'Collections', 'TreeMap', 'System', 'Boolean', 'Comparator', 'Collectors', 'IntStream', 'TreeSet',
+  'Object', 'Collections', 'TreeMap', 'System', 'Boolean', 'Entry', 'Comparator', 'Collectors', 'IntStream', 'TreeSet',
   'Assertions', 'Double', 'IllegalArgumentException', 'RuntimeException', 'Exception', 'Comparable', 'Stream',
   'IllegalStateException', 'LinkedHashMap', 'LinkedHashSet', 'IOException', 'Collection', 'Iterator', 'Objects',
   'Function', 'BigInteger', 'BigDecimal', 'Optional', 'Random', 'Ps', 'Runnable',

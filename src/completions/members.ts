@@ -2,6 +2,8 @@ import type { Completion } from '@codemirror/autocomplete'
 
 import { sameType, unboxed, type JavaMethod, type JavaReceiver, type JavaType, type JavaTypeModel, type JavaVariable } from '../java-types'
 import { applyJavaCall } from './accept'
+import { collectorBoost } from './collectors'
+import { javaPlaceAt } from './position'
 import { USUALLY_WITH_ARGUMENTS, type MemberWeight } from './ranking'
 
 /** More rows than this of one method would push the other methods out of sight; parameter info lists every overload. */
@@ -37,6 +39,26 @@ export function expectedTypeBoost(model: JavaTypeModel, position: number): (type
     if (sameType(unboxed(type) ?? type, wanted)) return isQuestion(name) ? 40 : 25
     return model.isAssignable(type, expected) ? 18 : 0
   }
+}
+
+/** Methods that change nothing, which a statement calls only to go on with the answer. */
+const ANSWERS = /^(?:is|has|contains|equals|compare|size|length|indexOf|lastIndexOf|charAt|startsWith|endsWith)(?![a-z])/
+
+/** Tells the members whose value has no use at the position. A type that is not known may have one. */
+function uselessAt(
+  model: JavaTypeModel, receiver: JavaReceiver, position: number,
+): (type: JavaType | null, methodName?: string) => boolean {
+  const expected = model.expectedTypeAt(position)
+  if (!expected) {
+    const isStatement = javaPlaceAt(model.source, receiver.range.from)?.kind === 'statement'
+    return (type, methodName = '') => isStatement && type?.kind === 'primitive' && ANSWERS.test(methodName)
+  }
+  const wanted = unboxed(expected) ?? expected
+  // Any value can begin a comparison, which is what a condition asks for more often than for a boolean.
+  if (expected.kind === 'typeVariable' || (wanted.kind === 'primitive' && wanted.name === 'boolean')) return () => false
+  return (type) => type !== null && (type.kind === 'void' || (model.isAssignable(type, expected) === false
+    // A stream always goes on to a value of another type.
+    && !(type.kind === 'class' && type.name.startsWith('java.util.stream.'))))
 }
 
 /** Type text as a row shows it, without the wildcards that matter only to the compiler. */
@@ -149,13 +171,16 @@ export function memberCompletions(
   const { type, isStatic } = receiver
   const members = model.membersOf(type, { static: isStatic, position })
   const fit = expectedTypeBoost(model, position)
-  const rateField = (field: JavaVariable, index: number): number => weight(field.name) + fit(field.type)
+  const isUseless = uselessAt(model, receiver, position)
+  const fitCollector = collectorBoost(model, receiver)
+  const rateField = (field: JavaVariable, index: number): number => weight(field.name, false, isUseless(field.type)) + fit(field.type)
     // Constants of an enum, which stay in the order they are declared in.
     + (isStatic && field.type && sameType(field.type, type) ? 30 : 0) + (field.declaration ? 30 : 0) - index / 100
   // An array may be copied from outside, and into an array of its own type.
   const isCopy = (method: JavaMethod): boolean => type.kind === 'array' && method.name === 'clone'
   const rateMethod = (method: JavaMethod): number => (
-    weight(method.name, isInheritedByAll(method) && !isCopy(method)) + fit(method.returnType, method.name) + (method.declaration ? 30 : 0)
+    weight(method.name, isInheritedByAll(method) && !isCopy(method), isUseless(method.returnType, method.name))
+      + fit(method.returnType, method.name) + fitCollector(method.returnType) + (method.declaration ? 30 : 0)
   )
   return [
     ...variableCompletions(model, members.fields, position, rateField, 'field'),
@@ -188,7 +213,10 @@ export function referenceCompletions(
       && (wanted.returnType.kind === 'void' || (method.returnType.kind !== 'void'
         && model.isAssignable(method.returnType, wanted.returnType) !== false))
   }
+  // The numbers that `compare` answers have a use only where an order is asked for.
+  const isOrder = expected?.kind === 'class' && expected.name === 'java.util.Comparator'
   return methodNameCompletions(model, methods, position, (method) => (
-    weight(method.name, isInheritedByAll(method)) + (fits(method) ? 45 : 0) + (method.declaration ? 30 : 0)
+    weight(method.name, isInheritedByAll(method)) + (fits(method) && (isOrder || method.name !== 'compare') ? 45 : 0)
+      + (method.declaration ? 30 : 0)
   ))
 }

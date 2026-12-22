@@ -27,6 +27,8 @@ interface JavaLoopSession {
   variable: TemplateRange
   loop: TemplateRange
   body: TemplateRange
+  /** The variable that the loop counts with, unless it is an enhanced `for`. */
+  index?: string
   lastAutomaticType: string
   automaticType: boolean
   lastAutomaticVariable: string
@@ -66,7 +68,7 @@ function selectionInside(selection: EditorSelection, { from, to }: TemplateRange
  */
 function targetElement(tr: Transaction, before: JavaLoopSession, after: JavaLoopSession) {
   const target = tr.newDoc.sliceString(after.target.from, after.target.to)
-  return target.trim() ? loopElement(javaTypeModel(tr.startState), target, before.loop.from) : null
+  return target.trim() ? loopElement(javaTypeModel(tr.startState), target, before.loop.from, before.index) : null
 }
 
 /** Whether the active loop template is editing its loop variable name. */
@@ -185,6 +187,7 @@ export function insertJavaLoop(
   template: string,
   from: number,
   to: number,
+  index?: string,
 ): void {
   const inserted = insertJavaTemplate(view, completion, template, from, to)
   if (!inserted) return
@@ -197,6 +200,7 @@ export function insertJavaLoop(
     variable,
     loop: { from: inserted.from, to: inserted.to },
     body,
+    index,
     lastAutomaticType: state.sliceDoc(type.from, type.to),
     automaticType: true,
     lastAutomaticVariable: state.sliceDoc(variable.from, variable.to),

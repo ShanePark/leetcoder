@@ -730,6 +730,15 @@ class S {
     expect(harness.state().doc.lineAt(harness.state().selection.main.head).text).toBe(' '.repeat(12))
   })
 
+  it('never names the element of an index loop like the index', () => {
+    const harness = javaTemplateHarness('class S {\n    void f(String[] names, int[] arr) {\n        itar|\n    }\n}')
+    expect(expandJavaTemplateOnTab(harness.view)).toBe(true)
+    harness.view.dispatch(harness.state().replaceSelection('names'))
+    expect(harness.state().doc.toString()).toContain('String name = names[i];')
+    harness.view.dispatch({ changes: harness.state().selection.ranges.map(({ head }) => ({ from: head - 'names'.length, to: head, insert: 'arr' })) })
+    expect(harness.state().doc.toString()).toContain('for (int i = 0; i < arr.length; i++) {\n            int j = arr[i];')
+  })
+
   it('starts an index loop at its limit and goes back to the index', () => {
     const harness = javaTemplateHarness('class S {\n    void f(int[] nums) {\n        fori|\n    }\n}')
     const selected = () => harness.state().selection.ranges.map(({ from, to }) => harness.state().sliceDoc(from, to))

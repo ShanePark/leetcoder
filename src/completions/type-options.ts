@@ -2,11 +2,14 @@ import type { Completion } from '@codemirror/autocomplete'
 
 import type { JavaTypeModel } from '../java-types'
 import { applyWithSemicolon } from './accept'
-import { applyJavaType, importLines } from './imports'
+import { applyJavaType, applyJavaTypeText, importLines } from './imports'
 import {
   JAVA_ANNOTATIONS, JAVA_HELPER_NODE_TYPES, JAVA_LANG_TYPES, JAVA_TYPE_IMPORTS,
 } from './model'
 import { typeBoost } from './ranking'
+
+/** Library types inside another one that solutions use, written with the outer type, which is imported. */
+const NESTED_TYPES = ['java.util.Map.Entry']
 
 const THROWABLE = /(?:Exception|Error|Throwable|ThreadDeath)$/
 
@@ -17,6 +20,20 @@ function packageOf(fullyQualifiedName: string): string {
 /** Whether every value of a class is also one of `ancestor`. */
 export function isSubclass(model: JavaTypeModel, name: string, ancestor: string): boolean {
   return model.asSuper({ kind: 'class', name, args: [] }, ancestor) !== null
+}
+
+const importing = new WeakSet<object>()
+
+/** Inserts the name and its import, which the editor adds to a typed name as well. */
+function applyWithImport(fullyQualifiedName: string): Completion['apply'] {
+  const apply = applyJavaType(fullyQualifiedName)
+  importing.add(apply as object)
+  return apply
+}
+
+/** Whether accepting the option adds no more than an import to its label when that is typed. */
+export function addsOnlyImport({ apply }: Completion): boolean {
+  return typeof apply === 'function' && importing.has(apply)
 }
 
 function helperLibraryType(name: string): boolean {
@@ -53,7 +70,11 @@ export function javaTypeCompletions(
   for (const [name, fullyQualifiedName] of Object.entries(JAVA_TYPE_IMPORTS)) {
     if ((helperLibraryType(name) && !hasPsLibrary) || (throwable && !THROWABLE.test(name))) continue
     const packageName = packageOf(fullyQualifiedName)
-    add(fullyQualifiedName, packageName, wildcards.has(packageName) ? name : applyJavaType(fullyQualifiedName), typeBoost(name))
+    add(fullyQualifiedName, packageName, wildcards.has(packageName) ? name : applyWithImport(fullyQualifiedName), typeBoost(name))
+  }
+  for (const nested of throwable ? [] : NESTED_TYPES) {
+    const outer = packageOf(nested)
+    add(nested, outer, applyJavaTypeText(outer, nested.slice(packageOf(outer).length + 1)), typeBoost(nested.slice(outer.length + 1)))
   }
   return [...options.values()]
 }
@@ -68,7 +89,7 @@ export function javaAnnotationCompletions(maskedSource: string): Completion[] {
     boost: JAVA_ANNOTATIONS.length - index,
     apply: !packageName || imported.has(`${packageName}.${name}`) || imported.has(`${packageName}.*`)
       ? name
-      : applyJavaType(`${packageName}.${name}`),
+      : applyWithImport(`${packageName}.${name}`),
   }))
 }
 

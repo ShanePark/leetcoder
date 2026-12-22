@@ -916,6 +916,9 @@ export class JavaEditor {
           // As after the space that is typed behind it.
           activateOnCompletion: ({ label, type }) => type === 'keyword' && label === 'new',
           maxRenderedOptions: 24,
+          // Enter and Tab right behind a fast word take the suggestion instead of ending the line.
+          activateOnTypingDelay: 25,
+          interactionDelay: 0,
         }),
         completionHistory,
         acceptedWordSpacing,

@@ -113,12 +113,12 @@ export function applyCompletion(source: string, label: string, extensions: Exten
   return applyCompletionState(source, label, extensions).doc.toString()
 }
 
-export function expandPrintTemplateState(source: string): { expanded: boolean, state: EditorState } {
+export function expandPrintTemplateState(source: string, extensions: Extension = []): { expanded: boolean, state: EditorState } {
   const marker = source.indexOf('|')
   if (marker < 0) throw new Error('Expansion source must include a | cursor marker')
   let state = EditorState.create({
     doc: `${source.slice(0, marker)}${source.slice(marker + 1)}`,
-    extensions: [EditorState.allowMultipleSelections.of(true), javaIterTemplateExtension],
+    extensions: [EditorState.allowMultipleSelections.of(true), javaIterTemplateExtension, extensions],
     selection: { anchor: marker },
   })
   const view = {
@@ -130,7 +130,7 @@ export function expandPrintTemplateState(source: string): { expanded: boolean, s
   return { expanded: expandJavaLiveTemplate(view), state }
 }
 
-export function expandPrintTemplate(source: string): { expanded: boolean, source: string } {
-  const result = expandPrintTemplateState(source)
+export function expandPrintTemplate(source: string, extensions: Extension = []): { expanded: boolean, source: string } {
+  const result = expandPrintTemplateState(source, extensions)
   return { expanded: result.expanded, source: result.state.doc.toString() }
 }

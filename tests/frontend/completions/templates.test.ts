@@ -1,3 +1,4 @@
+import { indentUnit } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { java } from '../../../src/java-language'
 import type { EditorView } from '@codemirror/view'
@@ -28,6 +29,27 @@ function expandTestTemplate(source: string): { expanded: boolean, state: EditorS
   }
   return { expanded: expandJavaLiveTemplate(view as unknown as EditorView), state }
 }
+
+describe('a template in a line that is indented with tabs', () => {
+  const unit = [java(), indentUnit.of('    ')]
+  const inClass = (member: string) => `class A {\n\tint[] nums;\n${member}\n}\n`
+
+  it.each([
+    ['fori', '\t\tfo|', 'fori', '\t\tfor (int i = 0; i < nums.length; i++) {\n\t\t\t\n\t\t}'],
+    ['iter', '\t\tite|', 'iter', '\t\tfor (int num : nums) {\n\t\t\t\n\t\t}'],
+    ['a block', '\t\ttr|', 'try', '\t\ttry {\n\t\t\t\n\t\t}'],
+    ['a block at another column', '\ttr|', 'try', '\t\ttry {\n\t\t\t\n\t\t}'],
+    ['spaces in a file with tabs', '        tr|', 'try', '        try {\n            \n        }'],
+  ])('continues with them: %s', (_name, line, label, expected) => {
+    const method = (body: string) => inClass(`\tvoid f() {\n${body}\n\t}`)
+    expect(applyCompletion(method(line), label, unit)).toBe(method(expected))
+  })
+
+  it('writes an overriding method with them', () => {
+    expect(applyCompletion(inClass('\tequ|'), 'equals(Object obj) {…}', unit))
+      .toContain('\n\t@Override\n\tpublic boolean equals(Object obj) {\n\t\t\n\t}\n')
+  })
+})
 
 describe('lightweight Java completions', () => {
 it('expands test when the initial syntax parse exceeds its time budget', () => {
@@ -196,7 +218,7 @@ it('expands iter with an inferred element type and singular variable name', () =
       'Integer num : nums',
     ])
     expect(labels(source)).toContain('iter')
-    expect(applyCompletion(source, 'iter')).toBe([
+    expect(applyCompletion(source, 'iter', indentUnit.of('    '))).toBe([
       'class Solution {',
       '  void test(List<Integer> nums) {',
       '    for (Integer num : nums) {',
@@ -350,7 +372,7 @@ it('uses an editable var fallback when no iterable is visible', () => {
   void test() {
     iter|
   }
-}`)
+}`, indentUnit.of('    '))
     expect(result.expanded).toBe(true)
     expect(result.source).toBe([
       'class Solution {',
@@ -660,6 +682,10 @@ it.each([
     ['itar', 'f(String[] words, List<Integer> list) { itar| }', 'for (int i = 0; i < words.length; i++) {\n  String word = words[i];'],
     ['ritar', 'f(int[] nums) { ritar| }', 'for (int i = nums.length - 1; i >= 0; i--) {\n  int num = nums[i];'],
     ['itli', 'f(List<int[]> edges, int[] nums) { itli| }', 'for (int i = 0; i < edges.size(); i++) {\n  int[] edge = edges.get(i);'],
+    ['itar', 'f(int[] arr) { itar| }', 'for (int i = 0; i < arr.length; i++) {\n  int j = arr[i];'],
+    ['ritar', 'f(Integer[] dp) { ritar| }', 'for (int i = dp.length - 1; i >= 0; i--) {\n  Integer j = dp[i];'],
+    ['itli', 'f(List<Integer> list) { itli| }', 'for (int i = 0; i < list.size(); i++) {\n  Integer j = list.get(i);'],
+    ['itar', 'f(int[][] grid) { for (int i = 0; i < 3; i++) { int[] row = grid[i]; itar| } }', 'for (int j = 0; j < row.length; j++) {\n  int k = row[j];'],
     ['mx', 'f(int limit) { int max = 0; int count = 0; mx| }', 'max = Math.max(max, );'],
     ['mn', 'f(int limit) { long cost = 9; for (int i = 0; i < 3; i++) { mn| } }', 'cost = Math.min(cost, );'],
     ['ifn', 'f(TreeNode root, int k) { ifn| }', 'if (root == null) {'],

@@ -18,9 +18,19 @@ function declarationText({ source }: JavaTypeModel, { declaration }: JavaVariabl
 
 /** A number that a loop runs up to: named like a size, or initialized from one. */
 function isElementCount(model: JavaTypeModel, variable: JavaVariable): boolean {
-  return isPrimitive(variable.type, 'int')
-    && (/^(?:n|m|len|size|length|count|cnt|rows?|cols?|width|height)$/i.test(variable.name)
-      || /^[\w$]+\s*=\s*[^;,]*\.(?:length|size\(\)|length\(\))\s*[;,]/.test(declarationText(model, variable)))
+  if (!isPrimitive(variable.type, 'int')) return false
+  const text = declarationText(model, variable)
+  // A variable that starts at a number is there to be changed.
+  if (!variable.isFinal && /^[\w$]+\s*=\s*-?\d\w*\s*[;,]/.test(text)) return false
+  return /^(?:n|m|len|size|length|count|cnt|rows?|cols?|width|height)$/i.test(variable.name)
+    || /^[\w$]+\s*=\s*[^;,]*\.(?:length|size\(\)|length\(\))\s*[;,]/.test(text)
+}
+
+/** Local sizes, those of the innermost block first and in a block in the order they are declared. */
+function localCounts(model: JavaTypeModel, variables: readonly JavaVariable[]): JavaVariable[] {
+  return variables
+    .filter((variable) => variable.kind === 'local' && isElementCount(model, variable))
+    .sort((left, right) => left.scope!.to - right.scope!.to || left.scope!.from - right.scope!.from)
 }
 
 /** Index variables of the loops around a position, by what the loop runs up to. */
@@ -38,9 +48,8 @@ function enclosingIndexLoops(model: JavaTypeModel, variables: readonly JavaVaria
 function loopLimit(model: JavaTypeModel, position: number): string {
   const variables = variablesByUse(model, position)
   const loops = enclosingIndexLoops(model, variables)
-  const counts = variables.filter((variable) => variable.kind === 'local' && isElementCount(model, variable))
   const parameters = variables.filter(({ kind }) => kind === 'parameter')
-  for (const variable of [...counts, ...parameters, ...variables]) {
+  for (const variable of [...localCounts(model, variables), ...parameters, ...variables]) {
     const { name, type } = variable
     const limit = isElementCount(model, variable) ? name : elementCount(model, name, type)
     if (!limit) continue
@@ -64,13 +73,11 @@ export function indexLoopTemplate(model: JavaTypeModel, position: number): strin
 
 /** An index loop that also declares the element, over an array or a list. */
 export function elementLoopTemplate(
-  model: JavaTypeModel,
-  position: number,
   candidate: JavaIterableCandidate,
+  index: string,
   kind: 'array' | 'list',
   backwards = false,
 ): string {
-  const index = indexName(model, position)
   const target = `\${${LOOP_FIELD.target}:${candidate.name}}`
   const size = kind === 'array' ? `${target}.length` : `${target}.size()`
   const element = kind === 'array' ? `${target}[${index}]` : `${target}.get(${index})`

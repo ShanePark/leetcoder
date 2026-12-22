@@ -196,6 +196,31 @@ describe('order of members', () => {
     expect(at('for (char letter : text.|) { }').slice(0, 2)).toContain('toCharArray()')
   })
 
+  it.each([
+    ['while (!stack.isEmpty() && nums[stack.|', ['pop()', 'peek()', 'poll()']],
+    ['while (!stack.isEmpty()) { int top = stack.|', ['pop()', 'peek()', 'poll()']],
+    ['if (map.containsKey(1)) return map.|', ['get(Object key)']],
+    ['if (map.containsKey(1)) map.|', ['get(Object key)', 'put(Integer key, Integer value)']],
+  ])('does not repeat a question where its answer has no use: %s', (code, first) => {
+    const source = `class Solution { int solve(Deque<Integer> stack, Map<Integer, Integer> map, int[] nums) { ${code} } }`
+    expect(ranked(complete(source)).slice(0, first.length)).toEqual(first)
+  })
+
+  it('still puts what was used before first where it may be meant again', () => {
+    const at = (code: string) => ranked(complete(`class Solution { boolean solve(Set<Integer> seen, String text) { ${code} } }`))[0]
+    expect(at('seen.remove(1); if (seen.|')).toBe('remove(Object o)')
+    expect(at('text.charAt(0); if (text.|')).toBe('charAt(int index)')
+    expect(at('seen.remove(1); seen.|')).toBe('remove(Object o)')
+  })
+
+  it.each([
+    ['String', 'joining()'], ['Set<String>', 'toSet()'], ['Map<String, List<String>>', 'groupingBy(Function<T, K> classifier)'],
+    ['List<String>', 'toList()'],
+  ])('puts the collector that gives a %s first', (type, first) => {
+    const code = (collector: string) => `class Solution { ${type} solve(List<String> words) { return words.stream().collect(${collector}); } }`
+    expect(ranked(complete(code('Collectors.|')))[0]).toBe(first)
+  })
+
   it('never rates an option beyond what the popup accepts', () => {
     const boosts = complete(inMethod('boolean b = list.contains(1) && list.|', 'List<Integer> list'))!.options.map((option) => option.boost ?? 0)
     expect(Math.max(...boosts)).toBeLessThanOrEqual(99)
@@ -235,6 +260,19 @@ describe('method references', () => {
     expect(names(inMethod('Runnable r = this::|'))).toEqual(expect.arrayContaining(['solve', 'toString']))
     expect(names(inMethod('Object o = ArrayList::|'))).toContain('new')
   })
+
+  it.each([
+    ['Map<Integer, Integer> map', 'map.merge(1, 1, Integer::|)', 'sum'],
+    ['List<Integer> list', 'int total = list.stream().reduce(0, Integer::|);', 'sum'],
+    ['List<Integer> list', 'list.sort(Integer::|);', 'compare'],
+    ['List<String> words', 'words.stream().mapToInt(String::|);', 'length'],
+  ])('begin with the one that is meant most often: %s, %s', (parameters, code, expected) => {
+    expect(ranked(complete(inMethod(code, parameters)))[0]).toBe(expected)
+  })
+
+  it('know only the constructor of an array type', () => {
+    expect(names(inMethod('String[] copy = words.stream().toArray(String[]::|);', 'List<String> words'))).toEqual(['new'])
+  })
 })
 
 describe('ready-to-use collectors', () => {
@@ -250,6 +288,12 @@ describe('ready-to-use collectors', () => {
     const applied = applyCompletion(source, 'collect(Collectors.toList())', importing)
     expect(applied.match(/import java\.util\.stream\.Collectors;/g)).toHaveLength(1)
     expect(applied).toContain('.collect(Collectors.toList())')
+  })
+
+  it('begin with the one that joins where a text is asked for', () => {
+    const source = 'class Solution { String solve(List<String> words) { return words.stream().coll|; } }'
+    expect(collectors(source)[0]).toBe('collect(Collectors.joining())')
+    expect(applyCompletion(source, 'collect(Collectors.joining())', importing)).toContain('return words.stream().collect(Collectors.joining());')
   })
 
   it('are not offered in front of an argument', () => {

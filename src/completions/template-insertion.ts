@@ -3,6 +3,7 @@ import { isolateHistory } from '@codemirror/commands'
 import { getIndentation, indentString, indentUnit } from '@codemirror/language'
 import {
   EditorSelection,
+  Prec,
   StateEffect,
   type ChangeSpec,
   type EditorState,
@@ -26,6 +27,12 @@ const insertedTemplate = StateEffect.define<InsertedTemplate>({
     return { ...map(range), fields: new Map([...fields].map(([field, position]) => [field, map(position)])) }
   },
 })
+
+/** The state with the unit that indents the line at `from`, so that a template does not mix tabs and spaces. */
+function withLineIndentation(state: EditorState, from: number): EditorState {
+  if (!/^\s*\t(?! )/.test(state.doc.lineAt(from).text)) return state
+  return state.update({ effects: StateEffect.appendConfig.of(Prec.highest(indentUnit.of('\t'))) }).state
+}
 
 /** The transaction that `snippet` would dispatch, so that it can be combined with other changes. */
 function snippetTransaction(state: EditorState, template: string, from: number, to: number): Transaction {
@@ -100,7 +107,8 @@ export function insertJavaTemplate(
   otherChanges: ChangeSpec = [],
 ): InsertedTemplate | null {
   const { state } = view
-  const inserted = snippetTransaction(state, template, from, to)
+  const indented = withLineIndentation(state, from)
+  const inserted = snippetTransaction(indented, template, from, to)
   const step = {
     scrollIntoView: true,
     userEvent: 'input.complete',
@@ -126,14 +134,14 @@ export function insertJavaTemplate(
 
   const { changes } = inserted
   const selection = withMainInCode(inserted.newSelection, text, from)
-  const indentation = indentationChanges(state.update({ changes, filter: false }).state, from, end)
+  const indentation = indentationChanges(indented.update({ changes, filter: false }).state, from, end)
   const transaction = state.update(
     {
       changes,
       selection,
       effects: [
         ...inserted.effects,
-        insertedTemplate.of({ from, to: end, fields: fieldRanges(state, template, from) }),
+        insertedTemplate.of({ from, to: end, fields: fieldRanges(indented, template, from) }),
       ],
       ...step,
     },

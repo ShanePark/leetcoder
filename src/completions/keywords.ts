@@ -79,7 +79,9 @@ function applyKeyword(keyword: string, place: KeywordPlace): Completion['apply']
   return applyWithSpace
 }
 
-const COMMON_KEYWORDS = new Set(['if', 'for', 'return', 'int', 'new', 'public', 'private', 'static'])
+const COMMON_KEYWORDS = new Set(['if', 'for', 'return', 'int', 'new', 'public', 'static'])
+/** Written more often than the primitive type that begins with the same letter, where they are allowed. */
+const ABOVE_PRIMITIVES = new Set(['break', 'case', 'class', 'continue'])
 /** Allowed in a method body, but hardly ever written there. */
 const RARE_IN_BODIES = new Set(['abstract', 'assert', 'class', 'enum', 'interface', 'record', 'synchronized'])
 
@@ -89,7 +91,7 @@ export function keywordCompletions(place: KeywordPlace, fit: (keyword: string) =
   return [...place.keywords].map((label) => ({
     label,
     type: 'keyword',
-    boost: boost + (COMMON_KEYWORDS.has(label) ? 15 : 0) - (place.kind === 'statement' && RARE_IN_BODIES.has(label) ? 45 : 0) + fit(label),
+    boost: boost + (COMMON_KEYWORDS.has(label) ? 15 : ABOVE_PRIMITIVES.has(label) ? 5 : 0) - (place.kind === 'statement' && RARE_IN_BODIES.has(label) ? 45 : 0) + fit(label),
     apply: applyKeyword(label, place),
   }))
 }

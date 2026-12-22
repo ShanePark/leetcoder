@@ -133,3 +133,44 @@ describe('the order of true, false, and this', () => {
     expect(first(code, returnType)).toBe(expected)
   })
 })
+
+describe('the order of null, new, and variables', () => {
+  const LOCALS = 'ListNode head, TreeNode root, int[] nums, int number, Map<Character, ListNode> map, char[] keys'
+  const order = (code: string, returnType: string) => (
+    ranked(complete(`class A { static class ListNode { ListNode next; } ${returnType} f(${LOCALS}) { ${code} } }`))
+      .filter((label) => ['null', 'new', 'number', 'nums', 'next'].includes(label))
+  )
+
+  it.each([
+    // Nothing is compared with a new object, and only a reference with null.
+    ['if (head == n|) { }', 'void', ['null', 'number', 'nums', 'new']],
+    ['if (nums.length > 0 && root.left != n|) { }', 'void', ['null', 'number', 'nums', 'new']],
+    ['if (map.get(keys[nums[0]]) == n|) { }', 'void', ['null', 'number', 'nums', 'new']],
+    ['if (map.get(keys[0]) == n|) { }', 'void', ['null', 'number', 'nums', 'new']],
+    ['Integer found = 0; if (found == n|) { }', 'void', ['null', 'number', 'nums', 'new']],
+    ['if (nums[0] == n|) { }', 'void', ['number', 'nums', 'null', 'new']],
+    // A variable of another type stands behind both words.
+    ['return n|;', 'ListNode', ['null', 'new', 'number', 'nums']],
+    ['return n|;', 'List<Integer>', ['new', 'null', 'number', 'nums']],
+    ['return n|;', 'int[]', ['nums', 'new', 'null', 'number']],
+    ['return n|;', 'int', ['number', 'nums', 'new', 'null']],
+    ['TreeNode copy = n|;', 'void', ['new', 'null', 'number', 'nums']],
+    ['String text = n|;', 'void', ['null', 'new', 'number', 'nums']],
+    ['ListNode next = head; head.next = n|;', 'void', ['next', 'new', 'null', 'number', 'nums']],
+  ])('reads %s in a method that returns %s', (code, returnType, expected) => {
+    expect(order(code, returnType)).toEqual(expected)
+  })
+})
+
+describe('the order of keywords that begin with the same letter', () => {
+  const first = (source: string) => ranked(complete(source)).find((label) => label.startsWith(source[source.indexOf('|') - 1]))
+
+  it.each([
+    ['class A { p| }', 'public'],
+    ['class A { static c| }', 'class'],
+    ['class A { void f() { while (true) { b| } } }', 'break'],
+    ['class A { void f() { while (true) { c| } } }', 'continue'],
+  ])('puts the common one first in %s', (source, expected) => {
+    expect(first(source)).toBe(expected)
+  })
+})

@@ -1,16 +1,18 @@
 import { completionStatus } from '@codemirror/autocomplete'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
-import { EditorState, StateEffect, type Transaction } from '@codemirror/state'
+import { EditorState, StateEffect, Transaction } from '@codemirror/state'
 import { type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { Tree } from '@lezer/common'
 import { addJavaTypeImports, JAVA_TYPE_IMPORTS, javaIdentifierAt } from '../completions'
 import { psLibraryAvailable } from '../completions/library'
-import { JAVA_HELPER_NODE_TYPES } from '../completions/model'
+import { importInsertion } from '../completions/imports'
+import { JAVA_ANNOTATIONS, JAVA_HELPER_NODE_TYPES } from '../completions/model'
 import { importBlockRange, referencedImportTypes, removeUnusedJavaTypeImports } from '../java-format'
 import { readJavaSyntax } from '../java-recovery'
 import { documentLoad } from './document-load'
 import { minimalDocumentChange } from './editing'
 import { importFoldEffects } from './import-folding'
+import { isJavaRenameActive } from './rename-session'
 
 /** Bound on finishing the parse of the document for one edit. */
 const PARSE_BUDGET_MS = 1000
@@ -30,7 +32,8 @@ function nextNonWhitespace(source: string, position: number): string {
   return cursor < source.length ? source[cursor] : ''
 }
 
-function referencedJavaImportTypes(state: EditorState, tree: Tree): Set<string> {
+/** Known types without a qualifier in the code, but for a name that ends at `typedTo`. */
+function referencedJavaImportTypes(state: EditorState, tree: Tree, typedTo = -1): Set<string> {
   const source = state.doc.toString()
   const definitions = new Set<string>()
   const typeParameters = new Set<string>()
@@ -47,6 +50,7 @@ function referencedJavaImportTypes(state: EditorState, tree: Tree): Set<string> 
   tree.iterate({
     enter(node) {
       const name = source.slice(node.from, node.to)
+      if (node.to === typedTo) return
       if (!JAVA_TYPE_IMPORTS[name] || typeParameters.has(name)) return
       if ((name === 'Ps' || JAVA_HELPER_NODE_TYPES.has(name)) && !psLibraryAvailable(state)) return
 
@@ -68,6 +72,24 @@ function referencedJavaImportTypes(state: EditorState, tree: Tree): Set<string> 
     },
   })
   return typeNames
+}
+
+/** Add the imports of the known annotations that the code uses and does not declare itself. */
+function addAnnotationImports(source: string, tree: Tree): string {
+  const packages = new Map(JAVA_ANNOTATIONS)
+  const used = new Set<string>()
+  tree.iterate({
+    enter({ name, from, to, node }) {
+      if (name === 'Identifier' && /Annotation$/.test(node.parent?.name ?? '')) used.add(source.slice(from, to))
+      if (name === 'Identifier' && node.parent?.name === 'AnnotationTypeDeclaration') packages.delete(source.slice(from, to))
+    },
+  })
+  let updated = source
+  for (const name of used) {
+    const insertion = packages.get(name) ? importInsertion(updated, `${packages.get(name)}.${name}`) : null
+    if (insertion) updated = updated.slice(0, insertion.from) + insertion.insert + updated.slice(insertion.from)
+  }
+  return updated
 }
 
 /** Names of the types whose imports this editor added, or would have. */
@@ -96,13 +118,25 @@ function isKeystroke(transaction: Transaction): boolean {
   return !insertsWord
 }
 
+/** Where the word ends that a typed character continues: `List` may become `ListNode`. */
+function typedWordEnd(transaction: Transaction): number {
+  let end = -1
+  if (transaction.isUserEvent('input.type')) {
+    transaction.changes.iterChanges((_fromA, _toA, _fromB, toB, inserted) => {
+      if (/\w$/.test(inserted.toString())) end = toB
+    })
+  }
+  return end
+}
+
 export const javaAutoImports = EditorState.transactionFilter.of((transaction) => {
   if (!transaction.docChanged || !transaction.isUserEvent('input')) return transaction
 
   const source = transaction.newDoc.toString()
   const isTyping = isKeystroke(transaction)
-  const types = referencedJavaImportTypes(transaction.state, treeForImports(transaction, isTyping))
-  const updated = addJavaTypeImports(source, types)
+  const tree = treeForImports(transaction, isTyping)
+  const types = referencedJavaImportTypes(transaction.state, tree, typedWordEnd(transaction))
+  const updated = addJavaTypeImports(addAnnotationImports(source, tree), types)
   // Other insertions, such as a completion, may have added an import themselves.
   if (updated === source && isTyping) return transaction
 
@@ -121,15 +155,33 @@ export const javaAutoImports = EditorState.transactionFilter.of((transaction) =>
 })
 
 /**
- * Imports stop being useful once their last reference is gone. Pruning waits
- * for a short pause instead of running on every keystroke so an import does
- * not vanish and come back while its type name is retyped, and it leaves the
- * type currently under the cursor alone for the same reason.
+ * After a short pause the imports are brought in line with the code: those
+ * whose last reference is gone are removed, and those that typing left out are
+ * added. Doing so on every keystroke would make an import vanish and come back
+ * while its type name is retyped; the type under the cursor is not removed for
+ * the same reason.
  *
  * An import that was never used since the document was loaded stays: the user
  * may have written it ahead of the code that needs it.
+ *
+ * None of this enters the undo history, where it would be a step without a
+ * visible effect. Instead the imports follow at once when a step is undone.
  */
 const IMPORT_PRUNE_DELAY_MS = 700
+
+/** Whether an edit that is not typing changed the import block itself, which is then left as it is. */
+function changesImports({ startState, state, transactions }: ViewUpdate): boolean {
+  const before = importBlockRange(startState.doc.toString())
+  const after = importBlockRange(state.doc.toString())
+  let changes = false
+  for (const transaction of transactions) {
+    transaction.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      changes ||= Boolean(before && fromA <= before.to && toA >= before.from)
+        || Boolean(after && fromB <= after.to && toB >= after.from)
+    })
+  }
+  return changes
+}
 
 export const javaImportPruning = ViewPlugin.fromClass(class {
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -153,19 +205,22 @@ export const javaImportPruning = ViewPlugin.fromClass(class {
         if (effect.is(autoImportedTypes)) effect.value.forEach((type) => this.usedTypes!.add(type))
       }
     }
-    // An undo that brings an import back must not remove it again, which would
-    // also discard the redo history.
-    if (update.transactions.some((transaction) => transaction.isUserEvent('undo') || transaction.isUserEvent('redo'))) {
+    if (!update.transactions.some((transaction) => transaction.isUserEvent('input')) && changesImports(update)) {
       return
     }
-    this.timer = setTimeout(() => {
-      this.timer = null
-      this.prune()
-    }, IMPORT_PRUNE_DELAY_MS)
+    const isUndone = update.transactions.some((transaction) => transaction.isUserEvent('undo') || transaction.isUserEvent('redo'))
+    this.schedule(isUndone ? 0 : IMPORT_PRUNE_DELAY_MS)
   }
 
   destroy(): void {
     this.cancel()
+  }
+
+  private schedule(delay: number): void {
+    this.timer = setTimeout(() => {
+      this.timer = null
+      this.settle()
+    }, delay)
   }
 
   private cancel(): void {
@@ -175,9 +230,11 @@ export const javaImportPruning = ViewPlugin.fromClass(class {
     this.timer = null
   }
 
-  private prune(): void {
+  private settle(): void {
     const { state } = this.view
-    if (completionStatus(state) === 'active') {
+    // A rename that ends compares the document with the one before it and undoes what differs.
+    if (completionStatus(state) === 'active' || isJavaRenameActive(state)) {
+      this.schedule(IMPORT_PRUNE_DELAY_MS)
       return
     }
     const source = state.doc.toString()
@@ -186,13 +243,16 @@ export const javaImportPruning = ViewPlugin.fromClass(class {
 
     const { head } = state.selection.main
     const block = importBlockRange(source)
-    if (!block || (head >= block.from && head <= block.to)) {
+    if (block && head >= block.from && head <= block.to) {
       return
     }
     const typing = javaIdentifierAt(source, head)?.name
-    const updated = removeUnusedJavaTypeImports(source, (type) => (
+    const pruned = removeUnusedJavaTypeImports(source, (type) => (
       !usedTypes.has(type) || (typing !== undefined && type.startsWith(typing))
     ))
+    const types = referencedJavaImportTypes(state, ensureSyntaxTree(state, source.length, PARSE_BUDGET_MS) ?? syntaxTree(state))
+    const updated = addJavaTypeImports(pruned, types)
+    types.forEach((type) => usedTypes.add(type))
     if (updated === source) {
       return
     }
@@ -200,6 +260,7 @@ export const javaImportPruning = ViewPlugin.fromClass(class {
     this.view.dispatch({
       changes,
       effects: importFoldEffects(state, changes, updated),
+      annotations: Transaction.addToHistory.of(false),
       userEvent: 'delete.import',
     })
   }

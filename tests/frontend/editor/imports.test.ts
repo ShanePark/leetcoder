@@ -1,4 +1,4 @@
-import { history, redoDepth, undo } from '@codemirror/commands'
+import { history, redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 import { foldEffect, foldedRanges, syntaxTree } from '@codemirror/language'
 import { java } from '../../../src/java-language'
 import { EditorState, type Extension, type Transaction, type TransactionSpec } from '@codemirror/state'
@@ -8,6 +8,7 @@ import { javaAutoImports } from '../../../src/editor'
 import { javaImportPruning } from '../../../src/editor/auto-import'
 import { documentLoad } from '../../../src/editor/document-load'
 import { javaFolding } from '../../../src/editor/import-folding'
+import { cancelJavaRename, isJavaRenameActive, javaRenameExtension, renameJavaSymbol } from '../../../src/editor/rename'
 import { psLibraryExtension, setPsLibraryMetadata } from '../../../src/completions/library'
 import { applyUndo } from './helpers'
 
@@ -96,6 +97,40 @@ describe('Java auto imports', () => {
 
     expect(state.doc.toString()).toContain('import java.util.ArrayList;\nimport java.util.List;')
     expect(state.doc.toString()).toContain('List<Integer> list = new ArrayList<>();')
+  })
+
+  it('waits for the end of a type name that is being typed', () => {
+    let state = EditorState.create({ doc: 'class A {\n    void f()\n}\n', selection: { anchor: 21 }, extensions: [java(), javaAutoImports] })
+    const type = (text: string) => {
+      for (const insert of text) state = state.update(state.replaceSelection(insert), { userEvent: 'input.type' }).state
+    }
+    type('List')
+    expect(state.doc.toString()).not.toContain('import')
+    type('Node a, List')
+    expect(state.doc.toString()).not.toContain('import')
+    type('<')
+    expect(state.doc.toString()).toContain('import java.util.List;')
+  })
+
+  it.each([
+    ['', 'import org.junit.jupiter.api.Test;\n\n'],
+    ['import org.junit.Test;\n\n', 'import org.junit.Test;\n\n'],
+    ['import org.junit.jupiter.api.*;\n\n', 'import org.junit.jupiter.api.*;\n\n'],
+  ])('imports an annotation once its name is typed below %j', (before, after) => {
+    let state = EditorState.create({ doc: `${before}class SolutionTest {\n    \n}`, extensions: [java(), javaAutoImports] })
+    for (const insert of '@Test\n@Override') {
+      const at = state.doc.length - 2
+      state = state.update({ changes: { from: at, insert }, userEvent: 'input.type' }).state
+    }
+    expect(state.doc.toString()).toBe(`${after}class SolutionTest {\n    @Test\n@Override\n}`)
+  })
+
+  it('leaves an annotation alone that the file declares or names in full', () => {
+    const source = '@interface Test { }\nclass SolutionTest {\n}'
+    const state = EditorState.create({ doc: source, extensions: [java(), javaAutoImports] }).update({
+      changes: { from: source.length - 1, insert: '@Test @org.junit.jupiter.api.Nested ' }, userEvent: 'input.paste',
+    }).state
+    expect(state.doc.toString()).not.toContain('import')
   })
 
   it('imports all known types from a pasted declaration in the same edit', () => {
@@ -269,11 +304,13 @@ describe('import pruning', () => {
   afterEach(() => { vi.useRealTimers() })
 
   /** The plugin on a view without a page, which only passes transactions on. */
-  function openEditor(source: string) {
-    let state = EditorState.create({ doc: source, extensions: [java(), javaAutoImports, history()] })
+  function openEditor(source: string, extensions: Extension = []) {
+    let state = EditorState.create({ doc: source, extensions: [java(), javaAutoImports, history(), extensions] })
     const view = {
       get state() { return state },
-      dispatch: (spec: TransactionSpec) => { apply(state.update(spec)) },
+      dispatch: (input: TransactionSpec | readonly Transaction[]) => {
+        for (const tr of Array.isArray(input) ? input : [state.update(input as TransactionSpec)]) apply(tr)
+      },
     }
     const plugin = (javaImportPruning as unknown as {
       create: (view: EditorView) => { update: (update: ViewUpdate) => void }
@@ -290,8 +327,10 @@ describe('import pruning', () => {
       view.dispatch({ changes: { from, to: from + text.length, insert }, selection: { anchor: from + insert.length }, ...spec })
     }
     return {
+      view: view as unknown as EditorView,
       replace,
       undo: () => { undo({ state, dispatch: apply }) },
+      redo: () => { redo({ state, dispatch: apply }) },
       state: () => state,
       text: () => state.doc.toString(),
       settle: () => { vi.advanceTimersByTime(1000) },
@@ -344,13 +383,69 @@ describe('import pruning', () => {
     editor.replace('    List<Integer> a;\n', '')
     editor.settle()
     editor.undo()
-    expect(editor.text()).toContain('import java.util.List;')
     editor.settle()
     expect(editor.text()).toContain('import java.util.List;')
     expect(redoDepth(editor.state())).toBe(1)
     editor.undo()
     editor.settle()
     expect(editor.text()).toBe(SOURCE)
+  })
+
+  it('takes no undo step of its own, and follows what is undone and redone', () => {
+    const editor = openEditor(SOURCE)
+    const without = 'class A {\n    int b;\n}\n'
+    editor.view.dispatch({ selection: { anchor: SOURCE.indexOf('List<') } })
+    editor.replace('    List<Integer> a;\n', '')
+    editor.settle()
+    expect(undoDepth(editor.state())).toBe(1)
+    editor.undo()
+    vi.advanceTimersByTime(0)
+    expect(editor.text()).toBe(SOURCE)
+    editor.redo()
+    vi.advanceTimersByTime(0)
+    expect(editor.text()).toBe(without)
+  })
+
+  it('leaves nothing behind when the code that brought an import is undone', () => {
+    const start = 'class A {\n    int b;\n}\n'
+    const editor = openEditor(start)
+    editor.replace('int b;', 'List<Integer> b;', { userEvent: 'input.paste' })
+    expect(editor.text()).toContain('import java.util.List;')
+    editor.replace('    List<Integer> b;\n', '', { userEvent: 'delete' })
+    editor.settle()
+    expect(editor.text()).toBe('class A {\n}\n')
+    editor.undo()
+    editor.undo()
+    editor.settle()
+    expect(editor.text()).toBe(start)
+  })
+
+  it('adds the import of a type name at the cursor after a pause', () => {
+    const editor = openEditor('import java.util.HashMap;\n\nclass A {\n    Object a = new HashMap<>();\n}\n')
+    editor.replace('HashMap<', 'TreeMa<')
+    editor.replace('TreeMa', 'TreeMap')
+    expect(editor.text()).not.toContain('import java.util.TreeMap;')
+    editor.settle()
+    expect(editor.text()).toBe('import java.util.TreeMap;\n\nclass A {\n    Object a = new TreeMap<>();\n}\n')
+  })
+
+  it('does not bring back an import that was deleted by hand', () => {
+    const editor = openEditor(SOURCE)
+    editor.replace('import java.util.List;\n', '', { userEvent: 'delete' })
+    editor.settle()
+    expect(editor.text()).not.toContain('import')
+  })
+
+  it('waits while a symbol is being renamed', () => {
+    const editor = openEditor(SOURCE, javaRenameExtension)
+    editor.replace('List<Integer> a;\n    int b', 'int b')
+    renameJavaSymbol(editor.view)
+    expect(isJavaRenameActive(editor.state())).toBe(true)
+    editor.settle()
+    expect(editor.text()).toContain('import java.util.List;')
+    expect(cancelJavaRename(editor.view)).toBe(true)
+    editor.settle()
+    expect(editor.text()).toBe('class A {\n    int b;\n}\n')
   })
 
   it('forgets the types of the document before', () => {

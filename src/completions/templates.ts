@@ -2,10 +2,8 @@ import {
   acceptCompletion,
   clearSnippet,
   closeCompletion,
-  completionStatus,
   hasNextSnippetField,
   nextSnippetField,
-  selectedCompletion,
   type Completion,
 } from '@codemirror/autocomplete'
 import { StateEffect, StateField, type EditorState } from '@codemirror/state'
@@ -18,6 +16,7 @@ import {
   elementLoopTemplate,
   extremeVariable,
   indexLoopTemplate,
+  indexName,
   nearestArray,
   nearestCollection,
   nullableVariable,
@@ -58,7 +57,7 @@ function javaIterTemplateBody(candidate: JavaIterableCandidate | null): string {
   // The expression being iterated is the first stop, matching the configured
   // live-template flow. The extension updates the default type and name
   // when the target resolves to a different iterable.
-  return `for (\${2:${elementType}} \${3:${variableName}} : \${1:${target}}) {\n    \${0}\n}`
+  return `for (\${2:${elementType}} \${3:${variableName}} : \${1:${target}}) {\n\t\${0}\n}`
 }
 
 // The configured `test` template uses fully qualified names in its stored body,
@@ -187,14 +186,8 @@ export function isJavaTestNameField(state: EditorState, position = state.selecti
 /** Finish the active iter template at its body placeholder. */
 export function finishJavaIterTemplate(view: EditorView): boolean {
   // Completion's own keymap normally runs first. Keep the same precedence for
-  // callers that invoke this command directly, including the short interaction
-  // delay during which acceptCompletion may decline an otherwise selected item.
-  if (acceptCompletion(view)) return true
-  // A selected completion can be temporarily unaccepted during CodeMirror's
-  // interaction delay. Keep Enter with the popup until it can be accepted.
-  if (completionStatus(view.state) === 'active' && selectedCompletion(view.state)) return true
-
-  return finishJavaLoop(view)
+  // callers that invoke this command directly.
+  return acceptCompletion(view) || finishJavaLoop(view)
 }
 
 /** Go to the final field of the active live template, so that no linked field receives a line break. */
@@ -239,15 +232,7 @@ export function finishJavaTemplate(view: EditorView): boolean {
     closeCompletion(view)
     return finishActiveJavaTemplate(view)
   }
-  if (acceptCompletion(view)) return true
-
-  // A selected completion can be temporarily unaccepted during CodeMirror's
-  // interaction delay. Keep Enter with the popup until it can be accepted.
-  if (completionStatus(view.state) === 'active' && selectedCompletion(view.state)) {
-    return true
-  }
-
-  return finishActiveJavaTemplate(view)
+  return acceptCompletion(view) || finishActiveJavaTemplate(view)
 }
 
 /** The semicolon that ends a template's statement, unless one is there already or a lambda takes none. */
@@ -305,17 +290,18 @@ function javaIterCompletions(model: JavaTypeModel, position: number): Completion
 }
 
 const elementLoopCandidates = {
-  array: (model: JavaTypeModel, position: number) => iterableCandidates(model, position, isJavaArray),
-  list: (model: JavaTypeModel, position: number) => (
-    iterableCandidates(model, position, (variable) => isJavaSubtype(model, variable, 'java.util.List'))
+  array: (model: JavaTypeModel, position: number, index?: string) => iterableCandidates(model, position, isJavaArray, index),
+  list: (model: JavaTypeModel, position: number, index?: string) => (
+    iterableCandidates(model, position, (variable) => isJavaSubtype(model, variable, 'java.util.List'), index)
   ),
 }
 
 function applyElementLoop(kind: 'array' | 'list', backwards = false): JavaTemplateApply {
   return (view, completion, from, to) => {
     const model = javaTypeModel(view.state)
-    const candidate = elementLoopCandidates[kind](model, from)[0] ?? { name: kind, variableName: 'item' }
-    insertJavaLoop(view, completion, elementLoopTemplate(model, from, candidate, kind, backwards), from, to)
+    const index = indexName(model, from)
+    const candidate = elementLoopCandidates[kind](model, from, index)[0] ?? { name: kind, variableName: 'item' }
+    insertJavaLoop(view, completion, elementLoopTemplate(candidate, index, kind, backwards), from, to, index)
   }
 }
 

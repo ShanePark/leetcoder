@@ -23,9 +23,12 @@ export function variablesByUse(model: JavaTypeModel, position: number): JavaVari
 /** What is written instead of a short name that is taken. */
 const OTHER_NAMES: Readonly<Record<string, string[]>> = { i: [...'jklmnopqrstuvwxyz'], s: ['str'] }
 
-/** `name`, or the usual name instead of it, or `name2`, `name3`, … when code at the position already uses it. */
-export function freeVariableName(name: string, model: JavaTypeModel, position: number): string {
-  const used = new Set(model.visibleVariables(position).map((variable) => variable.name))
+/**
+ * `name`, or the usual name instead of it, or `name2`, `name3`, … when code at the position already uses it.
+ * `reserved` is a name that the inserted code itself declares.
+ */
+export function freeVariableName(name: string, model: JavaTypeModel, position: number, reserved?: string): string {
+  const used = new Set([reserved, ...model.visibleVariables(position).map((variable) => variable.name)])
   const free = [name, ...OTHER_NAMES[name] ?? []].find((candidate) => !used.has(candidate))
   if (free) return free
   let suffix = 2
@@ -42,17 +45,19 @@ export function declaredTypeText(model: JavaTypeModel, type: JavaType, position:
 
 /**
  * Declaration of the elements of an iterated expression. An expression that is
- * not understood gets `var`, which compiles for every iterable.
+ * not understood gets `var`, which compiles for every iterable. `index` is the
+ * variable that the same loop counts with.
  */
 export function loopElement(
   model: JavaTypeModel,
   expression: string,
   position: number,
+  index?: string,
 ): { type: string, variable: string } {
   const iterated = model.typeOfExpression(expression, position)
   const element = iterated && model.iterableElement(iterated)
   const type = (element && declaredTypeText(model, element, position)) ?? 'var'
-  return { type, variable: freeVariableName(loopVariableName(expression, type), model, position) }
+  return { type, variable: freeVariableName(loopVariableName(expression, type), model, position, index) }
 }
 
 export function isJavaArray({ type }: JavaVariable): boolean {
@@ -69,11 +74,12 @@ export function iterableCandidates(
   model: JavaTypeModel,
   position: number,
   fits: (variable: JavaVariable) => boolean = () => true,
+  index?: string,
 ): JavaIterableCandidate[] {
   return nearestVariables(model, position)
     .filter((variable) => variable.type && model.iterableElement(variable.type) && fits(variable))
     .map(({ name }) => {
-      const { type, variable } = loopElement(model, name, position)
+      const { type, variable } = loopElement(model, name, position, index)
       return { name, elementType: type, variableName: variable }
     })
 }

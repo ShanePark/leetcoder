@@ -102,12 +102,17 @@ export function javaConstructorCompletions(model: JavaTypeModel, position: numbe
     return constructorCompletion(type, boost)
   })
   options.push(...PRIMITIVE_TYPES.map((label) => ({ label, type: 'keyword' as const })))
-  if (expected?.kind === 'array') options.push(arrayCompletion(model, expected, position))
-  return options
+  if (expected?.kind !== 'array') return options
+  const { name, forms } = arrayForms(model, expected, position)
+  // Typed in full, the element type would be listed above the array that is asked for.
+  return [...options.map((option) => option.label === name ? { ...option, boost: -99 } : option), ...forms]
 }
 
-/** `new int[][]` with the cursor in the first pair of brackets. */
-function arrayCompletion(model: JavaTypeModel, array: JavaType, position: number): Completion {
+/**
+ * `new int[n]` and `new int[]{…}` with the cursor in the brackets or braces. A variable
+ * mostly gets an array of a size; an argument, a result, or an element is written out.
+ */
+function arrayForms(model: JavaTypeModel, array: JavaType, position: number): { name: string, forms: Completion[] } {
   let element = array
   let brackets = ''
   while (element.kind === 'array') {
@@ -116,10 +121,16 @@ function arrayCompletion(model: JavaTypeModel, array: JavaType, position: number
   }
   // Arrays of a parameterized type can only be created raw.
   const name = model.format(erasure(element), position)
+  const form = (label: string, text: string, boost: number): Completion => ({
+    label, type: 'class', boost, apply: applyJavaTypeText(directImport(name), text, text.length - 1),
+  })
+  const isAssigned = /=\s*new\s+[\w$]*$/.test(model.source.slice(0, position))
   return {
-    label: `${name}${brackets}`,
-    type: 'class',
-    boost: 60,
-    apply: applyJavaTypeText(directImport(name), `${name}${brackets}`, name.length + 1),
+    name,
+    forms: [
+      // Only the first pair: another one would be in the way of `n][m]`, whose `[` brings its own closing bracket.
+      form(`${name}${brackets}`, `${name}[]`, 60),
+      form(`${name}${brackets}{…}`, `${name}${brackets}{}`, isAssigned ? 59 : 61),
+    ],
   }
 }
