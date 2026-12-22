@@ -115,6 +115,20 @@ describe('file dialog orchestration', () => {
     expect(dom.root.querySelector('#rename-file-dialog').hidden).toBe(true)
   })
 
+  it('renames a file opened from the editor and returns focus there', async () => {
+    const origin = dom.document.createElement('div')
+    h.controller.openRenameFileDialog(file, origin as unknown as HTMLElement)
+    const input = dom.root.querySelector('#rename-file-input')
+    await Promise.resolve()
+    expect(dom.document.activeElement).toBe(input)
+    expect(input.value).toBe(file.name.replace('.java', ''))
+
+    input.value = 'Q3'
+    dom.root.querySelector('#rename-file-form').dispatch('submit', { preventDefault: vi.fn() })
+    expect(h.operations.renameFile).toHaveBeenCalledExactlyOnceWith(file, 'Q3.java')
+    expect(dom.document.activeElement).toBe(origin)
+  })
+
   it('restores Git focus after the confirmed discard operation settles', async () => {
     const pending = deferred<void>()
     h.operations.discardGitChanges.mockImplementation(() => pending.promise)

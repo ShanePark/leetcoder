@@ -1,20 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { history, undo } from '@codemirror/commands'
 import { java } from '../../../src/java-language'
 import { EditorState, StateEffect } from '@codemirror/state'
 
 import {
-  planJavaMethodRename,
-  renameJavaMethod,
-} from '../../../src/editor'
-import {
   canRenameJavaSymbol,
-  finishJavaRename,
   isJavaRenameActive,
   javaRenameExtension,
+  planJavaRename,
   renameJavaSymbol,
+  type JavaRenameFailure,
 } from '../../../src/editor/rename'
+import { javaRenameRanges } from '../../../src/editor/rename-session'
 import { javaState, mutableEditorView } from './helpers'
+
+function planned(source: string, position: number): { name: string, ranges: { from: number, to: number }[] } | JavaRenameFailure {
+  const plan = planJavaRename(javaState(source), position)
+  return 'reason' in plan ? plan : { name: plan.name, ranges: plan.ranges }
+}
+
+function renamed(source: string, position: number): string {
+  const plan = planned(source, position)
+  if ('reason' in plan) throw new Error(plan.reason)
+  return plan.ranges.reduceRight((text, { from, to }) => `${text.slice(0, from)}renamed${text.slice(to)}`, source)
+}
 
 describe('Java method rename', () => {
   it('selects the declaration and unqualified or this-qualified calls in its class', () => {
@@ -27,7 +35,7 @@ describe('Java method rename', () => {
     }
 }`
     const declaration = source.indexOf('helper(int')
-    const result = planJavaMethodRename(source, declaration + 2)
+    const result = planned(source, declaration + 2)
 
     expect(result).toEqual({
       name: 'helper',
@@ -46,7 +54,7 @@ describe('Java method rename', () => {
     int solve() { return helper(); }
 }`
     const call = source.lastIndexOf('helper()')
-    const result = planJavaMethodRename(source, call + 2)
+    const result = planned(source, call + 2)
 
     expect(result).toEqual({
       name: 'helper',
@@ -64,11 +72,9 @@ describe('Java method rename', () => {
     int solve() { return helper(value); }
 }`
     const call = source.lastIndexOf('helper(value)')
-    const result = planJavaMethodRename(source, call + 2)
+    const result = planned(source, call + 2)
 
-    expect(result).toEqual({
-      reason: 'The method call is ambiguous; rename was cancelled.',
-    })
+    expect(result).toEqual({ reason: "Could not find out what 'helper' stands for." })
   })
 
   it('ignores comments and other classes, and rejects unknown receivers', () => {
@@ -85,13 +91,11 @@ class Other {
     int use() { return helper(); }
 }`
     const declaration = source.indexOf('helper()')
-    const result = planJavaMethodRename(source, declaration + 2)
+    const result = planned(source, declaration + 2)
 
-    expect(result).toEqual({
-      reason: 'Could not resolve every method call safely.',
-    })
-    expect(planJavaMethodRename(source, source.indexOf('other.helper') + 'other.'.length + 2))
-      .toEqual({ reason: 'Could not resolve every method call safely.' })
+    expect(result).toEqual({ reason: "Could not find out whether 'helper' in line 6 is the same." })
+    expect(planned(source, source.indexOf('other.helper') + 'other.'.length + 2))
+      .toEqual({ reason: "Could not find out what 'helper' stands for." })
   })
 
   it('publishes the complete syntax tree before resolving calls after the initial viewport', () => {
@@ -105,7 +109,7 @@ ${filler}
     const call = source.lastIndexOf('helper()')
 
     expect(source.length).toBeGreaterThan(3000)
-    expect(planJavaMethodRename(source, declaration + 2)).toEqual({
+    expect(planned(source, declaration + 2)).toEqual({
       name: 'helper',
       ranges: [
         { from: declaration, to: declaration + 'helper'.length },
@@ -114,35 +118,24 @@ ${filler}
     })
   })
 
-  it('turns a successful rename into linked editor selections', () => {
+  it('starts typing over the call at the cursor and links the declaration', () => {
     const source = `class Solution {
     int helper() { return 1; }
     int solve() { return helper(); }
 }`
     const call = source.lastIndexOf('helper()')
     const harness = mutableEditorView(
-      javaState(source, true).update({ selection: { anchor: call + 2 } }).state,
+      javaState(source).update({
+        effects: StateEffect.appendConfig.of(javaRenameExtension),
+        selection: { anchor: call + 2 },
+      }).state,
     )
 
-    expect(renameJavaMethod(harness.view)).toBe(true)
-    expect(harness.state().selection.ranges.map((range) => harness.state().sliceDoc(range.from, range.to)))
-      .toEqual(['helper', 'helper'])
-  })
+    expect(renameJavaSymbol(harness.view)).toBe(true)
 
-  it('keeps the invocation as the main linked selection', () => {
-    const source = `class Solution {
-    int helper() { return 1; }
-    int solve() { return helper(); }
-}`
-    const call = source.lastIndexOf('helper()')
-    const harness = mutableEditorView(
-      javaState(source, true).update({ selection: { anchor: call + 2 } }).state,
-    )
-
-    renameJavaMethod(harness.view)
-
-    expect(harness.state().selection.main.from).toBe(call)
-    expect(harness.state().selection.main.to).toBe(call + 'helper'.length)
+    const { ranges } = harness.state().selection
+    expect(ranges.map(({ from, to }) => [from, to])).toEqual([[call, call + 'helper'.length]])
+    expect(javaRenameRanges(harness.state())?.map(({ from }) => from)).toEqual([source.indexOf('helper()'), call])
   })
 
   it('renames dollar-sign method identifiers and method references', () => {
@@ -152,7 +145,7 @@ ${filler}
     java.util.function.IntSupplier ref() { return this::$helper; }
 }`
     const declaration = source.indexOf('$helper()')
-    const result = planJavaMethodRename(source, declaration + 2)
+    const result = planned(source, declaration + 2)
 
     expect(result).toEqual({
       name: '$helper',
@@ -178,7 +171,7 @@ ${filler}
     }
 }`
     const declaration = source.indexOf('int helper')
-    const result = planJavaMethodRename(source, declaration + 4)
+    const result = planned(source, declaration + 4)
 
     expect(result).toEqual({
       name: 'helper',
@@ -189,7 +182,7 @@ ${filler}
     })
   })
 
-  it('rejects a nested unqualified call that could refer to the outer method', () => {
+  it('links a call in an anonymous class to the method around it', () => {
     const source = `class Solution {
     int helper() { return 1; }
     int solve() {
@@ -199,11 +192,22 @@ ${filler}
         return helper();
     }
 }`
-    const declaration = source.indexOf('int helper') + 'int '.length
+    expect(renamed(source, source.indexOf('helper'))).toBe(source.replaceAll('helper', 'renamed'))
+    expect(renamed(source, source.indexOf('{ helper') + 2)).toBe(source.replaceAll('helper', 'renamed'))
+  })
 
-    expect(planJavaMethodRename(source, declaration + 2)).toEqual({
-      reason: 'Could not resolve every method call safely.',
+  it('rejects a bare call that a superclass that is not known could declare', () => {
+    const source = `class Solution {
+    int helper() { return 1; }
+    class Task extends Missing {
+        int run() { return helper(); }
+    }
+}`
+    expect(planned(source, source.indexOf('helper'))).toEqual({
+      reason: "Could not find out whether 'helper' in line 4 is the same.",
     })
+    const outside = source.replace('class Task', 'int f() { return helper(); }\n    class Task').replace('{ return helper(); }\n    }', '{ return 1; }\n    }')
+    expect(renamed(outside, outside.indexOf('helper'))).toBe(outside.replaceAll('helper', 'renamed'))
   })
 
   it('updates a known static call from a sibling class', () => {
@@ -214,7 +218,7 @@ class Other {
     int solve() { return Solution.helper(); }
 }`
     const declaration = source.indexOf('helper()')
-    const result = planJavaMethodRename(source, declaration + 2)
+    const result = planned(source, declaration + 2)
 
     expect(result).toEqual({
       name: 'helper',
@@ -234,7 +238,7 @@ class Other {
 }`
     const call = source.lastIndexOf('helper')
 
-    expect(planJavaMethodRename(source, call + 2)).toEqual({
+    expect(planned(source, call + 2)).toEqual({
       name: 'helper',
       ranges: [
         { from: source.indexOf('helper()'), to: source.indexOf('helper()') + 'helper'.length },
@@ -273,7 +277,7 @@ class Main {
 
     for (const marker of ['getBill() {', 'cashier.getBill', 'c.getBill', 'new Cashier().getBill', 'o.getBill', 'cashier::getBill']) {
       const position = source.indexOf(marker) + marker.indexOf('getBill') + 2
-      expect(planJavaMethodRename(source, position)).toEqual({ name: 'getBill', ranges: uses })
+      expect(planned(source, position)).toEqual({ name: 'getBill', ranges: uses })
     }
   })
 
@@ -290,7 +294,7 @@ class Main {
     const declaration = source.indexOf('getBill')
     const call = source.indexOf('cashier.getBill') + 'cashier.'.length
 
-    expect(planJavaMethodRename(source, declaration + 2)).toEqual({
+    expect(planned(source, declaration + 2)).toEqual({
       name: 'getBill',
       ranges: [
         { from: declaration, to: declaration + 'getBill'.length },
@@ -298,7 +302,7 @@ class Main {
       ],
     })
     const other = source.indexOf('other.getBill') + 'other.'.length
-    expect(planJavaMethodRename(source, other + 2)).toEqual({
+    expect(planned(source, other + 2)).toEqual({
       name: 'getBill',
       ranges: [
         { from: source.indexOf('getBill', declaration + 1), to: source.indexOf('getBill', declaration + 1) + 'getBill'.length },
@@ -307,8 +311,8 @@ class Main {
     })
   })
 
-  it('rejects receivers typed as library types, call results or same-file subclasses', () => {
-    for (const receiver of ['object', 'list.get(0)', 'make()', 'child', '((Cashier) object)']) {
+  it('links calls on call results, type arguments, casts and subclasses', () => {
+    for (const receiver of ['list.get(0)', 'make()', 'child', '((Cashier) object)', 'list.stream().findFirst().get()']) {
       const source = `class Cashier {
     int getBill() { return 1; }
 }
@@ -317,26 +321,24 @@ class Main {
     Cashier make() { return new Cashier(); }
     int run(Object object, java.util.List<Cashier> list, Child child) { return ${receiver}.getBill(); }
 }`
-      expect(planJavaMethodRename(source, source.indexOf('getBill') + 2)).toEqual({
-        reason: 'Could not resolve every method call safely.',
-      })
-      expect(planJavaMethodRename(source, source.lastIndexOf('getBill') + 2)).toEqual({
-        reason: 'Could not resolve every method call safely.',
-      })
+      for (const position of [source.indexOf('getBill'), source.lastIndexOf('getBill')]) {
+        expect(renamed(source, position)).toBe(source.replaceAll('getBill', 'renamed'))
+      }
     }
   })
 
-  it('rejects a method rename that a record declaration could affect', () => {
+  it('keeps a method apart from the accessor of a record component', () => {
     const source = `class Solution {
     record Point(int x, int y) {}
     int x() { return 1; }
     int f(Point p) { return p.x() + x(); }
 }`
-    for (const position of [source.indexOf('int x()') + 5, source.lastIndexOf('x()') + 1, source.indexOf('p.x') + 3]) {
-      expect(planJavaMethodRename(source, position)).toEqual({
-        reason: 'Could not resolve every method call safely.',
-      })
-    }
+    const method = source.replace('int x()', 'int renamed()').replace('+ x()', '+ renamed()')
+    expect(renamed(source, source.indexOf('int x()') + 4)).toBe(method)
+    expect(renamed(source, source.lastIndexOf('x()'))).toBe(method)
+    expect(renamed(source, source.indexOf('p.x') + 2)).toBe(
+      source.replace('Point(int x', 'Point(int renamed').replace('p.x', 'p.renamed'),
+    )
   })
 
   it('renames a method unrelated to a record declared in the same file', () => {
@@ -344,7 +346,7 @@ class Main {
     const declaration = source.indexOf('g()')
     const call = source.lastIndexOf('g()')
 
-    expect(planJavaMethodRename(source, declaration)).toEqual({
+    expect(planned(source, declaration)).toEqual({
       name: 'g',
       ranges: [
         { from: declaration, to: declaration + 1 },
@@ -353,23 +355,50 @@ class Main {
     })
   })
 
-  it('rejects a method rename that same-file inheritance could leave behind', () => {
-    const unsafe = { reason: 'Could not resolve every method call safely.' }
-    const cases: [string, string[]][] = [
-      [`class A { int m(){return 1;} } class B extends A { int f(){ return m(); } }`, ['m(){', 'm();']],
-      [`class A { int m(){return 1;} } class B extends A { int f(){ return this.m(); } }`, ['m(){', 'm();']],
-      [`class A { int m(){return 1;} } class B extends A { int f(){ return super.m(); } }`, ['m(){', 'm();']],
-      [`class A { int m(){return 1;} } class B extends A { int m(){ return 2; } int f(){ return m(); } }`, ['m(){r', 'm(){ ', 'm();']],
-      [`class A { int m(){return 1;} } class C extends A { } class B extends C { int m(){ return 2; } }`, ['m(){r', 'm(){ ']],
-      [`interface I { int bill(); } class C implements I { public int bill(){ return 1; } }`, ['bill();', 'bill(){']],
-      [`class A { int m(){ return 1; } A g(){ return new A(){ int m(){ return 2; } }; } }`, ['m(){ return 1', 'm(){ return 2']],
-      [`enum E { X { int m(){ return 2; } }; int m(){ return 1; } }`, ['m(){ return 1', 'm(){ return 2']],
-    ]
-    for (const [source, markers] of cases) {
-      for (const marker of markers) {
-        expect(planJavaMethodRename(source, source.indexOf(marker))).toEqual(unsafe)
+  it('renames a method together with the ones that override it and their calls', () => {
+    for (const source of [
+      `class A { int m(){return 1;} } class B extends A { int f(){ return m(); } }`,
+      `class A { int m(){return 1;} } class B extends A { int f(){ return this.m(); } }`,
+      `class A { int m(){return 1;} } class B extends A { int f(){ return super.m(); } }`,
+      `class A { int m(){return 1;} } class B extends A { int m(){ return 2; } int f(){ return m(); } }`,
+      `class A { int m(){return 1;} } class C extends A { } class B extends C { int m(){ return 2; } }`,
+      `interface I { int m(); } class C implements I { public int m(){ return 1; } }`,
+      `interface I { int m(); } class C { I i = () -> 1; int f(I j){ return i.m() + j.m(); } }`,
+      `interface I { int m(); } interface J { int m(); } class C implements I, J { public int m(){ return 1; } }`,
+      `class A { int m(){ return 1; } A g(){ return new A(){ int m(){ return 2; } }; } }`,
+      `enum E { X { int m(){ return 2; } }; int m(){ return 1; } }`,
+    ]) {
+      for (const { index } of source.matchAll(/\bm\b/g)) {
+        expect(renamed(source, index)).toBe(source.replace(/\bm\b/g, 'renamed'))
       }
     }
+  })
+
+  it.each([
+    ['a library interface', `class N implements Comparable<N> { public int compareTo(N o) { return 0; } }`, 'compareTo', 'Comparable'],
+    ['Object', `class N { public String toString() { return ""; } }`, 'toString', 'Object'],
+    [
+      'a library interface through a class in the file',
+      `class P { public int compare(int a, int b) { return 0; } } class Q extends P implements java.util.Comparator<Integer> { public int compare(Integer a, Integer b) { return compare((int) a, 1); } }`,
+      'compare(Integer', 'Comparator',
+    ],
+  ])('refuses to rename a method that overrides one of %s', (_label, source, marker, owner) => {
+    expect(planned(source, source.indexOf(marker))).toEqual({
+      reason: `'${/^\w+/.exec(marker)![0]}' overrides a method of ${owner} outside this file.`,
+    })
+  })
+
+  it('refuses to rename an overriding method of a superclass that is not known', () => {
+    const source = `class N extends Missing { @Override public int size() { return 0; } }`
+    expect(planned(source, source.indexOf('size'))).toEqual({
+      reason: "'size' overrides a method of a class outside this file.",
+    })
+  })
+
+  it('says that a library method is declared elsewhere', () => {
+    const source = `class A { int add(int a) { return a; } void f(java.util.List<Integer> list) { list.add(1); add(2); } }`
+    expect(planned(source, source.indexOf('list.add') + 5)).toEqual({ reason: "'add' is declared outside this file." })
+    expect(renamed(source, source.indexOf('add(2'))).toBe(source.replace('int add', 'int renamed').replace(' add(2', ' renamed(2'))
   })
 
   it('keeps an enum method apart from a same-named method of the enclosing class', () => {
@@ -377,7 +406,7 @@ class Main {
     const outer = source.indexOf('size(){ return 2')
     const outerCall = source.lastIndexOf('size()')
 
-    expect(planJavaMethodRename(source, outer)).toEqual({
+    expect(planned(source, outer)).toEqual({
       name: 'size',
       ranges: [
         { from: outer, to: outer + 'size'.length },
@@ -395,8 +424,8 @@ class Other {
 }`
     const declaration = source.indexOf('helper()')
 
-    expect(planJavaMethodRename(source, declaration + 2)).toEqual({
-      reason: 'Could not resolve every method call safely.',
+    expect(planned(source, declaration + 2)).toEqual({
+      reason: "Could not find out whether 'helper' in line 5 is the same.",
     })
   })
 
@@ -408,7 +437,7 @@ class Other {
     }
 }`
     const declaration = source.indexOf('helper(int')
-    const result = planJavaMethodRename(source, declaration + 2)
+    const result = planned(source, declaration + 2)
 
     expect(result).toEqual({
       name: 'helper',
@@ -419,7 +448,18 @@ class Other {
     })
   })
 
-  it('refuses a declaration rename when an overload call has the same arity', () => {
+  it('selects an overload with the same number of parameters by their types', () => {
+    const source = `class Solution {
+    int helper(int value) { return value; }
+    int helper(String value) { return value.length(); }
+    int solve(String text) { return helper(text) + helper(1); }
+}`
+    expect(renamed(source, source.indexOf('helper(text'))).toBe(
+      source.replace('helper(String', 'renamed(String').replace('helper(text', 'renamed(text'),
+    )
+  })
+
+  it('refuses a declaration rename when it is not clear which overload a call selects', () => {
     const source = `class Solution {
     int helper(int value) { return value; }
     int helper(String value) { return value.length(); }
@@ -427,42 +467,21 @@ class Other {
 }`
     const declaration = source.indexOf('helper(int')
 
-    expect(planJavaMethodRename(source, declaration + 2)).toEqual({
-      reason: 'The method call is ambiguous; rename was cancelled.',
+    expect(planned(source, declaration + 2)).toEqual({
+      reason: "Could not find out whether 'helper' in line 4 is the same.",
     })
-  })
-
-  it('replaces linked selections as one edit and lets undo restore the source', () => {
-    const source = `class Solution {
-    int helper() { return 1; }
-    int solve() { return helper(); }
-}`
-    const call = source.lastIndexOf('helper()')
-    const initial = EditorState.create({
-      doc: source,
-      extensions: [java(), history(), EditorState.allowMultipleSelections.of(true)],
-    })
-    const harness = mutableEditorView(initial.update({ selection: { anchor: call + 2 } }).state)
-
-    renameJavaMethod(harness.view)
-    const replacement = harness.state().replaceSelection('renamed')
-    harness.view.dispatch(replacement)
-
-    expect(harness.state().doc.toString()).toContain('renamed()')
-    expect(harness.state().doc.toString()).not.toContain('helper()')
-    expect(undo(harness.view)).toBe(true)
-    expect(harness.state().doc.toString()).toBe(source)
   })
 })
 
 describe('rename availability', () => {
-  const source = 'class Solution { int solve(int value) { return value + Math.abs(1); } }'
+  const source = 'public class Solution { int solve(int value) { return value + Math.abs(1); } }'
 
   it.each([
     ['a method', 'solve', true],
     ['a variable', 'value +', true],
     ['a library call', 'abs', false],
     ['a keyword', 'return', false],
+    ['the public class', 'Solution', true],
   ])('reports whether %s can be renamed', (_label, text, expected) => {
     const state = EditorState.create({
       doc: source,
@@ -473,53 +492,50 @@ describe('rename availability', () => {
   })
 })
 
-describe('rename session', () => {
-  const source = `class Solution {
-    int[] fill(int y1, int j) {
-        return new int[] { y1, j };
-    }
-}`
+describe('renaming the file\'s public type', () => {
+  const source = `public class Main {
+    static Main shared;
+    Main() { }
+    class Inner { }
+    void Main() { }
+    Main copy(Main other) { return new Main(); }
+}
+class Helper { }`
 
-  function startRename(): ReturnType<typeof mutableEditorView> {
-    const state = javaState(source, true).update({
+  function rename(marker: string, withFileRename: boolean): { fileRenames: number, errors: string[], started: boolean } {
+    const result = { fileRenames: 0, errors: [] as string[], started: false }
+    const initial = javaState(source).update({
       effects: StateEffect.appendConfig.of(javaRenameExtension),
-      selection: { anchor: source.indexOf('int j') + 'int j'.length },
+      selection: { anchor: source.indexOf(marker) + marker.length },
     }).state
-    const harness = mutableEditorView(state)
-    expect(renameJavaSymbol(harness.view)).toBe(true)
-    return harness
+    const harness = mutableEditorView(initial)
+    expect(renameJavaSymbol(
+      harness.view,
+      (message) => result.errors.push(message),
+      withFileRename ? () => { result.fileRenames += 1 } : undefined,
+    )).toBe(true)
+    result.started = isJavaRenameActive(harness.state())
+    return result
   }
 
-  it('stays active while the new name is typed into every linked name', () => {
-    const harness = startRename()
-    expect(isJavaRenameActive(harness.state())).toBe(true)
+  it.each(['class Ma', 'static Ma', '    Main', 'Main copy(Main', 'new Ma'])(
+    'asks for the file to be renamed at `%s`',
+    (marker) => {
+      expect(rename(marker, true)).toEqual({ fileRenames: 1, errors: [], started: false })
+    },
+  )
 
-    harness.view.dispatch(harness.state().replaceSelection('x'))
-    harness.view.dispatch(harness.state().replaceSelection('1'))
-
-    expect(harness.state().doc.toString()).toContain('int x1) {')
-    expect(harness.state().doc.toString()).toContain('{ y1, x1 }')
-    expect(isJavaRenameActive(harness.state())).toBe(true)
+  it('explains why nothing happens where the file cannot be renamed', () => {
+    expect(rename('class Ma', false)).toEqual({
+      fileRenames: 0,
+      errors: ['This class has the name of the file. Rename the file instead.'],
+      started: false,
+    })
   })
 
-  it('accepts the new name and leaves one cursor', () => {
-    const harness = startRename()
-    harness.view.dispatch(harness.state().replaceSelection('x1'))
-
-    expect(finishJavaRename(harness.view)).toBe(true)
-
-    const renamed = harness.state().doc.toString()
-    expect(renamed).toBe(source.replace('int j)', 'int x1)').replace('y1, j', 'y1, x1'))
-    expect(harness.state().selection.ranges).toHaveLength(1)
-    expect(harness.state().selection.main.head).toBe(renamed.indexOf('int x1') + 'int x1'.length)
-    expect(isJavaRenameActive(harness.state())).toBe(false)
-    expect(finishJavaRename(harness.view)).toBe(false)
-  })
-
-  it('ends when a cursor leaves the linked names', () => {
-    const harness = startRename()
-    harness.view.dispatch({ selection: { anchor: 0 } })
-
-    expect(isJavaRenameActive(harness.state())).toBe(false)
+  it('leaves a method that shares the name, and other types, to the ordinary rename', () => {
+    expect(rename('void Ma', true)).toEqual({ fileRenames: 0, errors: [], started: true })
+    expect(rename('class Inn', true).fileRenames).toBe(0)
+    expect(rename('class Help', true).fileRenames).toBe(0)
   })
 })

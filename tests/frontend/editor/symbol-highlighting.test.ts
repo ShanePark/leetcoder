@@ -2,7 +2,7 @@ import { java } from '../../../src/java-language'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 import { javaSymbolHighlights } from '../../../src/editor/symbol-highlighting'
-import { planJavaVariableRename } from '../../../src/editor/variable-rename'
+import { planJavaRename } from '../../../src/editor/rename'
 
 function stateAt(source: string, position: number): EditorState {
   return EditorState.create({
@@ -72,23 +72,20 @@ describe('Java cursor symbol highlighting', () => {
     const parameter = source.indexOf('int value)') + 4
     expect(marked(stateAt(source, parameter + 1))).toEqual([parameter, source.indexOf('= value') + 2])
     const fieldRanges = [declaration, firstThis, unqualified, lastThis].map((from) => ({ from, to: from + 'value'.length }))
-    expect(planJavaVariableRename(source, declaration + 1)).toEqual({ name: 'value', ranges: fieldRanges })
-    expect(planJavaVariableRename(source, firstThis + 1)).toEqual({ name: 'value', ranges: fieldRanges })
+    expect(planJavaRename(EditorState.create({ doc: source, extensions: [java()] }), declaration + 1)).toMatchObject({ name: 'value', ranges: fieldRanges })
+    expect(planJavaRename(EditorState.create({ doc: source, extensions: [java()] }), firstThis + 1)).toMatchObject({ name: 'value', ranges: fieldRanges })
   })
 
-  it('does not guess inherited fields or qualified receivers inside nested and anonymous classes', () => {
-    const source = 'class A { int value; void f(A other) { value++; other.value++; Runnable r = new Base() { void run() { value++; this.value++; } }; } class B extends Base { void f() { value++; this.value++; A.this.value++; } } }'
-    const declaration = source.indexOf('int value;') + 4
-    const unqualified = source.indexOf('value++')
-    expect(marked(stateAt(source, declaration + 1))).toEqual([declaration, unqualified])
-    for (const position of [
-      source.indexOf('other.value') + 7,
-      source.indexOf('value++', unqualified + 1) + 1,
-      source.indexOf('this.value') + 6,
-      source.lastIndexOf('A.this.value') + 8,
-    ]) {
-      expect(marked(stateAt(source, position))).toEqual([])
+  it('marks a field in nested classes, on receivers and through the outer instance', () => {
+    const source = 'class A { int value; void f(A other) { value++; other.value++; Runnable r = new Runnable() { public void run() { value++; this.value++; } }; } class B extends A { void f() { value++; this.value++; A.this.value++; } } }'
+    const uses = [...source.matchAll(/value/g)].map(({ index }) => index)
+    // An anonymous Runnable has no such field.
+    const unknown = source.indexOf('this.value') + 5
+    const field = uses.filter((position) => position !== unknown)
+    for (const position of field) {
+      expect(marked(stateAt(source, position + 1))).toEqual(field)
     }
+    expect(marked(stateAt(source, unknown + 1))).toEqual([])
   })
 
   it('resolves a nested class own field without linking the outer field', () => {
@@ -105,8 +102,8 @@ describe('Java cursor symbol highlighting', () => {
     const local = source.indexOf('int count =') + 4
     expect(marked(stateAt(source, parameter + 1))).toEqual([parameter, source.lastIndexOf('value++')])
     expect(marked(stateAt(source, local + 1))).toEqual([local, source.lastIndexOf('count++')])
-    expect(marked(stateAt(source, source.indexOf('value++') + 1))).toEqual([])
-    expect(marked(stateAt(source, source.indexOf('count++') + 1))).toEqual([])
+    expect(marked(stateAt(source, source.indexOf('value++') + 1))).toEqual([source.indexOf('int value;') + 4, source.indexOf('value++')])
+    expect(marked(stateAt(source, source.indexOf('count++') + 1))).toEqual([source.indexOf('int count;') + 4, source.indexOf('count++')])
   })
 
   it('keeps shadowed lambda variables separate from captured references', () => {
@@ -128,11 +125,21 @@ describe('Java cursor symbol highlighting', () => {
     expect(marked(stateAt(source, source.indexOf('void') + 2))).toEqual([])
   })
 
-  it('does not guess method references with ambiguous overloads or unknown receivers', () => {
-    const ambiguous = 'class A { void run(int n) {} void run(String s) {} void test() { run(1); } }'
-    expect(marked(stateAt(ambiguous, ambiguous.lastIndexOf('run') + 1))).toEqual([])
-    const unknown = 'class A { void run() {} void test(A other) { other.run(); } }'
-    expect(marked(stateAt(unknown, unknown.lastIndexOf('run') + 1))).toEqual([])
+  it('tells overloads apart by their types and does not guess when they are not known', () => {
+    const source = 'class A { void run(int n) {} void run(String s) {} void test() { run(1); run(missing); other.run(1); } }'
+    const first = [source.indexOf('run(int'), source.indexOf('run(1)')]
+    expect(marked(stateAt(source, first[1] + 1))).toEqual(first)
+    expect(marked(stateAt(source, source.indexOf('run(String') + 1))).toEqual([source.indexOf('run(String')])
+    expect(marked(stateAt(source, source.indexOf('run(missing') + 1))).toEqual([])
+    expect(marked(stateAt(source, source.indexOf('other.run') + 7))).toEqual([])
+  })
+
+  it('marks classes, methods that override each other, and library names', () => {
+    const source = 'import java.util.List; class A { List<A> all; void go() {} } class B extends A { void go() { super.go(); all.get(0).go(); all.get(1); } }'
+    const all = (name: string): number[] => [...source.matchAll(new RegExp(`\\b${name}\\b`, 'g'))].map(({ index }) => index)
+    for (const name of ['A', 'go', 'List', 'get', 'all']) {
+      for (const position of all(name)) expect(marked(stateAt(source, position))).toEqual(all(name))
+    }
   })
 
   it('reuses marks within a symbol and clears them when the cursor leaves or a selection starts', () => {

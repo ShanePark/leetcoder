@@ -124,6 +124,14 @@ describe('platform primary binding', () => {
 })
 
 describe('shortcut table', () => {
+  it('offers go to definition by click and by key, and the way back', () => {
+    expect(platformShortcutBindings('goto-definition', false)).toEqual(['Alt-Click', 'Alt-b'])
+    expect(platformShortcutBindings('goto-definition', true)).toEqual(['Mod-Click', 'Mod-b'])
+    expect(shortcutLabel('goto-definition', false)).toBe('Alt+Click')
+    expect(shortcutLabel('go-back', false)).toBe('Ctrl+Alt+ArrowLeft')
+    expect(shortcutLabel('go-forward', true)).toBe('⌘⌥ArrowRight')
+  })
+
   it('declares parameter info with platform labels and both modifier bindings', () => {
     expect(shortcutBindings('show-parameter-info')).toEqual(['Mod-p', 'Alt-p'])
     expect(shortcutLabel('show-parameter-info', true)).toBe('⌘P')

@@ -554,6 +554,12 @@ export class LeetcoderApp {
         this.runWorkspaceShortcut(id)
       },
       onRefactorError: (message) => this.setMessage(message, 'error'),
+      onRenameFile: () => {
+        const file = this.selectedFile()
+        if (file) {
+          this.fileDialogs.openRenameFileDialog(file, document.activeElement as HTMLElement | null)
+        }
+      },
       onContextMenu: (request) => this.editorMenu.open(request),
       requestJavaTypeMembers: typeof this.backend.inspectJavaTypeMembers === 'function'
         ? (typeNames) => this.javaTypeMembersController.inspect(typeNames)

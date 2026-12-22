@@ -33,6 +33,7 @@ export class FileDialogController {
   private deleteDialogFile: ProblemFileEntry | null = null
   private deleteDialogFocusTarget: HTMLElement | null = null
   private renameTargetFile: ProblemFileEntry | null = null
+  private renameDialogFocusTarget: HTMLElement | null = null
 
   constructor(private readonly options: FileDialogControllerOptions) {
     this.root = options.root
@@ -361,14 +362,22 @@ export class FileDialogController {
 
   private openRenameDialog(): void {
     const context = this.state.contextMenu
-    if (!context || this.state.busy) {
+    if (context) {
+      this.openRenameFileDialog(context.file, null)
+    }
+  }
+
+  /** Ask for a new name for `file`; closing the dialog returns focus to `focusTarget`. */
+  openRenameFileDialog(file: ProblemFileEntry, focusTarget: HTMLElement | null): void {
+    if (this.state.busy) {
       return
     }
-    this.renameTargetFile = context.file
+    this.renameTargetFile = file
+    this.renameDialogFocusTarget = focusTarget
     this.closeFileContextMenu()
     const dialog = this.element<HTMLElement>('#rename-file-dialog')
     const input = this.element<HTMLInputElement>('#rename-file-input')
-    input.value = context.file.name.replace(/\.java$/i, '')
+    input.value = file.name.replace(/\.java$/i, '')
     dialog.hidden = false
     queueMicrotask(() => {
       input.focus()
@@ -380,8 +389,13 @@ export class FileDialogController {
     if (!this.renameTargetFile) {
       return
     }
+    const focusTarget = this.renameDialogFocusTarget
     this.renameTargetFile = null
+    this.renameDialogFocusTarget = null
     this.element<HTMLElement>('#rename-file-dialog').hidden = true
+    if (focusTarget?.isConnected) {
+      focusTarget.focus()
+    }
   }
 
   private async renameDialogFile(): Promise<void> {
