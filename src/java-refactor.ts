@@ -11,8 +11,3 @@ export { planJavaFieldInlining } from './java-refactor/inline-field'
 export type { JavaFieldInliningPlan, JavaFieldInliningResult } from './java-refactor/inline-field'
 export { planJavaMethodInlining } from './java-refactor/inline-method'
 export type { JavaMethodInlining } from './java-refactor/inline-method'
-export {
-  isJavaElementReadMethod,
-  javaLibraryReturnType,
-  javaTypeBasedName,
-} from './java-refactor/library-types'

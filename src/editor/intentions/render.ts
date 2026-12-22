@@ -1,21 +1,25 @@
-import { children, leadingIndent, lineBreakFor, lineStart, PUNCTUATION_NODES } from './analysis'
-import { normalizeType } from './inference'
-import type {
-  JavaIntentionChange,
-  JavaMethodInfo,
-  JavaMethodParameter,
-  JavaSyntaxNode,
-} from './types'
+import { children, directChild, leadingIndent, lineBreakFor, lineStart, PUNCTUATION_NODES, statementEnd } from './analysis'
+import type { JavaIntentionChange, JavaSyntaxNode } from './types'
 
-function defaultReturnValue(returnType: string): string | null {
-  const normalized = normalizeType(returnType)
-  if (normalized === 'void') return null
-  if (normalized === 'boolean') return 'false'
-  if (normalized === 'char') return "'\\0'"
-  if (normalized === 'byte' || normalized === 'short' || normalized === 'int') return '0'
-  if (normalized === 'long') return '0L'
-  if (normalized === 'float') return '0.0f'
-  if (normalized === 'double') return '0.0'
+/** The text of a type, and whether it stands for one that is not known. */
+export interface JavaGeneratedType {
+  type: string
+  isGuess: boolean
+}
+
+export interface JavaGeneratedParameter extends JavaGeneratedType {
+  name: string
+}
+
+/** The value a new variable or `return` starts with; null for `void`. */
+export function defaultValueOf(type: string): string | null {
+  if (type === 'void') return null
+  if (type === 'boolean') return 'false'
+  if (type === 'char') return "'\\0'"
+  if (type === 'byte' || type === 'short' || type === 'int') return '0'
+  if (type === 'long') return '0L'
+  if (type === 'float') return '0.0f'
+  if (type === 'double') return '0.0'
   return 'null'
 }
 
@@ -29,61 +33,75 @@ export function indentationUnit(source: string, classBody: JavaSyntaxNode, fallb
   return fallback
 }
 
-export function methodText(
+export interface JavaGeneratedMember {
+  text: string
+  /** What the cursor selects in the end, relative to the text. */
+  selection: { from: number; to: number }
+  /** Generated names, and types that were not known, relative to the text. */
+  fields: readonly { from: number; to: number }[]
+}
+
+/** The text of a method or constructor. */
+export function memberText(
   source: string,
-  /** Modifiers with a trailing space, such as `private static `. */
-  modifiers: string,
-  returnType: string,
-  name: string,
-  parameters: readonly JavaMethodParameter[],
+  member: {
+    /** Modifiers and type parameters with a trailing space, such as `private static `. */
+    modifiers: string
+    /** Null for a constructor. */
+    returnType: JavaGeneratedType | null
+    name: string
+    parameters: readonly JavaGeneratedParameter[]
+    /** Null for a method without a body. */
+    statements: readonly string[] | null
+  },
   memberIndent: string,
   unit: string,
-): { text: string; selectionOffset: number; selectionLength: number; parameterNameOffsets: number[] } {
+): JavaGeneratedMember {
   const lineBreak = lineBreakFor(source)
   const bodyIndent = memberIndent + unit
-  let signature = `${memberIndent}${modifiers}${returnType} ${name}(`
-  const parameterNameOffsets: number[] = []
-  for (const [index, parameter] of parameters.entries()) {
-    signature += `${index > 0 ? ', ' : ''}${parameter.type} `
-    parameterNameOffsets.push(signature.length)
-    signature += parameter.name
+  const fields: { from: number; to: number }[] = []
+  let text = memberIndent + member.modifiers
+  const add = (part: string, isField: boolean): void => {
+    if (isField) fields.push({ from: text.length, to: text.length + part.length })
+    text += part
   }
-  signature += ')'
-  const defaultValue = defaultReturnValue(returnType)
-  if (defaultValue === null) {
-    // Leave an indented blank line in the body for the cursor.
-    const body = `${signature} {${lineBreak}${bodyIndent}`
-    const text = `${body}${lineBreak}${memberIndent}}`
-    return { text, selectionOffset: body.length, selectionLength: 0, parameterNameOffsets }
+  if (member.returnType) {
+    add(member.returnType.type, member.returnType.isGuess)
+    text += ' '
   }
-  const text = `${signature} {${lineBreak}${bodyIndent}return ${defaultValue};${lineBreak}${memberIndent}}`
-  const selectionOffset = text.indexOf(defaultValue, text.indexOf('return '))
-  return { text, selectionOffset, selectionLength: defaultValue.length, parameterNameOffsets }
+  text += `${member.name}(`
+  for (const [index, { type, isGuess, name }] of member.parameters.entries()) {
+    if (index > 0) text += ', '
+    add(type, isGuess)
+    text += ' '
+    add(name, true)
+  }
+  text += ')'
+  if (!member.statements) {
+    text += ';'
+    return { text, selection: { from: text.length, to: text.length }, fields }
+  }
+  text += ` {${lineBreak}`
+  const value = member.returnType && defaultValueOf(member.returnType.type)
+  const statements = value ? [`return ${value};`] : member.statements
+  // Without a statement, an indented blank line in the body is left for the cursor.
+  text += bodyIndent + statements.join(lineBreak + bodyIndent)
+  const to = text.length - (value ? 1 : 0)
+  text += `${lineBreak}${memberIndent}}`
+  return { text, selection: { from: to - (value?.length ?? 0), to }, fields }
 }
 
-export function insertionAfterMethod(
-  source: string,
-  method: JavaMethodInfo,
-  generated: string,
-): JavaIntentionChange {
+/** Put a member below another one, with a blank line on both sides. */
+export function insertionAfterMember(source: string, member: JavaSyntaxNode, generated: string): JavaIntentionChange {
   const lineBreak = lineBreakFor(source)
-  const from = method.body.to
-  const following = source.slice(from)
-  const existingLineBreak = /^[ \t]*(?:\r\n|\r|\n)/.exec(following)
-  if (existingLineBreak) {
-    return {
-      from,
-      to: from + existingLineBreak[0].length,
-      insert: `${lineBreak}${lineBreak}${generated}${lineBreak}`,
-    }
-  }
-  return {
-    from,
-    to: from,
-    insert: `${lineBreak}${lineBreak}${generated}${lineBreak}`,
-  }
+  const from = statementEnd(source, member)
+  const existingLineBreak = /^[ \t]*(?:\r\n|\r|\n)/.exec(source.slice(from))?.[0] ?? ''
+  const to = from + existingLineBreak.length
+  const gap = existingLineBreak && /^[ \t]*[^\s}]/.test(source.slice(to, to + 200)) ? lineBreak : ''
+  return { from, to, insert: `${lineBreak}${lineBreak}${generated}${lineBreak}${gap}` }
 }
 
+/** Put a member at the end of a class, below a blank line unless it is the first member. */
 export function insertionBeforeClassClose(
   source: string,
   classBody: JavaSyntaxNode,
@@ -94,16 +112,22 @@ export function insertionBeforeClassClose(
   const closeLineStart = lineStart(source, close)
   const closePrefix = source.slice(closeLineStart, close)
   const classIndent = /^[ \t]*/.exec(closePrefix)?.[0] ?? ''
-  if (closePrefix.trim().length === 0) {
+  const last = children(classBody).at(-2)
+  const end = last ? statementEnd(source, last) : close
+  const gap = last && last.name !== '{' ? source.slice(end, close).split(lineBreak).length - 1 : null
+  // The first member of an enum ends the list of its constants.
+  const isFirstOfEnum = classBody.name === 'EnumBody' && !directChild(classBody, 'EnumBodyDeclarations')
+  const opening = !isFirstOfEnum ? '' : last?.name === 'LineComment' ? `${lineBreak}${leadingIndent(source, last.from)};` : ';'
+  if (closePrefix.trim().length === 0 && !opening) {
     return {
       from: closeLineStart,
       to: close,
-      insert: `${generated}${lineBreak}${classIndent}`,
+      insert: `${gap === 1 ? lineBreak : ''}${generated}${lineBreak}${classIndent}`,
     }
   }
   return {
-    from: close,
+    from: end,
     to: close,
-    insert: `${lineBreak}${generated}${lineBreak}${classIndent}`,
+    insert: `${opening}${lineBreak}${gap === null ? '' : lineBreak}${generated}${lineBreak}${classIndent}`,
   }
 }

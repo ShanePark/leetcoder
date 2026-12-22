@@ -2,17 +2,21 @@ import { history, undo } from '@codemirror/commands'
 import { java } from '../../../src/java-language'
 import { EditorState } from '@codemirror/state'
 import { runScopeHandlers, type EditorView } from '@codemirror/view'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+import { documentLoad } from '../../../src/editor/document-load'
 
 import {
-  applySelectedJavaIntention,
-  dismissJavaIntentions,
   javaIntentionsExtension,
-  javaIntentionsState,
   javaIntentionsAt,
   planJavaMethodCreation,
   showJavaIntentions,
 } from '../../../src/editor'
+import {
+  closeEditorChoices,
+  editorChoicesState,
+  runSelectedEditorChoice,
+} from '../../../src/editor/intentions/choices'
 import {
   javaTemplateState,
   nextJavaTemplateField,
@@ -57,9 +61,9 @@ describe('Java create-method intention planning', () => {
     expect(plan?.name).toBe('dfs')
     expect(plan?.returnType).toBe('int')
     expect(plan?.parameters).toEqual([{ type: 'TreeNode', name: 'root' }])
-    expect(plan?.change.insert).toContain('private int dfs(TreeNode root)')
-    expect(plan?.change.insert).toContain('return 0;')
-    expect(plan && plan.change.insert.slice(plan.selection.from - plan.change.from, plan.selection.to - plan.change.from)).toBe('0')
+    expect(plan?.changes[0].insert).toContain('private int dfs(TreeNode root)')
+    expect(plan?.changes[0].insert).toContain('return 0;')
+    expect(plan && plan.changes[0].insert.slice(plan.selection.from - plan.changes[0].from, plan.selection.to - plan.changes[0].from)).toBe('0')
   })
 
   it('infers boolean return and array element parameters in a negated condition', () => {
@@ -79,8 +83,8 @@ describe('Java create-method intention planning', () => {
       { type: 'int', name: 'value3' },
       { type: 'int', name: 'value4' },
     ])
-    expect(plan?.change.insert).toContain('private boolean isOverval(int value, int value2, int value3, int value4)')
-    expect(plan?.change.insert).toContain('return false;')
+    expect(plan?.changes[0].insert).toContain('private boolean isOverval(int value, int value2, int value3, int value4)')
+    expect(plan?.changes[0].insert).toContain('return false;')
   })
 
   it('does not infer boolean for a call used as a comparison operand', () => {
@@ -112,8 +116,8 @@ describe('Java create-method intention planning', () => {
 
     expect(plan?.returnType).toBe('int')
     expect(plan?.parameters).toEqual([{ type: 'int', name: 'value' }])
-    expect(plan?.change.insert).toContain('private int digitSum(int value)')
-    expect(plan?.change.insert).toContain('return 0;')
+    expect(plan?.changes[0].insert).toContain('private int digitSum(int value)')
+    expect(plan?.changes[0].insert).toContain('return 0;')
   })
 
   it('infers parameter types from generic collection element calls', () => {
@@ -129,9 +133,9 @@ describe('Java create-method intention planning', () => {
 
     expect(plan?.parameters).toEqual([
       { type: 'int', name: 'i' },
-      { type: 'List<Integer>', name: 'list' },
-      { type: 'long', name: 'l' },
-      { type: 'int[]', name: 'ints' },
+      { type: 'List<Integer>', name: 'pair' },
+      { type: 'long', name: 'total' },
+      { type: 'int[]', name: 'peek' },
       { type: 'int', name: 'size' },
     ])
   })
@@ -144,7 +148,7 @@ describe('Java create-method intention planning', () => {
 }`
     const plan = planJavaMethodCreation(source, source.indexOf('union') + 1)
 
-    expect(plan?.change.insert).toContain('private void union(int i, int i2, String key, int value)')
+    expect(plan?.changes[0].insert).toContain('private void union(int i, int i2, String key, int value)')
   })
 
   it('inserts after the enclosing method instead of inside its body', () => {
@@ -159,9 +163,9 @@ describe('Java create-method intention planning', () => {
 }`
     const plan = planJavaMethodCreation(source, source.indexOf('dfs') + 1)
     expect(plan).not.toBeNull()
-    const updated = source.slice(0, plan!.change.from)
-      + plan!.change.insert
-      + source.slice(plan!.change.to)
+    const updated = source.slice(0, plan!.changes[0].from)
+      + plan!.changes[0].insert
+      + source.slice(plan!.changes[0].to)
     expect(updated.indexOf('private int dfs')).toBeGreaterThan(updated.indexOf('return dfs(root);'))
     expect(updated.indexOf('private int dfs')).toBeLessThan(updated.indexOf('int later()'))
     expect(updated.slice(updated.indexOf('private int dfs'), updated.indexOf('int later()'))).toContain('\n    }\n')
@@ -175,9 +179,9 @@ describe('Java create-method intention planning', () => {
 }`
     const plan = planJavaMethodCreation(source, source.indexOf('dfs') + 1)
     expect(plan).not.toBeNull()
-    const updated = source.slice(0, plan!.change.from)
-      + plan!.change.insert
-      + source.slice(plan!.change.to)
+    const updated = source.slice(0, plan!.changes[0].from)
+      + plan!.changes[0].insert
+      + source.slice(plan!.changes[0].to)
 
     expect(updated).toContain('    }\n\n    private int dfs(TreeNode root)')
   })
@@ -192,9 +196,9 @@ describe('Java create-method intention planning', () => {
     ].join('\r\n')
     const plan = planJavaMethodCreation(source, source.indexOf('dfs') + 1)
     expect(plan).not.toBeNull()
-    const updated = source.slice(0, plan!.change.from)
-      + plan!.change.insert
-      + source.slice(plan!.change.to)
+    const updated = source.slice(0, plan!.changes[0].from)
+      + plan!.changes[0].insert
+      + source.slice(plan!.changes[0].to)
 
     expect(updated).toContain('    }\r\n\r\n    private int dfs(TreeNode root)')
     expect(updated.slice(plan!.selection.from, plan!.selection.to)).toBe('0')
@@ -206,9 +210,9 @@ describe('Java create-method intention planning', () => {
 }`
     const plan = planJavaMethodCreation(source, source.indexOf('missing') + 2)
     expect(plan?.returnType).toBe('int')
-    const updated = source.slice(0, plan!.change.from)
-      + plan!.change.insert
-      + source.slice(plan!.change.to)
+    const updated = source.slice(0, plan!.changes[0].from)
+      + plan!.changes[0].insert
+      + source.slice(plan!.changes[0].to)
     expect(updated).toContain('    private int missing(int value)')
     expect(updated.indexOf('private int missing')).toBeLessThan(updated.lastIndexOf('}'))
   })
@@ -222,7 +226,7 @@ describe('Java create-method intention planning', () => {
     const plan = planJavaMethodCreation(source, source.indexOf('missing') + 1)
     expect(plan?.returnType).toBe('String')
     expect(plan?.parameters).toEqual([{ type: 'String', name: 'text' }])
-    expect(plan?.change.insert).toContain('return null;')
+    expect(plan?.changes[0].insert).toContain('return null;')
   })
 
   it('does not offer a method for existing, foreign, or trivia calls', () => {
@@ -267,7 +271,7 @@ describe('Java create-method intention planning', () => {
     const plan = intentions[0]!.plan
     expect(plan.returnType).toBe('void')
     expect(plan.parameters).toEqual([{ type: 'Node', name: 'node' }])
-    const updated = source.slice(0, plan.change.from) + plan.change.insert + source.slice(plan.change.to)
+    const updated = source.slice(0, plan.changes[0].from) + plan.changes[0].insert + source.slice(plan.changes[0].to)
     expect(updated).toContain(`    class Node {
         List<Node> children = new ArrayList<>();
 
@@ -289,7 +293,7 @@ describe('Java create-method intention planning', () => {
 class Helper {
 }`
     const plan = planJavaMethodCreation(source, source.indexOf('make') + 1)
-    const updated = source.slice(0, plan!.change.from) + plan!.change.insert + source.slice(plan!.change.to)
+    const updated = source.slice(0, plan!.changes[0].from) + plan!.changes[0].insert + source.slice(plan!.changes[0].to)
     expect(updated).toContain(`class Helper {
     public static int make(int value) {
         return 0;
@@ -339,9 +343,11 @@ class Helper {
 
 }`
     const intentions = javaIntentionsAt(source, source.indexOf('addChild(node)') + 2)
-    expect(intentions.map((intention) => intention.label)).toEqual(["Create method 'addChild'"])
+    expect(intentions.map((intention) => intention.label)).toEqual([
+      "Create method 'addChild'", "Remove 2nd parameter from method 'addChild()'",
+    ])
     const plan = intentions[0]!.plan
-    const updated = source.slice(0, plan.change.from) + plan.change.insert + source.slice(plan.change.to)
+    const updated = source.slice(0, plan.changes[0].from) + plan.changes[0].insert + source.slice(plan.changes[0].to)
     expect(updated).toContain(`            this.children.add(node);
         }
 
@@ -349,6 +355,51 @@ class Helper {
             
         }
     }`)
+  })
+
+  it('takes the call under the cursor, then the calls around it, then the nearest on the line', () => {
+    const source = `class Solution {
+    int solve(int a, int b) {
+        return outer(
+            first(a), second(b));
+    }
+}`
+    const planned = (text: string, offset = 0) => planJavaMethodCreation(source, source.indexOf(text) + offset)?.name
+    expect(planned('first', 2)).toBe('first')
+    expect(planned('(b)', 1)).toBe('second')
+    expect(planned(', second')).toBe('first')
+    expect(planned('return')).toBe('outer')
+    expect(planned('            first', 3)).toBe('outer')
+  })
+
+  it('skips a call it cannot create for the next one', () => {
+    const source = `class Solution {
+    int solve(int a) { return Math.max(known(a), missing(a)); }
+    int known(int a) { return a; }
+}`
+    expect(planJavaMethodCreation(source, source.indexOf('return'))?.name).toBe('missing')
+    // On a name the cursor means that call and no other.
+    expect(planJavaMethodCreation(source, source.indexOf('known'))).toBeNull()
+  })
+
+  it('does not offer methods that exist outside the class', () => {
+    const inherited = 'class A { void f() { Object type = getClass(); int h = hashCode(); } }'
+    expect(planJavaMethodCreation(inherited, inherited.indexOf('getClass'))).toBeNull()
+    expect(planJavaMethodCreation(inherited, inherited.indexOf('hashCode'))).toBeNull()
+    const outer = 'class A { void help() { } class B { void f() { help(); } } }'
+    expect(planJavaMethodCreation(outer, outer.lastIndexOf('help'))).toBeNull()
+    const imported = 'import static java.lang.Math.max;\nclass A { int f(int a) { return max(a, 1) + min(a, 1); } }'
+    expect(planJavaMethodCreation(imported, imported.lastIndexOf('max'))).toBeNull()
+    expect(planJavaMethodCreation(imported, imported.lastIndexOf('min'))?.name).toBe('min')
+    const star = 'import static java.lang.Math.*;\nclass A { int f(int a) { return max(a, 1); } }'
+    expect(planJavaMethodCreation(star, star.lastIndexOf('max'))).toBeNull()
+  })
+
+  it('creates a static method for a call in a static initializer or field', () => {
+    for (const source of [
+      'class A {\n    static int size = compute(1);\n}',
+      'class A {\n    static int size;\n    static { size = compute(1); }\n}',
+    ]) expect(planJavaMethodCreation(source, source.indexOf('compute'))?.changes[0].insert).toContain('private static int compute(')
   })
 
   it('does not create an overload beside a same-named varargs method', () => {
@@ -376,7 +427,7 @@ class Helper {
 }`
     const intentions = javaIntentionsAt(source, source.indexOf('other.addChild') + 'other.'.length + 1)
     expect(intentions.map((intention) => intention.id)).toEqual(['create-method'])
-    expect(intentions[0]!.plan.change.insert).toContain('public void addChild(Node node, int value)')
+    expect(intentions[0]!.plan.changes[0].insert).toContain('public void addChild(Node node, int value)')
   })
 })
 
@@ -389,13 +440,23 @@ describe('Java intentions menu state and keyboard actions', () => {
     const harness = mutableView(editorState(source, cursor))
 
     expect(showJavaIntentions(harness.view)).toBe(true)
-    const menu = harness.state().field(javaIntentionsState, false)
+    const menu = harness.state().field(editorChoicesState, false)
     expect(menu?.selectedIndex).toBe(0)
-    expect(menu?.intentions[0]?.label).toBe("Create method 'dfs'")
-    expect(applySelectedJavaIntention(harness.view)).toBe(true)
+    expect(menu?.choices[0]?.label).toBe("Create method 'dfs'")
+    expect(runSelectedEditorChoice(harness.view)).toBe(true)
     expect(harness.state().doc.toString()).toContain('private int dfs(TreeNode root)')
     expect(undo(harness.view)).toBe(true)
     expect(harness.state().doc.toString()).toBe(source)
+  })
+
+  it('says so when there is nothing to offer', () => {
+    const source = 'class Solution {\n    int solve(int value) { return value; }\n}'
+    const harness = mutableView(editorState(source, source.indexOf('value;')))
+    const onError = vi.fn()
+
+    expect(showJavaIntentions(harness.view, onError)).toBe(true)
+    expect(onError).toHaveBeenCalledWith('No code actions are available here.')
+    expect(harness.state().field(editorChoicesState, false)).toBeNull()
   })
 
   it('steps through parameter names with Enter after creating a method', () => {
@@ -413,7 +474,7 @@ describe('Java intentions menu state and keyboard actions', () => {
     }
 
     expect(showJavaIntentions(harness.view)).toBe(true)
-    expect(applySelectedJavaIntention(harness.view)).toBe(true)
+    expect(runSelectedEditorChoice(harness.view)).toBe(true)
     expect(selected()).toBe('i')
     expect(harness.state().field(javaTemplateState)?.active).toBe(0)
 
@@ -440,7 +501,7 @@ describe('Java intentions menu state and keyboard actions', () => {
 }`
     const harness = mutableView(editorState(source, source.indexOf('union') + 1))
     expect(showJavaIntentions(harness.view)).toBe(true)
-    expect(applySelectedJavaIntention(harness.view)).toBe(true)
+    expect(runSelectedEditorChoice(harness.view)).toBe(true)
     expect(harness.state().doc.toString()).toContain('    private void union(int a) {\n        \n    }')
 
     expect(nextJavaTemplateField(harness.view)).toBe(true)
@@ -457,7 +518,7 @@ describe('Java intentions menu state and keyboard actions', () => {
 }`
     const harness = mutableView(editorState(source, source.indexOf('union') + 1))
     expect(showJavaIntentions(harness.view)).toBe(true)
-    expect(applySelectedJavaIntention(harness.view)).toBe(true)
+    expect(runSelectedEditorChoice(harness.view)).toBe(true)
     expect(harness.state().field(javaTemplateState)).not.toBeNull()
 
     harness.view.dispatch({ selection: { anchor: 0 } })
@@ -479,7 +540,7 @@ describe('Java intentions menu state and keyboard actions', () => {
       metaKey: false,
       ctrlKey: false,
     } as KeyboardEvent, 'editor')).toBe(true)
-    expect(harness.state().field(javaIntentionsState, false)).toBeNull()
+    expect(harness.state().field(editorChoicesState, false)).toBeNull()
     expect(showJavaIntentions(harness.view)).toBe(true)
     expect(runScopeHandlers(harness.view, {
       key: 'Enter',
@@ -499,13 +560,13 @@ describe('Java intentions menu state and keyboard actions', () => {
     const harness = mutableView(editorState(source, cursor))
     expect(showJavaIntentions(harness.view)).toBe(true)
     harness.view.dispatch({ changes: { from: 0, insert: '//' } })
-    expect(harness.state().field(javaIntentionsState, false)).toBeNull()
+    expect(harness.state().field(editorChoicesState, false)).toBeNull()
 
     const second = mutableView(editorState(source, cursor))
     expect(showJavaIntentions(second.view)).toBe(true)
     second.view.dispatch({ selection: { anchor: 0 } })
-    expect(second.state().field(javaIntentionsState, false)).toBeNull()
-    expect(dismissJavaIntentions(second.view)).toBe(false)
+    expect(second.state().field(editorChoicesState, false)).toBeNull()
+    expect(closeEditorChoices(second.view)).toBe(false)
   })
 
   it('leaves a read-only document unchanged when applying an open action', () => {
@@ -520,13 +581,60 @@ describe('Java intentions menu state and keyboard actions', () => {
     })
     const harness = mutableView(state)
     expect(showJavaIntentions(harness.view)).toBe(true)
-    expect(applySelectedJavaIntention(harness.view)).toBe(true)
+    expect(runSelectedEditorChoice(harness.view)).toBe(true)
     expect(harness.state().doc.toString()).toBe(source)
-    expect(harness.state().field(javaIntentionsState, false)).toBeNull()
+    expect(harness.state().field(editorChoicesState, false)).toBeNull()
   })
 
-  it('returns no action for an unsupported cursor and exposes only one first action', () => {
+  it('returns no action for an unsupported cursor', () => {
     const source = 'class Solution { int solve() { return 1; } }'
     expect(javaIntentionsAt(source, source.indexOf('solve'))).toEqual([])
+  })
+
+  it('lists every action at the cursor, fixes first', () => {
+    const source = `class Solution {
+    int solve(int n) {
+        if (check(n) == true) return 1;
+        return 0;
+    }
+}`
+    const harness = mutableView(editorState(source, source.indexOf('if')))
+    expect(showJavaIntentions(harness.view)).toBe(true)
+    const labels = harness.state().field(editorChoicesState, false)!.choices.map((choice) => choice.label)
+    expect(labels[0]).toBe("Create method 'check'")
+    expect(labels).toContain("Invert 'if' condition")
+    expect(labels).toContain("Add braces to 'if' statement")
+  })
+
+  it('works with selected text and undoes an action apart from the typing around it', () => {
+    const source = `class Solution {
+    int solve(int a) { return dfs(a); }
+}`
+    const state = editorState(source).update({
+      selection: { anchor: source.indexOf('dfs'), head: source.indexOf('dfs') + 3 },
+    }).state
+    const harness = mutableView(state)
+    harness.view.dispatch({ changes: { from: 0, insert: '/' }, userEvent: 'input.type' })
+    expect(showJavaIntentions(harness.view)).toBe(true)
+    expect(runSelectedEditorChoice(harness.view)).toBe(true)
+    const created = harness.state().doc.toString()
+    const field = harness.state().selection.main
+    harness.view.dispatch({ changes: { from: field.from, to: field.to, insert: 'x' }, userEvent: 'input.type' })
+    expect(undo(harness.view)).toBe(true)
+    expect(harness.state().doc.toString()).toBe(created)
+    expect(undo(harness.view)).toBe(true)
+    expect(harness.state().doc.toString()).toBe(`/${source}`)
+  })
+
+  it('ends the parameter template when another document is loaded', () => {
+    const source = `class Solution {
+    void solve(int a) { union(a); }
+}`
+    const harness = mutableView(editorState(source, source.indexOf('union')))
+    showJavaIntentions(harness.view)
+    runSelectedEditorChoice(harness.view)
+    expect(harness.state().field(javaTemplateState)).not.toBeNull()
+    harness.view.dispatch({ effects: [], annotations: documentLoad.of(true) })
+    expect(harness.state().field(javaTemplateState)).toBeNull()
   })
 })

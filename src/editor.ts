@@ -158,12 +158,8 @@ import {
 } from './editor/definition-navigation'
 import { documentLoad, resettableHistory, resetUndoHistory } from './editor/document-load'
 import {
-  applySelectedJavaIntention,
-  applyJavaMethodCreation,
-  dismissJavaIntentions,
   javaIntentionsExtension,
   javaIntentionsAt,
-  javaIntentionsState,
   planJavaMethodCreation,
   hasJavaIntentions,
   showJavaIntentions,
@@ -188,18 +184,13 @@ export {
 } from './editor/editing'
 export type { JavaDocInsertion } from './editor/editing'
 export {
-  applySelectedJavaIntention,
-  applyJavaMethodCreation,
-  dismissJavaIntentions,
   javaIntentionsExtension,
   javaIntentionsAt,
-  javaIntentionsState,
   planJavaMethodCreation,
   showJavaIntentions,
 } from './editor/intentions'
 export type {
   JavaIntention,
-  JavaIntentionsMenuState,
   JavaIntentionChange,
   JavaMethodCreationPlan,
   JavaMethodParameter,
@@ -622,11 +613,11 @@ export class JavaEditor {
     const javaCompletionSource = callbacks.requestJavaTypeMembers
       ? createJavaMemberCompletionSource(callbacks.requestJavaTypeMembers)
       : javaCompletions
-    const showIntentions = (view: EditorView): boolean => showJavaIntentions(view)
     const reformat = (view: EditorView): boolean => reformatJavaDocument(view, callbacks.onRefactorError)
     const renameSymbol = (view: EditorView): boolean => (
       renameJavaSymbol(view, callbacks.onRefactorError, callbacks.onRenameFile)
     )
+    const showIntentions = (view: EditorView): boolean => showJavaIntentions(view, callbacks.onRefactorError)
     const showShortcuts = (): boolean => {
       callbacks.onShowShortcuts?.()
       return true

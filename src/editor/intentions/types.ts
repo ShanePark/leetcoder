@@ -1,4 +1,6 @@
 import type { javaLanguage } from '../../java-language'
+import type { JavaSyntax } from '../../java-recovery'
+import type { JavaTypeModel } from '../../java-types'
 
 /** A source edit expressed in the coordinates of the document it was planned from. */
 export interface JavaIntentionChange {
@@ -13,69 +15,73 @@ export interface JavaMethodParameter {
   type: string
 }
 
-/** The edit and selection produced by the create-method intention. */
-export interface JavaMethodCreationPlan {
-  name: string
-  returnType: string
-  parameters: readonly JavaMethodParameter[]
-  /** The range of the unresolved invocation in the source snapshot. */
-  callFrom: number
-  callTo: number
+/** An edit ready to be applied to the source snapshot it was computed from. */
+export interface JavaIntentionPlan {
   /** The exact source snapshot this plan was computed from. */
   source: string
-  change: JavaIntentionChange
-  /** Edits to other calls that land together with `change`, in the same snapshot coordinates. */
-  callChanges?: readonly JavaIntentionChange[]
-  /** The post-change selection, usually the generated default return value. */
+  /** Edits in the coordinates of `source`, the defining one first. */
+  changes: readonly JavaIntentionChange[]
+  /** The post-change selection. */
   selection: { from: number; to: number }
   /** Post-change ranges the user edits in turn before reaching `selection`. */
   fields?: readonly { from: number; to: number }[]
+  /** Post-change places, in ascending order, of one generated name that change together while the user edits it. */
+  linkedName?: { ranges: readonly { from: number; to: number }[]; primary: number }
 }
 
-export interface JavaIntention {
-  id: 'create-method' | 'add-method-parameter'
-  label: string
-  detail: string
-  plan: JavaMethodCreationPlan
-}
-
-export interface JavaIntentionsMenuState {
-  source: string
-  anchor: number
-  selectedIndex: number
-  intentions: readonly JavaIntention[]
-}
-
-export type JavaSyntaxNode = ReturnType<typeof javaLanguage.parser.parse>['topNode']
-
-export interface JavaMethodInfo {
-  node: JavaSyntaxNode
-  body: JavaSyntaxNode
-  classBody: JavaSyntaxNode
+/** The create-method edit; its selection is usually the generated default return value. */
+export interface JavaMethodCreationPlan extends JavaIntentionPlan {
   name: string
   returnType: string
   parameters: readonly JavaMethodParameter[]
-  static: boolean
 }
 
-export interface JavaDeclaration {
-  name: string
-  type: string
-  declaredAt: number
-  classBody: JavaSyntaxNode
-  method: JavaMethodInfo | null
-  scopeStart: number
-  scopeEnd: number
+export interface JavaIntention {
+  id:
+    | 'add-method-parameter'
+    | 'remove-method-parameter'
+    | 'create-method'
+    | 'create-constructor'
+    | 'create-class'
+    | 'create-variable'
+    | 'change-type'
+    | 'convert-value'
+    | 'initialize-variable'
+    | 'add-return'
+    | 'use-equals'
+    | 'simplify-condition'
+    | 'simplify-if'
+    | 'invert-if'
+    | 'flip-comparison'
+    | 'add-braces'
+    | 'remove-braces'
+    | 'unwrap'
+    | 'convert-loop'
+  label: string
+  /** The signature or code the action produces. */
+  detail?: string
+  /** Where the code the action is about starts. */
+  anchor: number
+  plan: JavaIntentionPlan
 }
 
-export interface JavaInvocationInfo {
-  node: JavaSyntaxNode
-  name: string
-  nameFrom: number
-  nameTo: number
-  classBody: JavaSyntaxNode
-  method: JavaMethodInfo | null
-  arguments: JavaSyntaxNode[]
-  /** The same-file class a qualified call targets; null for unqualified and `this.` calls. */
-  target: { classBody: JavaSyntaxNode; static: boolean } | null
+/** A compiler message placed on the source range it marks. */
+export interface JavaProblem {
+  from: number
+  to: number
+  message: string
 }
+
+/** What an action needs to decide whether it applies. */
+export interface JavaIntentionContext {
+  source: string
+  syntax: JavaSyntax
+  /** Reads the statements that are still being written as completed, as `model` does, unless the cursor is in one of them. */
+  root: JavaSyntaxNode
+  model: JavaTypeModel
+  cursor: number
+  /** The cursor, moved to the first character of the line when it is in the indentation. */
+  position: number
+}
+
+export type JavaSyntaxNode = ReturnType<typeof javaLanguage.parser.parse>['topNode']
