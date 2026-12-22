@@ -99,13 +99,22 @@ interface Move {
   passed: Lines | null
 }
 
+/** Lines without the blank ones at their ends, or null when there are no others. */
+function withoutBlankEnds(doc: Text, { first, last }: Lines): Lines | null {
+  while (first <= last && !doc.line(first).text.trim()) first += 1
+  while (first < last && !doc.line(last).text.trim()) last -= 1
+  return first <= last ? { first, last } : null
+}
+
 /** Plan a move, or return null where only the plain line move makes sense. */
-function planMove(state: EditorState, selected: Lines, down: boolean): Move | null {
+function planMove(state: EditorState, lines: Lines, down: boolean): Move | null {
   const { doc } = state
+  const selected = withoutBlankEnds(doc, lines)
+  if (!selected) return null
   const start = doc.line(selected.first)
   const from = start.from + start.text.length - start.text.trimStart().length
   const tree = ensureSyntaxTree(state, doc.length, PARSE_BUDGET_MS)
-  if (!tree || !start.text.trim() || !doc.line(selected.last).text.trim()) return null
+  if (!tree) return null
 
   const syntax = readJavaSyntax(doc.toString(), tree)
   /** Where the structure is not known, whole statements may still pass one on the next line, or a line that opens a block. */
@@ -160,6 +169,10 @@ function passedByStatement(
   if (doc.line(adjacent).text.trim() === '') return { first: adjacent, last: adjacent }
   // Above the first case label is no place for a statement.
   const beforeLabel = !down && body.name === 'SwitchBlock' && next?.first === doc.lineAt(body.from).number + 1
+  // Nor is there one for a label outside its switch, or in a block there.
+  const holdsLabel = body.name === 'SwitchBlock' && childNodes(body).some((node) => node.name === 'SwitchLabel'
+    && doc.lineAt(node.from).number >= moved.first && doc.lineAt(node.to).number <= moved.last)
+  if (holdsLabel) return beforeLabel ? null : next ?? null
   if (!next || beforeLabel) return linesOutOf(doc, body, adjacent, down)
 
   const blocks = childNodes(body)
@@ -220,12 +233,13 @@ function moveLines(state: EditorState, { moved, passed }: Move, down: boolean): 
   const swap = state.changes(down
     ? [{ from, insert: `${passedText}\n${doc.sliceString(to + 1, passedFrom)}` }, { from: to, to: passedTo }]
     : [{ from: passedFrom, to: from }, { from: to, insert: `\n${doc.sliceString(passedTo + 1, from)}${passedText}` }])
-  const swapped = state.update({ changes: swap }).state
+  const swapped = state.update({ changes: swap, filter: false }).state
   const landing = down ? from + passedTo - to : passedFrom
   const text = doc.sliceString(from, to)
   const levels = passedText.trim() ? indentationColumn(state, passedText) - indentationColumn(state, text) : 0
   // Deeper lines below an unfinished `if (a > )` would count as its body.
-  const level = levels === 0 ? swapped : swapped.update({ changes: indentationChanges(swapped, landing, text, levels) }).state
+  const level = levels === 0 ? swapped
+    : swapped.update({ changes: indentationChanges(swapped, landing, text, levels), filter: false }).state
   const before = properColumn(state, from)
   const after = properColumn(level, landing)
   // Below a block whose `}` is missing, lines can stand where they belong after leaving it.
@@ -235,8 +249,11 @@ function moveLines(state: EditorState, { moved, passed }: Move, down: boolean): 
   return {
     area: { first: Math.min(moved.first, passed.first), last: Math.max(moved.last, passed.last) },
     changes: swap.compose(reindent),
-    // A selection of whole lines ends on the line below them, which is not the line it was before.
-    place: (position) => reindent.mapPos(Math.min(landing + position - from, swapped.doc.length), 1),
+    // A selection of whole lines ends on the line below them, which is not the line it was before. Blank lines at its
+    // ends stay behind.
+    place: (position) => (
+      reindent.mapPos(Math.min(landing + Math.min(Math.max(position, from), to + 1) - from, swapped.doc.length), 1)
+    ),
   }
 }
 

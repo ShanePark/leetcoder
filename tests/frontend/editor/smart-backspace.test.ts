@@ -93,11 +93,18 @@ describe('smart backspace in the indentation', () => {
     ['foo(', 'bar);', 'foo(bar);'],
     ['int x =', '1;', 'int x = 1;'],
     ['list', '.clear();', 'list.clear();'],
+    ['foo', '(bar);', 'foo(bar);'],
+    ['xs', '[0] = 1;', 'xs[0] = 1;'],
+    ['if (!', 'a) return;', 'if (!a) return;'],
+    ['i', '++;', 'i++;'],
+    ['int y = x', '- 1;', 'int y = x - 1;'],
+    ['foo();', 'bar();', 'foo(); bar();'],
+    ['return', 'x;', 'return x;'],
   ])('joins %j and %j', (before, after, joined) => {
     const lines = ['class A {', '    void f() {', `        ${before}`, `        ${after}`, '    }', '}']
     const next = runEditorCommand(editorState(lines, 4, 8), smartBackspaceInIndentation)
     expect(next.doc.line(3).text).toBe(`        ${joined}`)
-    expect(next.sliceDoc(next.selection.main.head)).toMatch(new RegExp(`^${after.replace(/[.()]/g, '\\$&')}`))
+    expect(next.sliceDoc(next.selection.main.head)).toMatch(new RegExp(`^${after.replace(/[.()[\]+]/g, '\\$&')}`))
   })
 
   it('falls through after text', () => {

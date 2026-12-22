@@ -1,7 +1,7 @@
 import { nextSnippetField } from '@codemirror/autocomplete'
 import { copyLineDown, isolateHistory, toggleComment } from '@codemirror/commands'
 import { ensureSyntaxTree, getIndentation, indentString } from '@codemirror/language'
-import { countColumn, EditorSelection, type ChangeSpec, type SelectionRange, type Text } from '@codemirror/state'
+import { countColumn, EditorSelection, type ChangeSpec, type SelectionRange, Text } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import {
   acceptJavaTemplateCompletion,
@@ -9,9 +9,11 @@ import {
   expandJavaPostfixTemplate,
 } from '../../completions/templates'
 import { javaFormatEdits } from '../../java-format'
+import { javaLanguage } from '../../java-language'
 import { diffLines } from '../../line-diff'
 import { importFoldEffects } from '../import-folding'
 import { leaveJavaBracket } from '../leave-bracket'
+import { leaveJavaRename } from '../rename'
 
 /** Compute one CodeMirror change for replacing the differing source suffix. */
 export function minimalDocumentChange(before: string, after: string) {
@@ -122,10 +124,15 @@ export function insertJavaTab(view: EditorView): boolean {
   return true
 }
 
-/** Whether joining two lines needs a space between their texts. */
-function needsSpaceBetween(before: string, after: string): boolean {
-  return before !== '' && after !== '' && !/[([.]$/.test(before) && !/^[)\];,.]/.test(after)
-    && !(before.endsWith('{') && after.startsWith('}'))
+/** Whether joining two lines, by replacing what is between their texts, needs a space there. */
+function needsSpaceBetween(doc: Text, before: string, after: string, from: number, to: number): boolean {
+  if (before === '' || after === '' || /[([.]$/.test(before) || /^[)\];,.]/.test(after)
+    || (before.endsWith('{') && after.startsWith('}'))) return false
+  const joined = doc.replace(from, to, Text.of([' ']))
+  const source = joined.toString()
+  const range = joined.lineAt(from)
+  return !javaFormatEdits(source, javaLanguage.parser.parse(source), { range })
+    .some((edit) => edit.from === from && edit.insert === '')
 }
 
 /**
@@ -162,7 +169,7 @@ export function smartBackspaceInIndentation(view: EditorView): boolean {
       continue
     }
     const from = text ? previous.from + previous.text.trimEnd().length : previous.to
-    const insert = needsSpaceBetween(previous.text.trimEnd(), text) ? ' ' : ''
+    const insert = needsSpaceBetween(state.doc, previous.text.trimEnd(), text, from, textFrom) ? ' ' : ''
     edits.push({ changes: { from, to: textFrom, insert }, cursor: from + insert.length })
   }
   let index = 0
@@ -183,7 +190,9 @@ export function duplicateLineOrSelection(view: EditorView): boolean {
   if (state.readOnly) return false
   const isolated = isolateHistory.of('full')
   if (!state.selection.ranges.every((range) => !range.empty && range.to <= state.doc.lineAt(range.from).to)) {
-    return copyLineDown({ state, dispatch: (transaction) => view.dispatch({
+    // A running rename would hold back the lines that `copyLineDown` plans.
+    leaveJavaRename(view)
+    return copyLineDown({ state: view.state, dispatch: (transaction) => view.dispatch({
       changes: transaction.changes,
       selection: transaction.newSelection,
       scrollIntoView: true,
@@ -205,6 +214,8 @@ export function duplicateLineOrSelection(view: EditorView): boolean {
 
 /** Toggle line comments; without a selection the cursor goes on to the next line. */
 export function toggleJavaComment(view: EditorView): boolean {
+  // A running rename would hold back the changes that `toggleComment` plans.
+  leaveJavaRename(view)
   const { state } = view
   const { doc, selection } = state
   const next = (range: SelectionRange, changed: Text): SelectionRange | null => {

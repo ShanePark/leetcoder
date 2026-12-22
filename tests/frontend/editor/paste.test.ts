@@ -12,6 +12,7 @@ import {
   planJavaPaste,
 } from '../../../src/editor/paste'
 import { copySelectedText } from '../../../src/editor/editing'
+import { isJavaRenameActive, javaRenameExtension, renameJavaSymbol } from '../../../src/editor/rename'
 import { javaState } from './helpers'
 import { inMethod, markedSource, markedState } from './marked'
 
@@ -437,5 +438,29 @@ describe('paste of what the editor copied', () => {
     const state = markedState(inMethod('foo(|);'))
     copySelectedText(state, { writeText: async () => {} })
     expect(markedSource(state.update(planJavaPaste(state, 'x')).state)).toBe(inMethod('foo(x|);'))
+  })
+})
+
+describe('pasting a name while renaming', () => {
+  const source = 'class A {\n    int f(int value) { return value; }\n}'
+
+  function pasted(text: string): EditorState {
+    const { view, state } = editorHarness(EditorState.create({
+      doc: source,
+      selection: { anchor: source.lastIndexOf('value') },
+      extensions: [java(), history(), javaRenameExtension],
+    }))
+    renameJavaSymbol(view)
+    view.dispatch(planJavaPaste(view.state, text))
+    expect(isJavaRenameActive(state())).toBe(true)
+    return state()
+  }
+
+  it.each(['total', '  total', 'total\n', '\n    total\n\n'])('takes %j', (text) => {
+    expect(pasted(text).doc.toString()).toBe(source.replaceAll('value', 'total'))
+  })
+
+  it.each(['two words', 'two\nlines'])('refuses %j', (text) => {
+    expect(pasted(text).doc.toString()).toBe(source)
   })
 })

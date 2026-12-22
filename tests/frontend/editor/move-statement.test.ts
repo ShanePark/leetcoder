@@ -49,12 +49,43 @@ describe('move statement', () => {
     }
   })
 
+  it('leaves the blank lines at the ends of a selection where they are', () => {
+    const a = '    void a() {\n        x();\n    }\n'
+    const b = a.replace('a', 'b')
+    expect(down(`class A {\n«${a}\n»${b}}\n`)).toBe(`class A {\n${b}\n«${a}»}\n`)
+    expect(up(`class A {\n${a}«\n${b}»}\n`)).toBe(`class A {\n«${b}»\n${a}}\n`)
+    // Without them the statement would have ended up in the loop, or the loop without its body.
+    const body = (code: string): string => `class A {\n    void m() {\n${code}    }\n}\n`
+    const loop = '        while (n > 0) {\n            x();\n            y();\n        }\n'
+    expect(down(body(`«        foo();\n\n»${loop}`))).toBe(body(`\n«        foo();\n»${loop}`))
+    expect(down(body(`«\n${loop.replace('0', '0»')}        foo();\n`))).toBe(body(`\n        foo();\n«${loop.replace('0', '0»')}`))
+  })
+
   it('stays in the method', () => {
     const only = inMethod('foo();|')
     expect(down(only)).toBe(only)
     expect(up(only)).toBe(only)
     const lambda = inMethod('run(() -> {\n    foo();|\n});')
     expect(down(lambda)).toBe(lambda)
+  })
+
+  it('keeps a case label in its switch, outside the blocks there', () => {
+    const last = inMethod('switch (n) {\n    case 1:\n        «foo();\n    case 2:\n        bar();»\n}\nend();')
+    expect(down(last)).toBe(last)
+    expect(up(last)).toBe(last)
+    const rule = inMethod('switch (n) {\n    case 1 -> {\n        foo();\n    }\n    case 2 -> {\n        «bar();\n    }»\n}\nend();')
+    expect(down(rule)).toBe(rule)
+    expect(down(inMethod('switch (n) {\n    case 1:\n        «foo();\n    case 2:»\n        if (n > 0) {\n            bar();\n        }\n}')))
+      .toBe(inMethod('switch (n) {\n    case 1:\n        if (n > 0) {\n            bar();\n        }\n        «foo();\n    case 2:»\n}'))
+  })
+
+  it('moves a selected case past the next one', () => {
+    const [before, after] = [
+      'switch (n) {\n    «case 1:\n        foo();\n        break;»\n    case 2:\n        bar();\n}',
+      'switch (n) {\n    case 2:\n        bar();\n    «case 1:\n        foo();\n        break;»\n}',
+    ].map((code) => inMethod(code).replace(/( +)«/, '«$1'))
+    expect(down(before)).toBe(after)
+    expect(up(after)).toBe(before)
   })
 
   it('swaps members with their comments and keeps the blank line between them', () => {

@@ -135,7 +135,8 @@ function headerOfSemicolon(code: string, semicolon: number): number {
   return -1
 }
 
-function isStatementListHeader(code: string, parenthesis: number): boolean {
+/** Whether a `(` opens the header of a `for` or `try`, the only parentheses that hold a `;`. */
+export function isStatementListHeader(code: string, parenthesis: number): boolean {
   return /\b(?:for|try)\s*$/.test(code.slice(Math.max(0, parenthesis - 12), parenthesis))
 }
 
@@ -267,6 +268,8 @@ export function closersFor(code: string, open: number[]): string {
 /** Return an offset on the line whose indentation the `}` for a `{` takes. */
 export function javaBlockOwner(code: string, open: number): number {
   const before = code.slice(0, open).trimEnd()
+  // No header stands above such a `{`, so that it has a place of its own.
+  if (/(?:^|[{};,=([\]:])$/.test(before.slice(-1)) && code.slice(before.length, open).includes('\n')) return open
   if (before.endsWith(')')) return Math.max(0, openingParenthesis(code, before.length - 1))
   if (/\b(?:throws|extends|implements)\b[\w$\s,.<>?&]*$/.test(before)) {
     const { from } = javaStatementStart(code, before.length)

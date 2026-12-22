@@ -3,7 +3,6 @@ import {
   RangeSetBuilder,
   StateEffect,
   StateField,
-  type Transaction,
   type Extension,
 } from '@codemirror/state'
 import {
@@ -15,7 +14,7 @@ import {
   type Tooltip,
 } from '@codemirror/view'
 import { ensureSyntaxTree } from '@codemirror/language'
-import { setEditorIssues, type EditorIssue } from './gutters'
+import { issueLineAfter, setEditorIssues, type EditorIssue } from './gutters'
 
 interface PositionedIssue {
   id: number
@@ -171,37 +170,6 @@ function resolveIssues(state: EditorState, issues: readonly EditorIssue[]): read
   return resolved.sort((left, right) => left.from - right.from || left.to - right.to || left.id - right.id)
 }
 
-/** Whether an edit removed the line an issue is on together with its line break. */
-function lostItsLine(transaction: Transaction, entry: PositionedIssue): boolean {
-  const line = transaction.startState.doc.lineAt(entry.from)
-  let lost = false
-  transaction.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
-    if (from <= line.from && line.to <= to && to - from > line.length && inserted.length === 0) lost = true
-  })
-  return lost
-}
-
-function mapIssue(transaction: Transaction, entry: PositionedIssue): PositionedIssue {
-  let from = transaction.changes.mapPos(entry.from, 1)
-  let to = transaction.changes.mapPos(entry.to, -1)
-  if (to > from) {
-    return { ...entry, from, to }
-  }
-
-  const line = transaction.state.doc.lineAt(from)
-  if (line.length === 0) {
-    return { ...entry, from: line.from, to: line.from }
-  }
-  from = Math.max(line.from, Math.min(from, line.to))
-  if (from === line.to) {
-    from -= 1
-    to = line.to
-  } else {
-    to = from + 1
-  }
-  return { ...entry, from, to }
-}
-
 export const diagnosticViewState = StateField.define<DiagnosticViewState>({
   create: () => ({ issues: [], activeIds: null }),
   update(value, transaction) {
@@ -211,10 +179,11 @@ export const diagnosticViewState = StateField.define<DiagnosticViewState>({
     }
 
     if (transaction.docChanged) {
+      const { changes } = transaction
       return {
         issues: value.issues
-          .filter((entry) => !lostItsLine(transaction, entry))
-          .map((entry) => mapIssue(transaction, entry)),
+          .filter((entry) => issueLineAfter(transaction, entry.issue, entry.from) !== null)
+          .map((entry) => ({ ...entry, from: changes.mapPos(entry.from, 1), to: changes.mapPos(entry.to, -1) })),
         activeIds: null,
       }
     }

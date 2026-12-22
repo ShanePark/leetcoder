@@ -77,6 +77,7 @@ import { handleJavaIdentifierCallInput } from './editor/method-call-input'
 import { leetcoderHighlight, leetcoderTheme } from './editor/theme'
 import { javaBracketMatching } from './editor/bracket-matching'
 import { deleteJavaBracketPair, handleJavaCloserInput } from './editor/closer-input'
+import { inputMethodComposition } from './editor/composition'
 import { javaIndentation } from './editor/java-indent'
 import { completionHistory, insertSingleCompletion, startCompletionOrInsertSingle } from './editor/single-completion'
 import {
@@ -817,6 +818,7 @@ export class JavaEditor {
         drawSelection(),
         highlightActiveLine(),
         highlightSpecialChars(),
+        inputMethodComposition(macPlatform),
         // Correct a stale native range before closeBrackets uses it.
         Prec.high(EditorView.inputHandler.of(handleJavaIdentifierCallInput)),
         EditorView.inputHandler.of(handleJavaCloserInput),

@@ -27,8 +27,19 @@ describe('Enter in code', () => {
     ['int[] b = {|};', 'int[] b = {\n        |\n};'],
     ['int x = 1;|   int y = 2;', 'int x = 1;\n|int y = 2;'],
     ['foo();|\nbar();|', 'foo();\n|\nbar();\n|'],
+    ['{|}', '{\n    |\n}'],
+    ['foo(a,\n        b);\n{|}', 'foo(a,\n        b);\n{\n    |\n}'],
+    ['int[][] a = {\n        {|}\n};', 'int[][] a = {\n        {\n                |\n        }\n};'],
+    ['foo(new int[][]{\n        {|}\n});', 'foo(new int[][]{\n        {\n                |\n        }\n});'],
+    ['if (n > 0)\n{|}', 'if (n > 0)\n{\n    |\n}'],
+    ['if (n > 0) {\n} else\n{|}', 'if (n > 0) {\n} else\n{\n    |\n}'],
   ])('breaks %j', (before, after) => {
     expect(enter(inMethod(before))).toBe(inMethod(after))
+  })
+
+  it('leaves the indentation in front of the code that goes down, to type there', () => {
+    const lines = (above: string): string => `class A {\n    void m() {\n${above}        |foo();\n    }\n}\n`
+    expect(enter(lines(''))).toBe(lines('        \n'))
   })
 
   it('adds the missing closing brace of a block, and only then', () => {

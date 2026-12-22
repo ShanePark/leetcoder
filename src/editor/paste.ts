@@ -160,7 +160,7 @@ interface PastedText {
 /** Paste into a string: every pasted line gets a string of its own. */
 function pasteIntoString(state: EditorState, range: SelectionRange, text: string): PastedText {
   const lines = text.replace(/\r\n?/g, '\n').split(/(?<=\n)(?!$)/)
-  const probe = state.update({ changes: { from: range.from, insert: '" +\n"' } }).state
+  const probe = state.update({ changes: { from: range.from, insert: '" +\n"' }, filter: false }).state
   const line = state.doc.lineAt(range.from)
   const indent = lines.length === 1 ? ''
     : indentString(state, properColumn(probe, range.from + 4) ?? indentationColumn(state, line.text))
@@ -214,7 +214,7 @@ function pasteIntoCode(state: EditorState, range: SelectionRange, text: string):
   const from = startsLine ? line.from : range.from
   /** The proper column of a pasted line, given the lines pasted above it. */
   const columnOf = (index: number, pasted: string[]): number => {
-    const probe = state.update({ changes: { from, to: range.to, insert: pasted.join('\n') } }).state
+    const probe = state.update({ changes: { from, to: range.to, insert: pasted.join('\n') }, filter: false }).state
     const position = from + pasted.slice(0, index).reduce((length, content) => length + content.length + 1, 0)
     return properColumn(probe, position) ?? indentationColumn(state, line.text)
   }
@@ -236,7 +236,7 @@ function pasteIntoCode(state: EditorState, range: SelectionRange, text: string):
   shifted[0] = lines[0]
   if (startsLine && lines.length > 1 && !lines.at(-1)!.trim()) shifted[shifted.length - 1] = before
   const block = shifted.join('\n')
-  const probe = state.update({ changes: { from, to: range.to, insert: block } }).state
+  const probe = state.update({ changes: { from, to: range.to, insert: block }, filter: false }).state
   const indented = probe.changes(indentJavaLines(probe, from, from + block.trimEnd().length))
   return { from, insert: indented.apply(probe.doc).sliceString(from, indented.mapPos(from + block.length, 1)) }
 }

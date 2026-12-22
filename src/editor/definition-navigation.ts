@@ -1,4 +1,4 @@
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
+import { ensureSyntaxTree } from '@codemirror/language'
 import {
   RangeSet,
   RangeSetBuilder,
@@ -18,7 +18,9 @@ function findDefinition(
 ): { name: JavaNameRange, definition: JavaNameRange } | { reason: string } | null {
   const name = javaNameAt(state, position)
   if (!name) return null
-  const symbols = new JavaSymbols(state, ensureSyntaxTree(state, name.to, 50) ?? syntaxTree(state))
+  const tree = ensureSyntaxTree(state, name.to, 50)
+  if (!tree) return { reason: 'Could not parse the Java source safely.' }
+  const symbols = new JavaSymbols(state, tree)
   const constructor = symbols.model.methodOf(name)
   const symbol = symbols.symbolAt(name)
   // A creation leads to the constructor, if the class declares one.

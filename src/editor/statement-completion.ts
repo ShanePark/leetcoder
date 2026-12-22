@@ -9,7 +9,7 @@ import { isolateHistory } from '@codemirror/commands'
 import { countColumn, EditorSelection } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { maskJavaCommentsAndLiterals } from '../completions/source'
-import { createJavaTypeModel } from '../java-types'
+import { createJavaTypeModel, type JavaTypeModel } from '../java-types'
 import { openJavaLine } from './editing/enter'
 import {
   closersFor,
@@ -24,6 +24,7 @@ import {
   type JavaStatementEnd,
   type JavaStatementStart,
 } from './java-structure'
+import { javaTypeModel } from './type-model'
 
 /** A source line represented with offsets into the original document. */
 export interface SourceLine {
@@ -177,10 +178,9 @@ function bodyOwnerAfter(header: string, member: boolean): JavaBodyOwner | null {
 
 /** Return the one visible symbol name that a trailing, undeclared identifier abbreviates. */
 function expandTrailingIdentifier(
-  source: string,
+  { source, position, types }: CompletionRequest,
   statement: string,
   statementFrom: number,
-  position: number,
   parsed: string,
 ): JavaStatementCompletion['identifier'] | null {
   if (position !== statementFrom + statement.length) {
@@ -201,25 +201,26 @@ function expandTrailingIdentifier(
   // A name used anywhere else is known to exist even when its declaration is not found here.
   const uses = masked.matchAll(new RegExp(`(?<![\\w$.]|\\.\\s)${prefix.replaceAll('$', '\\$')}(?![\\w$])`, 'g'))
   if ([...uses].some((use) => use.index !== position - prefix.length)) return null
-  const visible = createJavaTypeModel(source).visibleVariables(position)
+  const visible = types().visibleVariables(position)
   const matches = [...new Set(visible.map(({ name }) => name))].filter((name) => name.startsWith(prefix))
   return matches.length === 1
     ? { from: position - prefix.length, to: position, insert: matches[0] }
     : null
 }
 
-/** Plan the minimal syntax completion for the current Java statement. */
+/** Plan the minimal syntax completion for the current Java statement. `types` returns the type model of `source`. */
 export function planJavaStatementCompletion(
   source: string,
   position: number,
   indentationUnit = '    ',
+  types = (): JavaTypeModel => createJavaTypeModel(source),
 ): JavaStatementCompletion | null {
   const scan = scanJava(source)
   const line = lineAt(source, position)
   const around = javaTokenAround(scan, position)
   if (around && around.kind !== 'string' && around.kind !== 'character') return null
   const open = scan.tokens.find((token) => !token.closed && token.from >= line.from && token.to <= line.to)
-  if (!open) return planCompletionIn({ source, code: scan.code, position, indentationUnit })
+  if (!open) return planCompletionIn({ source, code: scan.code, position, indentationUnit, types })
 
   const beforeClosers = position > open.from && /^[\])};,\s]*$/.test(source.slice(position, line.to))
   const at = beforeClosers ? position : open.from + source.slice(open.from, open.to).trimEnd().length
@@ -227,7 +228,13 @@ export function planJavaStatementCompletion(
   const repaired = source.slice(0, at) + quote.insert + source.slice(at)
   const repairedScan = scanJava(repaired)
   if (repairedScan.tokens.some((token) => token.from === open.from && !token.closed)) return null
-  const plan = planCompletionIn({ source: repaired, code: repairedScan.code, position, indentationUnit })
+  const plan = planCompletionIn({
+    source: repaired,
+    code: repairedScan.code,
+    position,
+    indentationUnit,
+    types: () => createJavaTypeModel(repaired),
+  })
   if (!plan) return null
   // The planned offsets count the new quote; edits need offsets in the document without it.
   const original = (offset: number): number => offset > at ? offset - 1 : offset
@@ -248,6 +255,7 @@ interface CompletionRequest {
   code: string
   position: number
   indentationUnit: string
+  types: () => JavaTypeModel
 }
 
 function planCompletionIn(request: CompletionRequest): JavaStatementCompletion | null {
@@ -337,7 +345,7 @@ function planStatement(
   const complete = `${text}${closing};`
   const node = parseSingleNode(complete, member)
   if (!node || /^(?:@|;)/.test(complete)) return null
-  const identifier = expandTrailingIdentifier(source, source.slice(from, to), from, position, complete)
+  const identifier = expandTrailingIdentifier(request, source.slice(from, to), from, complete)
   const growth = identifier ? identifier.insert.length - (identifier.to - identifier.from) : 0
   const semicolon = end.stop === 'semicolon' ? '' : ';'
   return {
@@ -413,7 +421,7 @@ function planHeader(
   const tail = /\bdo$/.test(text) ? ' while ();' : ''
   const opening = `${parentheses} {${trailing}${lineBreak}`
   const identifier = empty ? null
-    : expandTrailingIdentifier(source, source.slice(from, to), from, position, `${text}${closing};`)
+    : expandTrailingIdentifier(request, source.slice(from, to), from, `${text}${closing};`)
   const growth = identifier ? identifier.insert.length - (identifier.to - identifier.from) : 0
   return {
     semicolonFrom: to,
@@ -534,15 +542,26 @@ export function completeJavaStatement(view: EditorView): boolean {
   if (state.selection.ranges.length !== 1 || state.readOnly) {
     return false
   }
-  const plan = planJavaStatementCompletion(state.doc.toString(), selection.head, state.facet(indentUnit))
+  const plan = planJavaStatementCompletion(
+    state.doc.toString(), selection.head, state.facet(indentUnit), () => javaTypeModel(state),
+  )
   if (!plan) {
     return false
   }
   if (plan.newLine !== undefined) {
+    const line = state.doc.lineAt(plan.newLine)
     // The first line of a body may be blank already.
-    if (state.doc.lineAt(plan.newLine).text.trim() === '') {
-      view.dispatch({ selection: { anchor: plan.newLine }, scrollIntoView: true })
-      return moveToJavaLineEnd(view)
+    if (line.text.trim() === '') {
+      const columns = getIndentation(state, line.from)
+      const insert = columns === null ? line.text : indentString(state, columns)
+      view.dispatch({
+        ...(insert === line.text ? {} : { changes: { from: line.from, to: line.to, insert } }),
+        selection: { anchor: line.from + insert.length },
+        scrollIntoView: true,
+        userEvent: 'input.completeStatement',
+        annotations: isolateHistory.of('full'),
+      })
+      return true
     }
     openJavaLine(view, plan.newLine, 'input.completeStatement')
     return true

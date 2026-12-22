@@ -1,5 +1,6 @@
+import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   definitionJumps,
   goBack,
@@ -12,6 +13,11 @@ import {
 import { documentLoad } from '../../../src/editor/document-load'
 import { java } from '../../../src/java-language'
 import { javaState, mutableEditorView } from './helpers'
+
+vi.mock('@codemirror/language', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@codemirror/language')>()
+  return { ...original, ensureSyntaxTree: vi.fn(original.ensureSyntaxTree) }
+})
 
 const SOURCE = `class A {
   int first() { return second(); }
@@ -154,6 +160,15 @@ describe('finding a definition', () => {
     expect(found).toEqual(expected)
     expect(hover).not.toBeNull()
     expect(errors).toEqual([])
+  })
+
+  it('says so when the file is not parsed in time', () => {
+    const { view, state } = editorAt(0)
+    const errors: string[] = []
+    vi.mocked(ensureSyntaxTree).mockReturnValueOnce(null)
+    expect(goToDefinition(view, call('second'), (message) => errors.push(message))).toBe(true)
+    expect(errors).toEqual(['Could not parse the Java source safely.'])
+    expect(state().selection.main.head).toBe(call('second'))
   })
 
   it('takes every position in and next to a name', () => {

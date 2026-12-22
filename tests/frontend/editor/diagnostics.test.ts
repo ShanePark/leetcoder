@@ -3,7 +3,7 @@ import { EditorState } from '@codemirror/state'
 import { java } from '../../../src/java-language'
 import { EditorView, showTooltip, type TooltipView } from '@codemirror/view'
 import type { EditorIssue } from '../../../src/editor/gutters'
-import { buildFailureMarkers, failureMarkers, setEditorIssues } from '../../../src/editor/gutters'
+import { buildFailureMarkers, failureDecorations, failureMarkers, setEditorIssues } from '../../../src/editor/gutters'
 import {
   buildDiagnosticRangeDecorations,
   diagnosticHoverTooltips,
@@ -193,7 +193,7 @@ describe('in-editor compiler diagnostics', () => {
     expect(rangeSummary(view.state)).toEqual([])
   })
 
-  it('reattaches an underline after its source character is deleted', () => {
+  it('drops an underline when its line changes', () => {
     const initial = stateWithIssues('abc', [
       { file: 'Solution.java', line: 1, column: 2, caret: ' ^', message: 'invalid token' },
     ])
@@ -202,10 +202,8 @@ describe('in-editor compiler diagnostics', () => {
     view.dispatch({ changes: { from: 1, to: 2, insert: '' } })
 
     expect(state().doc.toString()).toBe('ac')
-    expect(state().field(diagnosticViewState).issues[0]).toMatchObject({ from: 1, to: 2 })
-    expect(rangeSummary(state())).toEqual([
-      { from: 1, to: 2, className: 'cm-diagnostic-range', title: '' },
-    ])
+    expect(state().field(diagnosticViewState).issues).toEqual([])
+    expect(rangeSummary(state())).toEqual([])
   })
 
   it('shows compact escaped messages without paths or source dumps', () => {
@@ -233,9 +231,9 @@ describe('in-editor compiler diagnostics', () => {
     expect(container.children.some((child) => child.tagName === 'pre')).toBe(false)
     expect(container.children.map((child) => child.textContent).join(' ')).not.toContain('Solution.java')
 
-    view.dispatch({ changes: { from: initial.doc.line(2).from, insert: 'changed ' } })
+    view.dispatch({ changes: { from: 0, insert: '// heading\n' } })
     expect(state().field(diagnosticViewState).activeIds).toBeNull()
-    expect(showDiagnosticAtLine(view, 2)).toBe(true)
+    expect(showDiagnosticAtLine(view, 3)).toBe(true)
     const staleSourceTooltip = state().facet(showTooltip).find((value) => value !== null)!.create(view).dom as unknown as FakeElement
     expect(staleSourceTooltip.children.some((child) => child.tagName === 'pre')).toBe(false)
     expect(staleSourceTooltip.children[0].textContent).toBe(issue.message)
@@ -295,6 +293,40 @@ describe('diagnostics while the source changes', () => {
     const left = view.state.field(diagnosticViewState).issues
     expect(left).toHaveLength(1)
     expect(view.state.sliceDoc(left[0].from, left[0].to)).toBe('six')
+  })
+
+  it('keeps the compiler marks of the lines that an edit leaves alone, in the text and in the gutter', () => {
+    const compiler: EditorIssue = { file: 'A.java', line: 3, column: 3, message: 'cannot find symbol', sourceLine: '  foo();', caret: '  ^' }
+    const failure: EditorIssue = { file: 'A.java', line: 2, message: 'expected: 1' }
+    const doc = 'one\ntwo\n  foo();\n}\n}'
+    const foo = doc.indexOf('foo')
+    for (const [name, issue, changes, line] of [
+      ['typing on another line', compiler, { from: 1, insert: 'x' }, 3],
+      ['a new line above', compiler, { from: 3, insert: '\nnew' }, 4],
+      ['a new line in front', compiler, { from: foo - 2, insert: 'new\n' }, 4],
+      ['Enter behind the line', compiler, { from: foo + 6, insert: '\n  ' }, 3],
+      ['a deleted line above', compiler, { from: 4, to: 8 }, 2],
+      ['typing on the line', compiler, { from: foo + 3, insert: 'x' }, null],
+      ['another name of the same length', compiler, { from: foo, to: foo + 3, insert: 'bar' }, null],
+      ['Enter in the line', compiler, { from: foo, insert: '\n' }, null],
+      ['the deleted line', compiler, { from: foo - 2, to: foo + 7 }, null],
+      ['the deleted line in front of an equal one', { ...compiler, line: 4, column: 1, caret: '^' }, { from: foo + 7, to: foo + 9 }, null],
+      ['the line joined with the next one', compiler, { from: foo + 6, to: foo + 7 }, null],
+      ['another document', compiler, { from: 0, to: doc.length, insert: doc }, null],
+      ['a test failure', failure, { from: doc.length, insert: '\n' }, null],
+    ] as const) {
+      const { state } = EditorState.create({ doc, extensions: [diagnosticHoverTooltips, failureMarkers, failureDecorations] })
+        .update({ effects: setEditorIssues.of([issue]) }).state.update({ changes })
+      const at = line === null ? [] : [state.doc.line(line).from]
+      const starts = [failureMarkers, failureDecorations].map((field) => {
+        const found: number[] = []
+        for (const cursor = state.field(field).iter(); cursor.value; cursor.next()) found.push(cursor.from)
+        return found
+      })
+      expect(starts, name).toEqual([at, at])
+      expect(state.field(diagnosticViewState).issues.map(({ from, to }) => [from, state.sliceDoc(from, to)]), name)
+        .toEqual(at.map((from) => [from + 2, 'foo']))
+    }
   })
 
   it('closes the opened message when the cursor moves on', () => {

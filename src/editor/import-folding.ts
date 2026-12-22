@@ -44,13 +44,18 @@ export const javaFolding = codeFolding({
   preparePlaceholder: (state, range) => (
     state.doc.sliceString(range.from, range.from + 6) === 'import' ? 'import \u2026' : '\u2026'
   ),
-  placeholderDOM: (_view, onclick, prepared) => {
+  placeholderDOM: (view, onclick, prepared) => {
     const element = document.createElement('span')
     element.className = 'cm-foldPlaceholder'
     element.textContent = typeof prepared === 'string' ? prepared : '\u2026'
     element.title = 'Expand'
     element.setAttribute('aria-label', 'Expand folded lines')
-    element.addEventListener('click', onclick)
+    // WebKitGTK draws the placeholder again while the button is down and then sends no click.
+    element.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return
+      onclick(event)
+      view.focus()
+    })
     return element
   },
 })

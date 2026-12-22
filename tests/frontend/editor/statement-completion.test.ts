@@ -1,6 +1,9 @@
 import { undo } from '@codemirror/commands'
 import { describe, expect, it } from 'vitest'
 import { completeJavaStatement } from '../../../src/editor/statement-completion'
+import { lookUpJavaTypes } from '../../../src/editor/type-model'
+import { java } from '../../../src/java-language'
+import { editorWithLookup, projectType, projectTypes } from '../completions/helpers'
 import { mutableEditorView } from './helpers'
 import { inMethod, markedSource, markedState } from './marked'
 
@@ -88,5 +91,28 @@ describe('complete statement: simple statements', () => {
     expect(markedSource(state())).toBe(inMethod('if (n > 0) {\n    |\n}'))
     undo(view)
     expect(markedSource(state())).toBe(inMethod('if (n > 0|)'))
+  })
+
+  it('undoes with the cursor where it was when the body starts with a blank line', () => {
+    const before = 'class A| {\n\n    int x;\n}\n'
+    const { view, state } = mutableEditorView(markedState(before))
+    completeJavaStatement(view)
+    expect(markedSource(state())).toBe('class A {\n    |\n    int x;\n}\n')
+    undo(view)
+    expect(markedSource(state())).toBe(before)
+  })
+})
+
+describe('complete statement: names', () => {
+  it('completes a field inherited from a class of the project', async () => {
+    const source = (statement: string): string => (
+      `import lib.Base;\nclass A extends Base {\n    int f() {\n        ${statement}\n    }\n}\n`
+    )
+    const inspect = projectTypes(projectType('lib.Base', { fields: { count: 'int' } }))
+    const { view, close } = editorWithLookup(source('return cou|'), inspect, java())
+    await lookUpJavaTypes(view)
+    completeJavaStatement(view)
+    close()
+    expect(markedSource(view.state)).toBe(source('return count;|'))
   })
 })

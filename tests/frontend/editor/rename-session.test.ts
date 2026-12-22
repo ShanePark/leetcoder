@@ -11,6 +11,11 @@ import { describe, expect, it } from 'vitest'
 import { java } from '../../../src/java-language'
 import { documentLoad } from '../../../src/editor/document-load'
 import {
+  duplicateLineOrSelection,
+  moveJavaStatementDown,
+  toggleJavaComment,
+} from '../../../src/editor/editing'
+import {
   cancelJavaRename,
   finishJavaRename,
   isJavaRenameActive,
@@ -451,6 +456,39 @@ describe('leaving the name', () => {
     undo(harness.view)
     expect(harness.text()).toBe(SOURCE)
     expect(isJavaRenameActive(harness.view.state)).toBe(false)
+  })
+})
+
+describe('line commands while the name is typed', () => {
+  const statement = 'class A {\n    void f(int value) {\n        value++;\n        if (true) {\n            f(1);\n        }\n    }\n}'
+  const duplicated = statement.replace('        value++;\n', '        value++;\n        value++;\n')
+  const commented = statement.replace('        value++;', '        // value++;')
+  const moved = statement
+    .replace('        value++;\n', '')
+    .replace('            f(1);', '            value++;\n            f(1);')
+
+  it.each([
+    ['duplicates', duplicateLineOrSelection, duplicated],
+    ['comments out', toggleJavaComment, commented],
+    ['moves', moveJavaStatementDown, moved],
+  ])('%s the line of the renamed name', (_what, command, expected) => {
+    const harness = editor(statement, statement.indexOf('value++'))
+    renameJavaSymbol(harness.view)
+    harness.type('total')
+    expect(command(harness.view)).toBe(true)
+    expect(harness.text()).toBe(expected.replaceAll('value', 'total'))
+    expect(isJavaRenameActive(harness.view.state)).toBe(false)
+    undo(harness.view)
+    expect(harness.text()).toBe(statement.replaceAll('value', 'total'))
+    undo(harness.view)
+    expect(harness.text()).toBe(statement)
+  })
+
+  it('duplicates the selected name inside the name', () => {
+    const harness = renaming()
+    duplicateLineOrSelection(harness.view)
+    expect(harness.text()).toBe(named('valuevalue'))
+    expect(isJavaRenameActive(harness.view.state)).toBe(true)
   })
 })
 

@@ -5,6 +5,7 @@ import {
   RangeSetBuilder,
   StateEffect,
   StateField,
+  type Transaction,
 } from '@codemirror/state'
 import {
   Decoration,
@@ -160,29 +161,45 @@ function buildFailureDecorations(state: EditorState, issues: readonly EditorIssu
 
 export const setEditorIssues = StateEffect.define<readonly EditorIssue[]>()
 
+/**
+ * The line that an issue has after an edit, or null when the edit settles it: a compiler issue goes with
+ * the line it is on, and a test failure, which quotes no source, with any change of the code.
+ */
+export function issueLineAfter(transaction: Transaction, issue: EditorIssue, position: number): number | null {
+  if (issue.sourceLine == null && issue.caret == null) return null
+  const line = transaction.startState.doc.lineAt(position)
+  const moved = transaction.state.doc.lineAt(transaction.changes.mapPos(line.from, 1))
+  return moved.text === line.text && transaction.changes.mapPos(line.to, -1) === moved.to ? moved.number : null
+}
+
+const editorIssues = StateField.define<readonly EditorIssue[]>({
+  create: () => [],
+  update(value, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setEditorIssues)) return effect.value.filter((issue) => safeLine(transaction.state, issue.line))
+    }
+    if (!transaction.docChanged || value.length === 0) return value
+    return value.flatMap((issue) => {
+      const line = issueLineAfter(transaction, issue, safeLine(transaction.startState, issue.line)!.from)
+      return line === null ? [] : [{ ...issue, line }]
+    })
+  },
+})
+
 export const failureMarkers = StateField.define<RangeSet<GutterMarker>>({
   create: () => RangeSet.empty,
   update(value, transaction) {
-    value = value.map(transaction.changes)
-    for (const effect of transaction.effects) {
-      if (effect.is(setEditorIssues)) {
-        return buildFailureMarkers(transaction.state, effect.value)
-      }
-    }
-    return value
+    const issues = transaction.state.field(editorIssues)
+    return issues === transaction.startState.field(editorIssues) ? value : buildFailureMarkers(transaction.state, issues)
   },
+  provide: () => editorIssues,
 })
 
 export const failureDecorations = StateField.define<ReturnType<typeof RangeSet.of<Decoration>>>({
   create: () => Decoration.none,
   update(value, transaction) {
-    value = value.map(transaction.changes)
-    for (const effect of transaction.effects) {
-      if (effect.is(setEditorIssues)) {
-        return buildFailureDecorations(transaction.state, effect.value)
-      }
-    }
-    return value
+    const issues = transaction.state.field(editorIssues)
+    return issues === transaction.startState.field(editorIssues) ? value : buildFailureDecorations(transaction.state, issues)
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => [editorIssues, EditorView.decorations.from(field)],
 })

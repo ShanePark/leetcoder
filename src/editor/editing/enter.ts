@@ -244,8 +244,9 @@ function breakInCode(state: EditorState, { code }: JavaScan, range: SelectionRan
   const context = /^\s*[)\]}]/.test(rest) && /(?:,|->|[^+]\+|[^-]-|[=*/%&|^<?:])$/.test(before)
     ? state.update({ changes: { from: range.from, to: range.to, insert: '$' } }).state
     : state
-  // A line left with only spaces loses them, and so does the end of a split line.
-  return insertion(line.from + before.length, to, `\n${lineIndentation(context, range.from, false)}`)
+  // A blank line loses its spaces, and so does the end of a split line, but above code they are where to type.
+  const from = before || !rest.trim() ? line.from + before.length : range.from
+  return insertion(from, to, `\n${lineIndentation(context, range.from, false)}`)
 }
 
 /** Put the rest of a line into the block its `{` opens, or after the block when it only closes brackets. */

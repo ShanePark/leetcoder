@@ -1,6 +1,8 @@
+import { isolateHistory } from '@codemirror/commands'
 import { EditorSelection, type SelectionRange, type TransactionSpec } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import {
+  isStatementListHeader,
   javaStatementEnd,
   javaStatementStart,
   javaTokenAround,
@@ -10,7 +12,7 @@ import {
 } from './java-structure'
 
 /** What typing one character does when closing brackets does not know better. */
-type CloserInput = 'step over' | 'insert alone' | 'insert pair' | 'open text block'
+type CloserInput = 'step over' | 'insert alone' | 'insert pair' | 'open text block' | 'close text block' | 'end statement'
 
 const TYPE_ARGUMENT_TEXT = /[\w$\s,.?&<>[\]]/
 
@@ -48,11 +50,28 @@ function insideTypeArguments(code: string, position: number): boolean {
   return false
 }
 
+/**
+ * The end of a statement whose `)` are all that follows a position on its line, behind the `;` when it has one. Null
+ * where a `;` can belong inside, and when a `)` is not the closer of a `(` of this statement.
+ */
+function statementEndBehindParentheses(code: string, position: number): { to: number, semicolon: boolean } | null {
+  const [closers, parentheses, semicolon] = /^((?:[ \t]*\))+)([ \t]*;)?(?=[ \t]*(?:\n|$))/.exec(code.slice(position)) ?? []
+  if (!closers) return null
+  const { open } = javaStatementStart(code, position)
+  const count = parentheses.split(')').length - 1
+  if (open.length < count || open.slice(-count).some((at) => code[at] !== '(')
+    || open.some((at) => isStatementListHeader(code, at))) return null
+  return { to: position + closers.length, semicolon: semicolon !== undefined }
+}
+
 function closerInputAt(source: string, scan: JavaScan, position: number, typed: string): CloserInput | null {
   const { code } = scan
   const next = source[position]
   const token = javaTokenAround(scan, position)
   if (token) {
+    // Only the third quote in a row can be meant as the end; `"a"` in front of the closers is text.
+    if (token.kind === 'textBlock' && typed === '"' && source.startsWith('"""', position)
+      && /(?:^|[^\\])(?:\\\\)*""$/.test(source.slice(token.from + 3, position))) return 'close text block'
     const quote = token.kind === 'string' ? '"' : token.kind === 'character' ? "'" : null
     if (typed !== quote) return '([{"\''.includes(typed) ? 'insert alone' : null
     if (/(?:^|[^\\])(?:\\\\)*\\$/.test(source.slice(token.from, position))) return 'insert alone'
@@ -67,6 +86,7 @@ function closerInputAt(source: string, scan: JavaScan, position: number, typed: 
   }
   if (typed === '"' && scan.tokens.some((literal) => literal.kind === 'string'
     && literal.closed && literal.to === position && literal.from === position - 2)) return 'open text block'
+  if (typed === ';' && next !== ';') return statementEndBehindParentheses(code, position) ? 'end statement' : null
   if (next !== typed) return null
   if (typed === ';') return 'step over'
   if (typed === ')') return closesLater(code, position, '(') ? 'step over' : null
@@ -92,13 +112,24 @@ export function handleJavaCloserInput(view: EditorView, from: number, to: number
   const [input] = inputs
   if (inputs.size !== 1 || !input) return false
   const edit = (range: SelectionRange): { changes?: TransactionSpec['changes'], range: SelectionRange } => {
+    if (input === 'end statement') {
+      const { to, semicolon } = statementEndBehindParentheses(scan.code, range.head)!
+      return semicolon ? { range: EditorSelection.cursor(to) } : { changes: { from: to, insert: text }, range: EditorSelection.cursor(to + 1) }
+    }
     const insert = input === 'insert pair' ? '<>' : input === 'open text block' ? '"'.repeat(4) : text
+    const changes = input === 'close text block' ? { from: range.head, to: range.head + 2 } : { from: range.head, insert }
     return {
-      ...(input === 'step over' ? {} : { changes: { from: range.head, insert } }),
+      ...(input === 'step over' ? {} : { changes }),
       range: EditorSelection.cursor(range.head + 1),
     }
   }
-  view.dispatch({ ...state.changeByRange(edit), scrollIntoView: true, userEvent: 'input.type' })
+  view.dispatch({
+    ...state.changeByRange(edit),
+    scrollIntoView: true,
+    userEvent: 'input.type',
+    // Undo first puts the cursor back between the parentheses.
+    ...(input === 'end statement' ? { annotations: isolateHistory.of('before') } : {}),
+  })
   return true
 }
 
