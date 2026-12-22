@@ -1,11 +1,7 @@
 import type { Tree } from '@lezer/common'
-import {
-  importLines,
-  JAVA_TYPE_IMPORTS,
-  maskJavaCommentsAndLiterals,
-  type ImportLine,
-} from './completions'
-import { renderImports } from './completions/imports'
+import { importLines, renderImports } from './completions/imports'
+import { JAVA_TYPE_IMPORTS, type ImportLine } from './completions/model'
+import { maskJavaCommentsAndLiterals } from './completions/source'
 import {
   hasUnterminatedText, type JavaFormatOptions, javaWhitespaceEdits, type WhitespaceEdit,
 } from './java-format/whitespace'

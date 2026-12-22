@@ -54,8 +54,9 @@ function packageTypes(packageName: string, typeNames: string): Array<[string, st
 /**
  * Types the editor imports by itself. A simple name that several packages
  * share, such as `List`, stands for the one a solution is likely to want.
+ * Without a prototype, because names of the source such as `toString` are looked up in it.
  */
-export const JAVA_TYPE_IMPORTS: Readonly<Record<string, string>> = Object.fromEntries([
+export const JAVA_TYPE_IMPORTS: Readonly<Record<string, string>> = Object.assign(Object.create(null), Object.fromEntries([
   ...packageTypes('java.util', 'AbstractMap ArrayDeque ArrayList Arrays BitSet Collection Collections Comparator '
     + 'Deque DoubleSummaryStatistics EmptyStackException EnumMap EnumSet HashMap HashSet IdentityHashMap '
     + 'IntSummaryStatistics Iterator LinkedHashMap LinkedHashSet LinkedList List ListIterator Locale '
@@ -86,7 +87,7 @@ export const JAVA_TYPE_IMPORTS: Readonly<Record<string, string>> = Object.fromEn
   ...packageTypes('org.assertj.core.data', 'Offset'),
   ...packageTypes('io.github.shanepark', 'Ps'),
   ...packageTypes('io.github.shanepark.leetcode', 'ListNode TreeNode'),
-])
+]))
 
 /** Whether the name stands for a `java.lang` type or one with a known import. */
 export function isCatalogType(name: string): boolean {

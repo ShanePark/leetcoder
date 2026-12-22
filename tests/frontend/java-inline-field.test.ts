@@ -512,6 +512,13 @@ describe('Inline recognized reads while surrounding expressions are incomplete',
     expect(apply(source, result)).toBe(`class Solution { int f(){${expected}} }`)
   })
 
+  it('replaces the size of an array before a missing semicolon', () => {
+    const source = 'class Solution {\n    int f(int n) {\n        int m = n + 1;\n        int[] a = new int[m]\n        return m;\n    }\n}'
+    const result = planJavaFieldInlining(source, source.indexOf('m = n'))
+    if ('reason' in result) throw new Error(result.reason)
+    expect(apply(source, result)).toBe('class Solution {\n    int f(int n) {\n        int[] a = new int[n + 1]\n        return n + 1;\n    }\n}')
+  })
+
   it('inlines a constant field in an incomplete return expression', () => {
     const source = 'class Solution { final int MOD=7; int f(){return MOD+;} }'
     const result = plan(source)

@@ -545,6 +545,24 @@ describe('Inline method', () => {
     }`))
   })
 
+  it('keeps a comment behind a statement on its line', () => {
+    expect(inline(`
+    Object run() {
+        ¦step(1);
+        return 0;
+    }
+
+    void step(int k) {
+        print(k); // first
+        print(2);
+    }`)).toBe(wrap(`
+    Object run() {
+        ¦print(1); // first
+        print(2);
+        return 0;
+    }`))
+  })
+
   it.each([
     ['a variable', 'int va¦lue = 1; int f() { return value; }'],
     ['a class', 'class Inn¦er { }'],

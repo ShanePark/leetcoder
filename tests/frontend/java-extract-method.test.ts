@@ -66,6 +66,8 @@ const EXPRESSIONS: Case[] = [
     'boolean f(Map<Integer, Integer> map, int k) {\n    return extracted(map, k) == null;\n}\n\nprivate Integer extracted(Map<Integer, Integer> map, int k) {\n    return map.get(k);\n}'],
   ['a constant that is narrowed', 'void f() {\n    byte b = «1 + 2»;\n}',
     'void f() {\n    byte b = getB();\n}\n\nprivate byte getB() {\n    return 1 + 2;\n}'],
+  ['a constant that is added before the sum is narrowed', 'void f(byte b) {\n    b += «300»;\n}',
+    'void f(byte b) {\n    b += extracted();\n}\n\nprivate int extracted() {\n    return 300;\n}'],
   ['the body of a lambda', 'void f(List<int[]> list) {\n    list.sort((a, b) -> «a[0] - b[0]»);\n}',
     'void f(List<int[]> list) {\n    list.sort((a, b) -> extracted(a, b));\n}\n\nprivate int extracted(int[] a, int[] b) {\n    return a[0] - b[0];\n}'],
   ['the body of a lambda without a value', 'void f(List<Integer> list) {\n    list.forEach(x -> «use(x + 1)»);\n}',
@@ -173,7 +175,7 @@ describe('Extract Method', () => {
   it.each(JUMPS)('extracts %s', (_title, before, after) => expect(extract(before)).toBe(after))
   it.each(PLACES)('puts the method %s', (_title, before, after) => expect(extract(before)).toBe(after))
 
-  it('gives code that compiles', () => {
+  it('gives code that compiles', (context) => {
     const directory = mkdtempSync(join(tmpdir(), 'leetcoder-java-refactor-'))
     try {
       const files = [...EXPRESSIONS, ...STATEMENTS, ...JUMPS, ...PLACES].map(([, , after], index) => {
@@ -184,7 +186,8 @@ describe('Extract Method', () => {
       })
       execFileSync('javac', ['-d', directory, ...files], { stdio: 'pipe' })
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') context.skip()
+      throw error
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

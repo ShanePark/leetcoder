@@ -36,7 +36,6 @@ export function evaluationPath(code: JavaCodeIndex, effects: EffectAnalysis, var
   for (let current = use; current.parent; current = current.parent) {
     const { parent } = current
     const parts = codeOf(parent)
-    const before = parts.filter((part) => part.to <= current.from)
     const isFirst = parts.find(hasValue)?.from === current.from
     // The part of a loop that holds both the variable and the use runs once for each variable.
     const isShared = parent.from <= variable.from && variable.to <= parent.to
@@ -82,11 +81,8 @@ export function evaluationPath(code: JavaCodeIndex, effects: EffectAnalysis, var
       }
       case 'IfStatement':
       case 'TernaryExpression':
-        if (isFirst) break
-        // The other branch does not run.
-        path.conditional ??= parent
-        include(parts.filter(hasValue).slice(0, 1))
-        continue
+        if (!isFirst) path.conditional ??= parent
+        break
       case 'BinaryExpression':
         if (!isFirst && ['&&', '||'].includes(code.text(parts[1]))) path.conditional ??= parent
         break
@@ -99,20 +95,24 @@ export function evaluationPath(code: JavaCodeIndex, effects: EffectAnalysis, var
       case 'TryWithResourcesStatement':
         path.guarded ??= parent
         break
-      case 'AssignmentExpression': {
-        if (isFirst) break
-        // Java finds the assigned element first, but stores the value last.
-        const target = withoutParentheses(parts[0])
-        include(accessedName(target) ? target.name === 'FieldAccess' ? [target.firstChild!] : [] : operandsOf(target))
-        if (code.text(parts[1]) !== '=') include([target])
-        continue
-      }
       default:
     }
-    include(before)
+    include(partsBefore(code, parent, current.from))
     if (isShared) return path
   }
   return path
+}
+
+/** The children of a node that run before the code at a position in it. */
+export function partsBefore(code: JavaCodeIndex, node: Node, position: number): Node[] {
+  const before = codeOf(node).filter((part) => part.to <= position)
+  const [first] = before.filter(hasValue)
+  if (first && /^(?:IfStatement|TernaryExpression)$/.test(node.name)) return [first] // The other branch does not run.
+  if (!first || node.name !== 'AssignmentExpression') return before
+  // Java finds the assigned element first, but stores the value last.
+  const target = withoutParentheses(first)
+  const found = accessedName(target) ? target.name === 'FieldAccess' ? [target.firstChild!] : [] : operandsOf(target)
+  return code.text(codeOf(node)[1]) === '=' ? found : [...found, target]
 }
 
 /** Where the part of a `for` header ends that runs once. */

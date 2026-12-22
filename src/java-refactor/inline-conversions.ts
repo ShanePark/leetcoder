@@ -100,11 +100,12 @@ class InlinedConversion {
         const operator = code.text(parent.getChild('AssignOp')!).slice(0, -1)
         const target = code.types.typeOf(parent.firstChild!)
         if (!operator) return this.isAssignedAlike(target)
+        if (this.printsNull(operator, target)) return false
         return isTruth || (isExact && /[<>]/.test(operator)) || this.operatesAlike(operator, target)
       }
       case 'BinaryExpression': {
         const operation = operationOf(code.source, expression)
-        if (!operation) return false
+        if (!operation || this.printsNull(operation.operator, this.otherType(operation.other))) return false
         if (isTruth) return !/^[=!]=$|^\+$/.test(operation.operator) || isPrimitive(this.otherType(operation.other)) || isString(this.otherType(operation.other))
         if (/^(?:<<|>>>?)$/.test(operation.operator)) return isExact && (!operation.left || bothPromoted)
         return this.operatesAlike(operation.operator, this.otherType(operation.other))
@@ -125,6 +126,11 @@ class InlinedConversion {
     const { code } = this
     const mentions = code.nodes.some((node) => node.name === 'Identifier' && group.from <= node.from && node.to <= group.to && code.text(node) === this.name)
     return mentions ? null : code.types.typeAt(group.from, group.to)
+  }
+
+  /** Whether adding the value to a string prints a null that the declaration would have failed on. */
+  private printsNull(operator: string, other: JavaType | null): boolean {
+    return operator === '+' && isString(other) && isPrimitive(this.declared) && !isPrimitive(this.value)
   }
 
   private isAssignedAlike(target: JavaType | null): boolean {

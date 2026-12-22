@@ -154,8 +154,9 @@ export class JavaCodeIndex implements JavaFile {
 
   /** Methods of this file that a call can run, overriding ones included. */
   methodsRunBy(call: Node): Node[] {
-    const declared = this.methods.get(`${this.nameOf(call)}/${argumentsOf(call).length}`) ?? []
     const method = this.types.methodOf(call)
+    // `sum(int... values)` has one parameter, however many arguments a call passes.
+    const declared = this.methods.get(`${this.nameOf(call)}/${method?.parameters.length ?? argumentsOf(call).length}`) ?? []
     if (!method) {
       const receiver = receiverOf(call)
       const type = receiver && this.types.typeOf(receiver)

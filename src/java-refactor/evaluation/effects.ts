@@ -22,8 +22,8 @@ export interface Effects {
   unreadable: Node | null
 }
 
-/** Methods, constructors, and class bodies of this file that also run, with the expression that runs them. */
-interface OwnEffects extends Effects { calls: Map<Node, Node> }
+/** Methods, constructors, and class bodies of this file that also run, with the expressions that run them. */
+interface OwnEffects extends Effects { calls: Map<Node, Node[]> }
 
 const LOOPS = ['WhileStatement', 'DoStatement', 'ForStatement', 'EnhancedForStatement']
 const TYPE_DECLARATIONS = /^(?:Class|Interface|Enum|Record|AnnotationType)Declaration$/
@@ -56,7 +56,7 @@ function keyOf(place: Place): string {
   switch (place.kind) {
     case 'variable': return `variable ${place.declaration}`
     case 'field': return `field ${place.name} ${place.isOwn}`
-    case 'contents': return `contents ${place.holder ? `${place.holder.declaration} ${place.name}` : JSON.stringify(place.type)}`
+    case 'contents': return `contents ${place.holder ? `${place.holder.declaration} ${place.name}` : `${place.root} ${JSON.stringify(place.type)}`}`
     default: return place.kind
   }
 }
@@ -65,6 +65,7 @@ function keyOf(place: Place): string {
 export class EffectAnalysis {
   private readonly own = new Map<string, OwnEffects>()
   private readonly outside = new Map<Node, Effects>()
+  private readonly passed = new Map<string, Map<number, Set<number>>>()
   private comparators: Node[] | null = null
 
   constructor(private readonly code: JavaCodeIndex, private readonly places: JavaPlaces) {}
@@ -74,20 +75,71 @@ export class EffectAnalysis {
     const own = 'operator' in part ? this.operationEffects(part) : this.ownEffects('operand' in part ? part.operand : part)
     if (own.calls.size === 0) return own
     const result: Effects = { reads: new Map(own.reads), writes: new Map(own.writes), exits: own.exits, unreadable: own.unreadable }
-    for (const [called, cause] of own.calls) addEffects(result, this.outsideOf(called), cause)
+    for (const [called, causes] of own.calls) for (const cause of causes) addEffects(result, this.effectsOfCall(called, cause), cause)
     return result
   }
 
-  /** Whether an expression calls a method that calls itself. */
+  /** Whether an expression calls a method that calls itself. A library call that may compare objects of this file is no such call. */
   isRecursive(expression: Node): boolean {
-    return [...this.ownEffects(expression).calls.keys()].some((called) => (
-      [...this.ownEffects(called).calls.keys()].some((next) => this.reachedFrom(next).has(called))))
+    const comparisons = new Set(this.code.comparisonMethods())
+    return [...this.ownEffects(expression).calls].some(([called, causes]) => (
+      (!comparisons.has(called) || causes.some((cause) => this.code.methodsRunBy(cause).includes(called)))
+      && [...this.ownEffects(called).calls.keys()].some((next) => this.reachedFrom(next).has(called))))
   }
 
   private reachedFrom(called: Node): Set<Node> {
     const reached = new Set([called])
     for (const next of reached) for (const further of this.ownEffects(next).calls.keys()) reached.add(further)
     return reached
+  }
+
+  /** What a method does for one call of it, which tells where the objects behind its parameters come from. */
+  private effectsOfCall(called: Node, cause: Node): Effects {
+    const outside = this.outsideOf(called)
+    const result: Effects = { ...outside, reads: new Map(), writes: new Map() }
+    for (const kind of ['reads', 'writes'] as const) {
+      for (const [key, access] of outside[kind]) {
+        const { place } = access
+        const roots = place.kind === 'contents' && place.root !== null ? this.rootsPassedBy(cause).get(place.root) : undefined
+        if (place.kind !== 'contents' || !roots) result[kind].set(key, access)
+        else for (const root of roots.size > 0 ? roots : [null]) {
+          const passed = { ...place, root }
+          result[kind].set(keyOf(passed), { place: passed, node: access.node })
+        }
+      }
+    }
+    return result
+  }
+
+  /** The roots of the arguments that reach each parameter of the methods that a call runs, directly or through other calls. */
+  private rootsPassedBy(cause: Node): Map<number, Set<number>> {
+    const key = `${cause.from} ${cause.to}`
+    let result = this.passed.get(key)
+    if (result) return result
+    this.passed.set(key, result = new Map())
+    const isCause = ({ from, to }: Node): boolean => from === cause.from && to === cause.to
+    const called = [...this.ownEffects(cause).calls].filter(([, causes]) => causes.some(isCause)).map(([method]) => method)
+    const reached = new Set(called.flatMap((method) => [...this.reachedFrom(method)]))
+    for (const method of reached) for (const parameter of parametersOf(method)) result.set(parameter, new Set())
+    const pass = (method: Node, call: Node, rootsOf: (root: number) => Iterable<number>): void => {
+      const parameters = parametersOf(method)
+      const isVarargs = method.getChild('FormalParameters')?.getChild('SpreadParameter') != null
+      for (const [index, argument] of argumentsOf(call).entries()) {
+        const parameter = parameters[isVarargs ? Math.min(index, parameters.length - 1) : index]
+        // The number in `nums[0]` leads nowhere, although `nums` does.
+        const root = parameter !== undefined && hasContents(this.code.types.typeOf(argument)) ? this.places.rootOf(argument) : null
+        if (root !== null) for (const outer of rootsOf(root)) result.get(parameter)!.add(outer)
+      }
+    }
+    for (const method of called) pass(method, cause, (root) => [root])
+    const size = (): number => [...result.values()].reduce((sum, roots) => sum + roots.size, 0)
+    for (let before = -1; before < size();) {
+      before = size()
+      for (const method of reached) {
+        for (const [next, calls] of this.ownEffects(method).calls) for (const call of calls) pass(next, call, (root) => result.get(root) ?? [])
+      }
+    }
+    return result
   }
 
   /** What a method, constructor, or class body does to the code that runs it. */
@@ -116,7 +168,10 @@ export class EffectAnalysis {
     if (place.kind !== 'contents') return place
     const { holder } = place
     if (holder && (!holder.isLocal || holder.declaration < called.from || called.to <= holder.declaration)) return place
-    return holder?.isNew ? null : { ...place, name: '', holder: null }
+    if (holder?.isNew) return null
+    const { root } = place
+    const isOwn = root !== null && /^(?:Method|Constructor)Declaration$/.test(called.name) && called.from < root && root < called.to
+    return { ...place, name: '', holder: null, root: isOwn && !parametersOf(called).includes(root) ? null : root }
   }
 
   private ownEffects(root: Node): OwnEffects {
@@ -274,9 +329,9 @@ export class EffectAnalysis {
     const declaration = type?.kind === 'class' ? code.classNamed(type.name) : null
     if (!declaration) return write(run, { kind: 'anything' }, node)
     const constructor = code.types.methodOf(node)?.declaration
-    if (constructor) run.effects.calls.set(code.definitionAt(constructor.from)!.parent!, node)
+    if (constructor) addCall(run, code.definitionAt(constructor.from)!.parent!, node)
     const body = children(declaration).find((child) => /Body$/.test(child.name))
-    if (body) run.effects.calls.set(body, node)
+    if (body) addCall(run, body, node)
     // Creating the first object of a class runs its static initializer.
     if (declaration.getChild('Superclass') || body?.getChild('StaticInitializer')) write(run, { kind: 'anything' }, node)
   }
@@ -291,7 +346,7 @@ export class EffectAnalysis {
 
     const called = code.methodsRunBy(call)
     for (const method of called) {
-      run.effects.calls.set(method, call)
+      addCall(run, method, call)
       // A lambda may stand for a method without a body.
       if (!method.getChild('Block') && !called.some((other) => other.getChild('Block'))) write(run, { kind: 'anything' }, call)
     }
@@ -313,7 +368,7 @@ export class EffectAnalysis {
     if (method.isStatic) {
       if (CHANGES_FIRST_ARGUMENT.test(name) && given.length > 0) write(run, this.places.contentsOf(given[0]), call)
       if (name === 'now') this.readTime(call, run)
-      if (name === 'random') write(run, { kind: 'contents', name, type: { kind: 'class', name: 'java.util.Random', args: [] }, holder: null }, call)
+      if (name === 'random') write(run, { kind: 'contents', name, type: { kind: 'class', name: 'java.util.Random', args: [] }, holder: null, root: null }, call)
     } else if (type && method.isAbstract && code.types.functionalSignature(type) && !isLibraryClass(type, /\.Comparable$/)) {
       this.visitFunction(receiver!, call, run)
     } else if (hasContents(type) && (isLibraryClass(type, /^java\./) || !/^java\.lang\.(?:Object|Enum|Record|Comparable)$/.test(method.declaringType))) {
@@ -335,6 +390,14 @@ export class EffectAnalysis {
       }
       if (/^(?:nanoTime|currentTimeMillis)$/.test(name)) return this.readTime(call, run)
       if (/^(?:lineSeparator|identityHashCode|getenv|getProperty)$/.test(name)) return
+    }
+    // The type model knows no methods of Runtime, and not every one of Thread.
+    const receiver = receiverOf(call)
+    const type = receiver && this.code.types.typeOf(receiver)
+    const calledOn = owner ?? (type?.kind === 'class' ? type.name : receiver && this.code.text(receiver)) ?? ''
+    if (/^(?:java\.lang\.)?(?:Thread|Runtime(?:\.getRuntime\(\))?)$/.test(calledOn)) {
+      if (/^(?:getName|(?:total|free|max)Memory)$/.test(name)) return this.readTime(call, run)
+      if (/^(?:currentThread|getId|threadId|getRuntime|availableProcessors)$/.test(name)) return
     }
     write(run, { kind: 'anything' }, call)
   }
@@ -358,12 +421,12 @@ export class EffectAnalysis {
     if (value.name === 'MethodReference') {
       const method = code.types.methodOf(value)
       const declaration = method?.declaration && code.definitionAt(method.declaration.from)?.parent
-      if (declaration) run.effects.calls.set(declaration, call)
+      if (declaration) addCall(run, declaration, call)
       else if (!method || !CONTAINED.test(method.declaringType)) write(run, { kind: 'anything' }, call)
       return
     }
     if (value.name === 'ObjectCreationExpression' && value.getChild('ClassBody')) {
-      for (const method of value.getChild('ClassBody')!.getChildren('MethodDeclaration')) run.effects.calls.set(method, call)
+      for (const method of value.getChild('ClassBody')!.getChildren('MethodDeclaration')) addCall(run, method, call)
       return
     }
     // `Comparator.comparing(...).reversed()` runs the functions it was made from.
@@ -391,7 +454,7 @@ export class EffectAnalysis {
     const receiver = call.name === 'MethodInvocation' ? receiverOf(call) : null
     const compared = [call, ...receiver && !isTypeName(code, receiver) ? [receiver] : [], ...argumentsOf(call)]
     const methods = compared.some((node) => mayHoldOwnObjects(code.types.typeOf(node))) ? code.comparisonMethods() : []
-    for (const comparison of [...methods, ...this.comparators]) run.effects.calls.set(comparison, call)
+    for (const comparison of [...methods, ...this.comparators]) addCall(run, comparison, call)
   }
 
   /** A call that is given a list or an array can look at everything in it. */
@@ -400,10 +463,11 @@ export class EffectAnalysis {
       const parts = type?.kind === 'array' ? [type.element] : type?.kind === 'class' ? type.args : []
       for (const part of parts) {
         if (part.kind !== 'array' && !isLibraryClass(part, /^java\.util\./)) continue
-        if (hasContents(part)) read(run, { kind: 'contents', name: this.code.text(expression), type: part, holder: null }, reader)
+        if (hasContents(part)) read(run, { kind: 'contents', name: this.code.text(expression), type: part, holder: null, root }, reader)
         readInner(part)
       }
     }
+    const root = this.places.rootOf(expression)
     const type = this.code.types.typeOf(expression)
     if (type?.kind === 'class' && !isLibraryClass(type, /^java\./)) return
     if (hasContents(type)) read(run, this.places.contentsOf(expression), reader)
@@ -418,7 +482,20 @@ function mayHoldOwnObjects(type: JavaType | null): boolean {
   return !type || (hasContents(type) && !isLibraryClass(type, /^java\.(?:io\.|lang\.String|util\.(?:BitSet|Random|Scanner|String\w+)$)/))
 }
 
+/** Where the parameters of a method or constructor are declared. */
+function parametersOf(called: Node): number[] {
+  const list = called.getChild('FormalParameters')
+  return list ? children(list).filter((child) => /Parameter$/.test(child.name))
+    .flatMap((parameter) => descendants(parameter, (node) => node.name === 'Definition').map((name) => name.from)) : []
+}
+
 interface Run { root: Node; effects: OwnEffects }
+
+function addCall({ effects }: Run, called: Node, cause: Node): void {
+  const causes = effects.calls.get(called)
+  if (causes) causes.push(cause)
+  else effects.calls.set(called, [cause])
+}
 
 function read({ effects }: Run, place: Place, node: Node): void {
   const key = keyOf(place)

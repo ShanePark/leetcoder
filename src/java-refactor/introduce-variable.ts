@@ -32,7 +32,7 @@ import {
   whyExpressionStays,
   type JavaTarget,
 } from './selection'
-import { createJavaEvaluation, hasSideEffects, readsSharedState, writesVariable, type JavaEffects, type JavaEvaluation } from './evaluation'
+import { createJavaEvaluation, hasSideEffects, readsSharedState, type JavaEffects, type JavaEvaluation } from './evaluation'
 import { javaExpressionName, uniqueJavaName, usedVariableNames } from './names'
 import { layOutJavaDraft, lineColumn, type JavaDraft } from './layout'
 
@@ -193,14 +193,15 @@ function splitOf(guards: readonly Guard[], statement: JavaSyntaxNode): JavaRange
   return parts.length === 3 ? { from: parts[0].to, to: parts[2].from } : null
 }
 
-/** Whether code between two uses asks if a part of their expression is null. */
-function comparesWithNull({ source }: JavaCode, container: JavaSyntaxNode, first: JavaTarget, last: JavaTarget): boolean {
+/** Whether code between two uses asks if a part of their expression is null, itself or through a method. */
+function asksForNull({ source, evaluation }: Session, container: JavaSyntaxNode, first: JavaTarget, last: JavaTarget): boolean {
   const namesIn = (root: JavaSyntaxNode, range: JavaRange = root): string[] => (
     descendants(root, (node) => node.name === 'Identifier' && covers(range, node)).map((node) => source.slice(node.from, node.to))
   )
   const names = new Set(namesIn(first.node, first))
-  return descendants(container, (node) => node.name === 'BinaryExpression' && node.getChild('null') !== null && node.from < last.from)
-    .some((comparison) => namesIn(comparison).some((name) => names.has(name)))
+  return descendants(container, (node) => node.from < last.from && (node.name === 'BinaryExpression' ? node.getChild('null') !== null
+    : node.name === 'MethodInvocation' && evaluation.asksForNull(node)))
+    .some((question) => namesIn(question).some((name) => names.has(name)))
 }
 
 /** Find where one variable can stand for all `uses`, which hold the same expression in source order. */
@@ -239,24 +240,6 @@ function place(session: Session, uses: readonly JavaTarget[], effects: JavaEffec
     return { reason: 'The value can be different when the function runs.' }
   }
 
-  // Code that runs before a use. One use may move past a call that is not
-  // known, because its own statement shows both to the reader.
-  const writers = descendants(slot.container, (node) => node.from >= statement.from && node.to <= last.from
-    && ['AssignmentExpression', 'UpdateExpression', 'MethodInvocation', 'ObjectCreationExpression'].includes(node.name))
-  for (const writer of writers) {
-    const again = hasSideEffects(effects) && textOf(session, writer) === textOf(session, first.expression)
-    if (again || evaluation.disturbs(evaluation.effectsOf(writer), effects, uses.length === 1)) {
-      return { reason: `'${textOf(session, writer).replace(/\s+/g, ' ')}' changes the value of the expression before it is evaluated.` }
-    }
-  }
-  if (hasSideEffects(effects)) {
-    const read = descendants(statement, (node) => node.name === 'Identifier' && node.to <= first.from).find((node) => {
-      const variable = variableAt(session, node)
-      return variable !== null && writesVariable(effects, variable)
-    })
-    if (read) return { reason: `The statement reads '${textOf(session, read)}' before the expression changes it.` }
-  }
-
   const { guards } = contexts[0]
   /** The statement evaluates it anyway, as `nums.length` in `i < nums.length && j < nums.length`. */
   const isEvaluatedBefore = (): boolean => collectJavaExpressions(session.source, statement).some((other) => (
@@ -264,12 +247,30 @@ function place(session: Session, uses: readonly JavaTarget[], effects: JavaEffec
       && unconditional(contextWithin(session, statement, javaTargetOf(session, other)))
   ))
   /** The other uses run the same code, so it fails before them only in a program that fails anyway, or that checks for null first. */
-  const isSharedSafely = (): boolean => uses.length > 1 && effects.failsOnlyOnNull && !comparesWithNull(session, slot.container, first, last)
-  if (guards.length > 0 && (hasSideEffects(effects) || (effects.mayThrow && !isEvaluatedBefore() && !isSharedSafely()))) {
-    const split = uses.every((use) => covers(statement, use)) ? splitOf(guards, statement) : null
-    return split ? { slot, split } : { reason: GUARD_REASONS[guards[0].kind] }
+  const isSharedSafely = (): boolean => uses.length > 1 && effects.failsOnlyOnNull && !asksForNull(session, slot.container, first, last)
+  const staysGuarded = guards.length > 0 && (hasSideEffects(effects) || (effects.mayThrow && !isEvaluatedBefore() && !isSharedSafely()))
+  const split = staysGuarded && uses.every((use) => covers(statement, use)) ? splitOf(guards, statement) : null
+
+  // Code that runs before a use, but after the variable. One use may move past a
+  // call that is not known, because its own statement shows both to the reader.
+  const start = split?.from ?? statement.from
+  const isOneUse = uses.length === 1
+  const writers = descendants(slot.container, (node) => node.from >= start && node.to <= last.from
+    && ['AssignmentExpression', 'UpdateExpression', 'MethodInvocation', 'ObjectCreationExpression'].includes(node.name))
+  for (const writer of writers) {
+    const again = hasSideEffects(effects) && textOf(session, writer) === textOf(session, first.expression)
+    if (again || evaluation.disturbs(evaluation.effectsOf(writer), effects, isOneUse)) {
+      return { reason: `'${textOf(session, writer).replace(/\s+/g, ' ')}' changes the value of the expression before it is evaluated.` }
+    }
   }
-  return { slot, split: null }
+  if (hasSideEffects(effects)) {
+    for (const part of evaluation.partsBefore(statement, first.from).filter(({ from }) => from >= start)) {
+      const read = evaluation.disturbs(effects, evaluation.effectsOf(part), isOneUse)
+      if (read) return { reason: `The statement reads '${textOf(session, read.node).replace(/\s+/g, ' ')}' before the expression changes it.` }
+    }
+  }
+  if (staysGuarded && !split) return { reason: GUARD_REASONS[guards[0].kind] }
+  return { slot, split }
 }
 
 /** Whether the value of a lambda's expression is returned, or null when that is not known. */

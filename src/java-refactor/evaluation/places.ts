@@ -26,8 +26,11 @@ interface Holder {
 export type Place =
   | { kind: 'variable'; name: string; declaration: number }
   | { kind: 'field'; name: string; isOwn: boolean }
-  /** The elements of an array, or what a library object such as a list holds. It has no name outside the method that names it. */
-  | { kind: 'contents'; name: string; type: JavaType | null; holder: Holder | null }
+  /**
+   * The elements of an array, or what a library object such as a list holds. It has no name outside the method that
+   * names it. `root` declares the variable from which the code gets to the object, `grid` for a row of `grid`.
+   */
+  | { kind: 'contents'; name: string; type: JavaType | null; holder: Holder | null; root: number | null }
   /** Whatever code outside this file can reach. */
   | { kind: 'anything' }
   | { kind: 'time' }
@@ -88,6 +91,7 @@ export class JavaPlaces {
       name: code.text(object).replace(/^this\./, ''),
       // `Map<K, V> map = new HashMap<>()` is no view of another map.
       type: (value?.name === 'ObjectCreationExpression' ? code.types.typeOf(value) : null) ?? code.types.typeOf(object),
+      root: this.rootOf(object),
       holder: variable?.declaration
         ? {
           declaration: variable.declaration.from,
@@ -98,6 +102,25 @@ export class JavaPlaces {
         }
         : null,
     }
+  }
+
+  /** The declaration of the variable from which an expression gets to its object, through elements, views, and other variables. */
+  rootOf(expression: Node, before = Infinity): number | null {
+    const { code } = this
+    const object = withoutParentheses(expression)
+    const name = accessedName(object)
+    if (!name) {
+      const isElement = object.name === 'MethodInvocation' && ELEMENTS.test(code.nameOf(object)) && code.isLibraryCall(object)
+      const from = object.name === 'ArrayAccess' ? operandsOf(object)[0] : this.viewedBy(object) ?? (isElement ? receiverOf(object) : null)
+      return from && this.rootOf(from, before)
+    }
+    const variable = code.variable(name)
+    if (!variable?.declaration) return null
+    const { from } = variable.declaration
+    if (isMember(variable) || from >= before || code.isWritten(variable)) return from
+    const parent = code.definitionAt(from)?.parent
+    const source = parent?.name === 'ForSpec' ? operandsOf(parent).at(-1) : code.initializerOf(variable)
+    return (source && this.rootOf(source, from)) ?? from
   }
 
   private isOnlyHolder(variable: JavaVariable): boolean {

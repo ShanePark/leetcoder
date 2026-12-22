@@ -59,6 +59,10 @@ const neededCasts = [
   ['double', 'w', 'return v > e;', 'return (double) w > e;'],
   ['float', 'a', 'return v + d;', 'return (float) a + d;'],
   ['int', 'ch', 'return "" + v;', 'return "" + (int) ch;'],
+  // Without the cast, a null would be printed.
+  ['int', 'Integer.valueOf(a)', 'return "" + v;', 'return "" + (int) Integer.valueOf(a);'],
+  ['int', 'Integer.valueOf(a)', 'String s = ""; s += v; return s;', 'String s = ""; s += (int) Integer.valueOf(a); return s;'],
+  ['boolean', 'Boolean.valueOf(flag)', 'return "" + v;', 'return "" + (boolean) Boolean.valueOf(flag);'],
   ['int', 'ch', 'return String.valueOf(v);', 'return String.valueOf((int) ch);'],
   ['int', 'ch', 'return flag ? v : ch;', 'return flag ? (int) ch : ch;'],
   ['long', 'a', 'var x = v; return x << 40;', 'var x = (long) a; return x << 40;'],

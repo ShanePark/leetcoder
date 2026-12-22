@@ -169,11 +169,14 @@ export function javaExpressionsNear({ source, root }: JavaCode, position: number
 }
 
 /** The type that a new declaration takes for a value. An `int` constant may initialize a `byte`, but an `int` variable may not. */
-export function typeOfTarget({ types }: JavaCode, { node, expression, ...use }: JavaTarget): JavaType | null {
+export function typeOfTarget({ source, types }: JavaCode, { node, expression, ...use }: JavaTarget): JavaType | null {
   const type = types.typeOf(expression)
   const parent = sameRange(node, use) ? node.parent : node
   if (!isPrimitive(type, 'int')
     || !/^(?:VariableDeclarator|AssignmentExpression|ReturnStatement|ArrayInitializer)$/.test(parent?.name ?? '')) return type
+  // `b += 300` adds an `int` and narrows the sum.
+  const operator = parent!.getChild('AssignOp')
+  if (operator && source.slice(operator.from, operator.to) !== '=') return type
   const expected = types.expectedTypeOf(use)
   return isPrimitive(expected, 'byte', 'short', 'char') ? expected : type
 }

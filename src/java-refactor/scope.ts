@@ -1,4 +1,4 @@
-import { JAVA_TYPE_IMPORTS } from '../completions'
+import { JAVA_TYPE_IMPORTS } from '../completions/model'
 import { readJavaSyntax, type JavaSyntax } from '../java-recovery'
 import type { JavaType, JavaTypeModel, JavaVariable } from '../java-types'
 import type { JavaRange, JavaSyntaxNode } from './types'

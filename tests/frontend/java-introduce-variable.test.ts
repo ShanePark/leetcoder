@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   findJavaExpressionOccurrences,
@@ -140,6 +144,121 @@ describe('what Introduce Variable refuses because the value would differ', () =>
   })
 })
 
+describe('Introduce Variable beside code that shares an object with the expression', () => {
+  const MEMBERS = `
+    static class Box { int v = 7; int get() { return v; } int inc() { return ++v; } }
+    static class Node { int v = 3; Node next; }
+    static int flood(int[][] grid, int i) { if (i == grid.length) return 0; grid[i][0] += 4; return 1 + flood(grid, i + 1); }
+    static int bump(int[] a) { return a[0] += 5; }
+    static int bumpFirst(int[][] grid) { int[] row = grid[0]; return bump(row); }
+    static int drain(Queue<Integer> queue) { int sum = 0; while (!queue.isEmpty()) sum += queue.poll(); return sum; }
+    static int best(int[] nums, int[] memo, int i) {
+        if (i >= nums.length) return 0;
+        if (memo[i] == 0) memo[i] = Math.max(best(nums, memo, i + 1), best(nums, memo, i + 2) + nums[i]);
+        return memo[i];
+    }
+    static boolean has(Node node) { return node != null; }
+    static int fillAll(int[]... rows) { for (int[] row : rows) row[0] = 9; return rows.length; }
+    static int fillRest(int count, int[]... rest) { return count + fillAll(rest); }
+    static int fillBoth(int[] left, int[] right) { return fillAll(new int[1], left, right); }
+    static int top(int... values) { Arrays.sort(values); return values[values.length - 1]; }
+    static class Filler { int n; Filler(int[]... rows) { n = fillAll(rows); } int fill(int[]... rows) { return 0; } }
+    static class RealFiller extends Filler { int fill(int[]... rows) { return fillAll(rows); } }
+`
+  const changes = (call: string): string => `'${call}' changes the value of the expression before it is evaluated.`
+  const reads = (text: string): string => `The statement reads '${text}' before the expression changes it.`
+
+  const REFUSED: [body: string, reason: string][] = [
+    ['int[][] grid = {{1}, {2}};\nreturn flood(grid, 0) + 10 * «grid[1][0]»;', changes('flood(grid, 0)')],
+    ['int[] a = {1, 2};\nreturn bump(a) + «a[0]»;', changes('bump(a)')],
+    ['int[][] grid = {{1}, {2}};\nint[] row = grid[0];\nreturn bump(row) + «grid[0][0]»;', changes('bump(row)')],
+    ['int[][] grid = {{1}, {2}};\nreturn bumpFirst(grid) + «grid[0][0]»;', changes('bumpFirst(grid)')],
+    ['int[] a = {1, 2}, b = a;\nreturn (b[0] = 5) + «a[0]»;', changes('b[0] = 5')],
+    ['Queue<Integer> queue = new ArrayDeque<>(List.of(1, 2));\nreturn drain(queue) + «queue.size()»;', changes('drain(queue)')],
+    ['Deque<Integer> stack = new ArrayDeque<>(List.of(1, 2));\nreturn stack.peek() * 10 + «stack.pop()»;', reads('stack.peek()')],
+    ['List<Integer> list = new ArrayList<>(List.of(4, 5, 6));\nreturn list.size() * «list.remove(0)»;', reads('list.size()')],
+    ['Map<Integer, Integer> map = new HashMap<>(Map.of(1, 1));\nreturn map.get(1) * 10 + «map.merge(1, 5, Integer::sum)»;', reads('map.get(1)')],
+    ['StringBuilder text = new StringBuilder("ab");\nreturn text + "-" + «text.reverse().toString()»;', reads('text')],
+    ['int[] a = {1, 2};\nreturn a[0] + «bump(a)»;', reads('a[0]')],
+    ['int[] a = {1, 2};\na[0] += «bump(a)»;\nreturn a[0];', reads('a[0]')],
+    ['int sum = 0;\nfor (int[] row : new int[][]{{1}, {2}}) sum += row[0] + «bump(row)»;\nreturn sum;', reads('row[0]')],
+    ['Box box = new Box();\nreturn box.get() + «box.inc()»;', reads('box.get()')],
+    // The last parameter can stand for any number of arguments.
+    ['int[] a = {1}, b = {2}, c = {3};\nreturn fillAll(a, b, c) + «c[0]»;', changes('fillAll(a, b, c)')],
+    ['int[][] grid = {{1}, {2}};\nreturn fillAll(grid) + «grid[1][0]»;', changes('fillAll(grid)')],
+    ['int[] a = {1}, b = {2};\nreturn fillRest(1, a, b) + «b[0]»;', changes('fillRest(1, a, b)')],
+    ['int[] a = {1}, b = {2};\nreturn fillBoth(a, b) + «b[0]»;', changes('fillBoth(a, b)')],
+    ['int[] a = {1}, b = {2};\nreturn new Filler(a, b).n + «b[0]»;', changes('new Filler(a, b)')],
+    ['int[] a = {1}, b = {2};\nFiller filler = new RealFiller();\nreturn filler.fill(a, b) + «b[0]»;', changes('filler.fill(a, b)')],
+    ['int[] a = {1}, b = {2};\nreturn b[0] + «fillAll(a, b)»;', reads('b[0]')],
+  ]
+  const ALLOWED: [body: string, result: string, scope?: 'all'][] = [
+    ['int[] a = {1, 2};\na[0] = «bump(a)»;\nreturn a[0];', 'int[] a = {1, 2};\nint bump = bump(a);\na[0] = bump;\nreturn a[0];'],
+    ['int[] nums = {4, 1, 5}, memo = new int[3];\nreturn best(nums, memo, 1) + «nums[0]»;',
+      'int[] nums = {4, 1, 5}, memo = new int[3];\nint num = nums[0];\nreturn best(nums, memo, 1) + num;'],
+    ['int[] nums = {4, 1, 5}, memo = new int[3];\nreturn nums[0] + «best(nums, memo, 1)»;',
+      'int[] nums = {4, 1, 5}, memo = new int[3];\nint best = best(nums, memo, 1);\nreturn nums[0] + best;'],
+    ['List<Integer> in = new ArrayList<>(List.of(4, 5)), out = new ArrayList<>();\nreturn out.size() + «in.remove(0)»;',
+      'List<Integer> in = new ArrayList<>(List.of(4, 5)), out = new ArrayList<>();\nInteger i = in.remove(0);\nreturn out.size() + i;'],
+    ['int[] a = {1, 2};\nif (bump(a) > 0 && «bump(a)» > 9) return a[0];\nreturn 0;',
+      'int[] a = {1, 2};\nif (bump(a) > 0) {\n    int bump = bump(a);\n    if (bump > 9) return a[0];\n}\nreturn 0;'],
+    ['int[] a = {1}, b = {2}, c = {3};\nreturn fillAll(a, b) + «c[0]»;', 'int[] a = {1}, b = {2}, c = {3};\nint i = c[0];\nreturn fillAll(a, b) + i;'],
+    // Only the numbers are passed, in an array of their own.
+    ['for (int[] nums : new int[][]{{3, 1}}) return top(5, nums[0]) + «nums[0]»;\nreturn 0;',
+      'for (int[] nums : new int[][]{{3, 1}}) {\n    int num = nums[0];\n    return top(5, nums[0]) + num;\n}\nreturn 0;'],
+    // The other use is behind a check of its own.
+    ...['node != null', 'has(node)', 'Objects.nonNull(node)'].map((check): [string, string, 'all'] => [
+      `Node node = null;\nint sum = 0;\nif (${check}) sum += «node.v»;\nif (${check}) sum += node.v;\nreturn sum;`,
+      `Node node = null;\nint sum = 0;\nif (${check}) {\n    int v = node.v;\n    sum += v;\n}\nif (${check}) sum += node.v;\nreturn sum;`, 'all']),
+  ]
+
+  /** A program that prints what each of the bodies returns or throws. */
+  function program(bodies: readonly string[]): string {
+    return `import java.util.*;\nimport java.util.function.*;\n\nclass S {${MEMBERS}${bodies.map((body, index) => `    static Object f${index}() {\n${body}\n    }\n`).join('')}
+    static void print(Supplier<Object> call) {
+        try { System.out.println(call.get()); } catch (RuntimeException error) { System.out.println(error.getClass()); }
+    }
+    public static void main(String[] args) {
+${bodies.map((_, index) => `        print(S::f${index});`).join('\n')}
+    }
+}
+`
+  }
+
+  /** The body with a variable for the marked expression, or the reason it is refused. */
+  function introduceIn(body: string, scope: 'one' | 'all' = 'one'): string {
+    const marked = program([body])
+    const [from, to] = [marked.indexOf('«'), marked.indexOf('»') - 1]
+    const source = marked.replace(/[«»]/g, '')
+    const types = createJavaTypeModel(source)
+    const plan = planJavaVariableIntroduction(types, from, to, scope === 'all' ? findJavaExpressionOccurrences(types, from, to) : [])
+    if ('reason' in plan) return plan.reason
+    const result = [...plan.changes].reverse().reduce((text, change) => text.slice(0, change.from) + change.insert + text.slice(change.to), source)
+    const [head, tail] = marked.split(body)
+    return result.slice(head.length, -tail.length)
+  }
+
+  it.each(REFUSED)('refuses %s', (body, reason) => {
+    expect(introduceIn(body)).toBe(reason)
+  })
+
+  it.each(ALLOWED)('keeps the values of %s', (body, result, scope) => {
+    expect(introduceIn(body, scope)).toBe(result)
+  })
+
+  it('never changes what the code returns', (context) => {
+    const bodies = [...REFUSED, ...ALLOWED].map(([body]) => body.replace(/[«»]/g, ''))
+    const introduced = [...REFUSED, ...ALLOWED].map(([body, , scope], index) => {
+      const result = introduceIn(body, scope as 'all' | undefined)
+      return result.includes('\n') ? result : bodies[index]
+    })
+    const expected = compileAndRun(program(bodies))
+    if (expected === null) context.skip()
+    expect(expected!.trim().split('\n')).toHaveLength(bodies.length)
+    expect(compileAndRun(program(introduced))).toBe(expected)
+  }, 60_000)
+})
+
 describe('Introduce Variable beside a statement that is still being written', () => {
   it.each([
     'int x =', 'n +=', 'int x = n +', 'String t = "ab', 'if (n > ', 'helper(1, ', 'list.add(', 'int[] a = {1, ', 'int x = n > 1 ? ', 'for (int j = 0; ', 'helper(1)',
@@ -156,6 +275,15 @@ describe('Introduce Variable beside a statement that is still being written', ()
     ['reads the type of a variable it declares', 'String t = "ab\nuse(«t.length()»);', 'String t = "ab\nint length = t.length();\nuse(length);'],
   ])('%s', (_, before, after) => {
     expect(introduce(before, 'all')).toBe(after)
+  })
+
+  it.each([
+    ['new int[n]', 'int[] ints = new int[n]'],
+    ['new int[n][n]', 'int[][] ints = new int[n][n]'],
+    ['new Integer[n]', 'Integer[] integers = new Integer[n]'],
+  ])('takes %s at the end of a line without a semicolon', (expression, declaration) => {
+    expect(introduce(`«${expression}»`)).toBe(`${declaration};`)
+    expect(introduce(`Object o = «${expression}»\nuse(1);`)).toBe(`${declaration};\nObject o = ${declaration.split(' ')[1]}\nuse(1);`)
   })
 
   it.each([
@@ -277,6 +405,10 @@ describe('the name and type of the new variable', () => {
     expect(introduce(before)).toBe(after)
   })
 
+  it('keeps the type of a constant that is added before the sum is narrowed', () => {
+    expect(introduce('byte b = 10;\nb += «300»;')).toBe('byte b = 10;\nint i = 300;\nb += i;')
+  })
+
   it('writes a type that has no automatic import with its package', () => {
     expect(introduce('use(«java.time.Instant.now()»);')).toContain('java.time.Instant ')
   })
@@ -285,3 +417,17 @@ describe('the name and type of the new variable', () => {
     expect(introduce('use(«n + 1»);\nint i = 0;')).toBe('int i2 = n + 1;\nuse(i2);\nint i = 0;')
   })
 })
+
+function compileAndRun(source: string): string | null {
+  const directory = mkdtempSync(join(tmpdir(), 'leetcoder-introduce-variable-'))
+  try {
+    const file = join(directory, 'S.java')
+    writeFileSync(file, source)
+    try { execFileSync('javac', ['-d', directory, file], { stdio: 'pipe' }) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+    return execFileSync('java', ['-cp', directory, 'S'], { encoding: 'utf8' })
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+}

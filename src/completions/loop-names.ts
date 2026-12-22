@@ -1,6 +1,6 @@
 import { JAVA_KEYWORDS } from './model'
 
-const IRREGULAR_SINGULARS: Readonly<Record<string, string>> = {
+const IRREGULAR_SINGULARS = new Map(Object.entries({
   aliases: 'alias',
   axes: 'axis',
   biases: 'bias',
@@ -28,13 +28,13 @@ const IRREGULAR_SINGULARS: Readonly<Record<string, string>> = {
   vertices: 'vertex',
   wolves: 'wolf',
   women: 'woman',
-}
+}))
 
 /** Words and usual abbreviations that end in `s` in the singular. */
 const NOT_PLURAL = new Set(['alias', 'ans', 'atlas', 'bias', 'canvas', 'gas', 'has', 'pos', 'res', 'series', 'was'])
 
 function singularWord(word: string): string | null {
-  const irregular = IRREGULAR_SINGULARS[word]
+  const irregular = IRREGULAR_SINGULARS.get(word)
   if (irregular) return irregular
   if (word.length < 2 || !/[^siu]s$/.test(word) || NOT_PLURAL.has(word)) return null
   // Not `ties`, whose singular keeps its `ie`.
@@ -71,7 +71,7 @@ function contentName(expression: string): string {
   return property ? decapitalized(property[1]) : name
 }
 
-const VALUE_NAMES: Record<string, string> = {
+const VALUE_NAMES = new Map(Object.entries({
   boolean: 'b',
   byte: 'b',
   char: 'c',
@@ -88,7 +88,7 @@ const VALUE_NAMES: Record<string, string> = {
   Integer: 'i',
   Long: 'l',
   Short: 's',
-}
+}))
 
 /** A short name for a value known only by its type: `int` and `Integer` → `i`, `int[]` → `ints`, `List<Integer>` → `list`. */
 export function javaTypeBasedName(type: string): string {
@@ -96,7 +96,7 @@ export function javaTypeBasedName(type: string): string {
   const isArray = normalized.endsWith('[]')
   const simple = normalized.replace(/<.*>/gs, '').replace(/\[\]/g, '').split('.').at(-1)!.trim()
   if (simple === 'String') return isArray ? 'strings' : 's'
-  const base = isArray ? simple : VALUE_NAMES[simple] ?? simple
+  const base = isArray ? simple : VALUE_NAMES.get(simple) ?? simple
   const name = base ? `${base[0]!.toLowerCase()}${base.slice(1)}` : 'value'
   return isArray ? `${name}s` : name
 }

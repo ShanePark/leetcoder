@@ -1,4 +1,4 @@
-import { javaTypeBasedName } from '../completions/loop-names'
+import { javaTypeBasedName, singularName } from '../completions/loop-names'
 import type { JavaType } from '../java-types'
 import type { JavaSyntaxNode } from './types'
 import { children, descendants, expressionChildren, isClassLiteral, methodInvocationName } from './syntax'
@@ -32,16 +32,6 @@ function decapitalized(name: string): string {
   return name.slice(0, capitals).toLowerCase() + name.slice(capitals)
 }
 
-/** `nums` holds a `num`; null when the name is not a plural. */
-function singular(name: string): string | null {
-  if (/children$/i.test(name)) return name.slice(0, -3)
-  if (/indices$/i.test(name)) return `${name.slice(0, -4)}ex`
-  if (/[a-z]{2}ies$/.test(name)) return `${name.slice(0, -3)}y`
-  if (/(?:ch|sh|x|ss)es$/.test(name)) return name.slice(0, -2)
-  // Not `ans`, `status`, or `class`.
-  return name.length > 3 && /[a-z][^sui\W\d]s$/.test(name) ? name.slice(0, -1) : null
-}
-
 function typeName(code: JavaCode, type: JavaType | null): string {
   if (!type || type.kind === 'null' || type.kind === 'void') return 'value'
   return javaTypeBasedName(code.types.format(type))
@@ -57,7 +47,8 @@ function nodeName(code: JavaCode, node: JavaSyntaxNode, type: JavaType | null): 
   const text = (part: JavaSyntaxNode): string => textOf(code, part)
   const elementOf = (container: JavaSyntaxNode | null): string | null => {
     const last = container?.name === 'FieldAccess' ? container.lastChild : container
-    return last?.name === 'Identifier' ? singular(text(last)) : null
+    const name = last?.name === 'Identifier' ? singularName(text(last)) : null
+    return name && !JAVA_KEYWORDS.has(name) ? name : null
   }
   switch (node.name) {
     case 'ParenthesizedExpression':

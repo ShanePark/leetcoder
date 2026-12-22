@@ -88,6 +88,44 @@ describe('Inline keeps when and how often an action runs', () => {
     expect(inline(statements)).toEqual([`refused: ${reason}`])
   })
 
+  it('takes no comparison that a library call may run for a recursive call', () => {
+    const source = `${IMPORTS}
+class S {
+  static class Food implements Comparable<Food> {
+    String name; Food next;
+    public int compareTo(Food other) { return next == null ? name.compareTo(other.name) : next.compareTo(other.next); }
+  }
+  boolean f(Map<String, PriorityQueue<Food>> map, String name) {
+    PriorityQueue<Food> v = map.get(name);
+    return v != null && v.isEmpty();
+  }
+  int g(Food food, Food other) { int w = food.compareTo(other); return w * w; }
+}`
+    const plan = (name: string) => planJavaFieldInlining(source, source.indexOf(`${name} =`))
+    expect(plan('v')).toMatchObject({ usageCount: 2 })
+    expect(plan('w')).toEqual({ reason: 'Inlining would repeat the recursive call food.compareTo(other).' })
+  })
+
+  it.each<[string, string, string]>([
+    ['the current thread', 'Thread.currentThread()', 'log(k);'],
+    ['the number of a thread', 'Thread.currentThread().getId()', 'log(k);'],
+    ['the number of a thread in newer Java', 'Thread.currentThread().threadId()', 'log(k);'],
+    ['the runtime', 'Runtime.getRuntime()', 'log(k);'],
+    ['the number of processors', 'Runtime.getRuntime().availableProcessors()', 'log(k);'],
+  ])('moves %s past another call', (_name, value, between) => {
+    expect(inline([`var v = ${value};`, between, 'return v;'])).toEqual([between, `return ${value};`])
+  })
+
+  it.each<[string, string]>([
+    ['the name of a thread', 'Thread.currentThread().getName()'],
+    ['the free memory', 'Runtime.getRuntime().freeMemory()'],
+    ['the total memory', 'Runtime.getRuntime().totalMemory()'],
+    ['the largest memory', 'Runtime.getRuntime().maxMemory()'],
+  ])('keeps %s where it is read, like the time', (_name, value) => {
+    expect(inline([`var v = ${value};`, 'log(k);', 'return v;']))
+      .toEqual([`refused: What ${value} reads may change on line 4, before v is used on line 5.`])
+  })
+
   it('refuses code it cannot read between the declaration and the use', () => {
     expect(inline(['int v = a[0];', 'switch (k) { case 1 -> a[0] = 2; default -> { } }', 'return v;']))
       .toEqual(['refused: Fix the syntax error on line 4 first; it hides what runs before v is used.'])
