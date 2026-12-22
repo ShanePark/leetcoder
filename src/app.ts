@@ -553,13 +553,15 @@ export class LeetcoderApp {
       onWorkspaceShortcut: (id) => {
         this.runWorkspaceShortcut(id)
       },
-      onRefactorError: (message) => this.setMessage(message, 'error'),
+      // Hints and refusals only: nothing has failed or needs attention later.
+      onRefactorError: (message) => this.setMessage(message, 'info'),
       onRenameFile: () => {
         const file = this.selectedFile()
         if (file) {
           this.fileDialogs.openRenameFileDialog(file, document.activeElement as HTMLElement | null)
         }
       },
+      onRenameEnd: () => this.documentController?.scheduleAutosave(),
       onContextMenu: (request) => this.editorMenu.open(request),
       requestJavaTypeMembers: typeof this.backend.inspectJavaTypeMembers === 'function'
         ? (typeNames) => this.javaTypeMembersController.inspect(typeNames)
@@ -623,6 +625,11 @@ export class LeetcoderApp {
       refreshFiles: () => this.repository.refreshFiles(),
       repositoryGeneration: () => this.repository.generation,
       getGitFiles: () => this.state.git.files,
+      keepCursor: () => {
+        const { doc, selection } = this.editor.view.state
+        const line = doc.lineAt(selection.main.head)
+        return () => this.editor.revealLine(line.number, selection.main.head - line.from + 1)
+      },
       setAppBusy: (busy) => {
         this.state.busy = busy
       },

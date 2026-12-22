@@ -11,6 +11,7 @@ export {
   finishJavaRename,
   isJavaRenameActive,
   javaRenameExtension,
+  leaveJavaRename,
   startLinkedName,
 } from './rename-session'
 
@@ -74,6 +75,10 @@ export function planJavaRename(state: EditorState, position: number): JavaRename
   if (!symbol.declaration) return { reason: `'${name}' is declared outside this file.` }
 
   const places = symbols.places(name)
+  const hidden = places.find((place) => symbols.isStatementBody(place.range))
+  if (hidden) {
+    return { reason: `The statement before '${name}' in line ${lineNumber(state, hidden.range.from)} is not finished.` }
+  }
   const family = symbols.family(symbol, places)
   const overridden = overriddenLibraryType(symbols, state, family)
   if (overridden) return { reason: `'${name}' overrides a method of ${overridden} outside this file.` }

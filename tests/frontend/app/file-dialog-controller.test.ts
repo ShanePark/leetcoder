@@ -115,6 +115,24 @@ describe('file dialog orchestration', () => {
     expect(dom.root.querySelector('#rename-file-dialog').hidden).toBe(true)
   })
 
+  it.each([
+    ['1bad', "'1bad' is not a valid Java name."],
+    ['bad name', "'bad name' is not a valid Java name."],
+    ['Bad-name.java', "'Bad-name' is not a valid Java name."],
+    ['class', "'class' is a Java keyword."],
+    ['record.java', "A type cannot be named 'record'."],
+  ])('keeps the rename dialog open for %j, which names no class', async (name, message) => {
+    h.controller.openRenameFileDialog(file, null)
+    const input = dom.root.querySelector('#rename-file-input')
+    input.value = name
+    dom.root.querySelector('#rename-file-form').dispatch('submit', { preventDefault: vi.fn() })
+    await Promise.resolve()
+    expect(h.setMessage).toHaveBeenLastCalledWith(message, 'error')
+    expect(h.operations.renameFile).not.toHaveBeenCalled()
+    expect(dom.root.querySelector('#rename-file-dialog').hidden).toBe(false)
+    expect(dom.document.activeElement).toBe(input)
+  })
+
   it('renames a file opened from the editor and returns focus there', async () => {
     const origin = dom.document.createElement('div')
     h.controller.openRenameFileDialog(file, origin as unknown as HTMLElement)

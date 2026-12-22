@@ -65,6 +65,7 @@ describe('names that change the program', () => {
     ['a field of the same class', 'class A { int |a;\nint b; }', 'b', "'b' is already declared in line 2."],
     ['a method with the same parameters', 'class A { void |run(int n) {}\nvoid go(int m) {} }', 'go', "'go' is already declared in line 2."],
     ['a class beside it', 'class A { static class |B {}\nstatic class C {} }', 'C', "'C' is already declared in line 2."],
+    ['a word that names no type', 'class A { static class |B {} }', 'var', "A type cannot be named 'var'."],
     ['the class around it', 'class A {\nstatic class |B {} }', 'A', "'A' is already declared in line 1."],
     [
       'an overload that another call selects', 'class A { static int go(long n) { return 1; } static int |run(int n) { return 2; }\nint f() { return go(1); } }',

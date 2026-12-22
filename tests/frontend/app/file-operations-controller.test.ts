@@ -82,6 +82,8 @@ interface Harness {
   refreshFiles: ReturnType<typeof vi.fn>
   createProblem: ReturnType<typeof vi.fn>
   setGitFiles: (files: readonly GitChangedFile[]) => void
+  /** What happened to the document of the editor, in order. */
+  documentSteps: string[]
   messages: Array<{ message: string; tone: string }>
 }
 
@@ -99,7 +101,10 @@ function harness(overrides: Partial<FileOperationsState> = {}): Harness {
     ...overrides,
   }
   const flushPendingSave = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
-  const openFile = vi.fn<(entry: ProblemFileEntry) => Promise<void>>().mockResolvedValue(undefined)
+  const documentSteps: string[] = []
+  const openFile = vi.fn<(entry: ProblemFileEntry) => Promise<void>>(async (entry) => {
+    documentSteps.push(`open ${entry.name}`)
+  })
   const applySavedSource = vi.fn<(source: string) => void>((source) => {
     state.selectedSource = source
   })
@@ -183,6 +188,10 @@ function harness(overrides: Partial<FileOperationsState> = {}): Harness {
     refreshFiles,
     repositoryGeneration: () => 1,
     getGitFiles: () => gitFiles,
+    keepCursor: () => {
+      documentSteps.push('keep cursor')
+      return () => documentSteps.push('restore cursor')
+    },
     setAppBusy: (busy) => {
       state.busy = busy
     },
@@ -198,6 +207,7 @@ function harness(overrides: Partial<FileOperationsState> = {}): Harness {
     git,
     refreshFiles,
     createProblem,
+    documentSteps,
     setGitFiles: (files) => {
       gitFiles = files
     },
@@ -307,6 +317,7 @@ describe('FileOperationsController', () => {
     expect(h.backend.renameProblemFile).toHaveBeenCalledWith(repoPath, original.path, renamed.name)
     expect(tab.path).toBe(renamed.path)
     expect(h.document.openFile).toHaveBeenCalledWith(renamed)
+    expect(h.documentSteps).toEqual(['keep cursor', `open ${renamed.name}`, 'restore cursor'])
     expect(h.messages.at(-1)?.message).toBe(`Renamed ${original.name} to ${renamed.name}.`)
   })
 

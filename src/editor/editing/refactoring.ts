@@ -208,6 +208,7 @@ export function inlineJavaField(view: EditorView, onError?: (message: string) =>
     changes,
     selection: EditorSelection.cursor(method && 'position' in method ? method.position : position),
     scrollIntoView: true,
+    annotations: isolateHistory.of('full'),
     userEvent: 'input.inlineField',
   })
   return true

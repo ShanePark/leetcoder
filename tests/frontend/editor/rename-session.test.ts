@@ -15,6 +15,7 @@ import {
   finishJavaRename,
   isJavaRenameActive,
   javaRenameExtension,
+  leaveJavaRename,
   renameJavaSymbol,
   startLinkedName,
 } from '../../../src/editor/rename'
@@ -235,6 +236,18 @@ describe('accepting the name', () => {
     expect(harness.text()).toBe(SOURCE)
   })
 
+  it.each(['record', 'var'])('never gives a class the name `%s`', (name) => {
+    const source = 'class A {\n    static class Node {}\n    Node head;\n}'
+    const harness = editor(source, source.indexOf('Node'))
+    renameJavaSymbol(harness.view, (message) => harness.errors.push(message))
+    harness.type(name)
+    harness.press('Enter')
+    harness.press('Enter')
+    expect(harness.errors).toEqual(Array(2).fill(`A type cannot be named '${name}'.`))
+    leaveJavaRename(harness.view)
+    expect(harness.text()).toBe(source)
+  })
+
   it.each(['record', 'var', '_a', '$1'])('accepts `%s`', (name) => {
     const harness = renaming()
     harness.type(name)
@@ -280,6 +293,26 @@ describe('a name that is in use', () => {
     expect(harness.text()).toBe(qualified)
     undo(harness.view)
     expect(harness.text()).toBe(FIELDS)
+  })
+
+  it.each([
+    ['deletes', ''],
+    ['moves', 'int copy = x * y;'],
+  ])('drops an edit that %s a field it qualifies', (_what, insert) => {
+    const harness = typing('y')
+    const from = harness.text().indexOf('return')
+    harness.view.dispatch({ changes: { from, to: harness.text().indexOf(';', from) + 1, insert } })
+    expect(harness.text()).toBe(qualified)
+    expect(isJavaRenameActive(harness.view.state)).toBe(false)
+    undo(harness.view)
+    expect(harness.text()).toBe(FIELDS)
+  })
+
+  it('makes an edit that ends where a field gets its qualifier', () => {
+    const harness = typing('y')
+    const field = harness.text().indexOf('* y') + 2
+    harness.view.dispatch({ changes: { from: field - 1, to: field, insert: '  ' } })
+    expect(harness.text()).toBe(qualified.replace('* this.y', '*  this.y'))
   })
 
   it('says what is wrong and renames when asked again', () => {
@@ -342,6 +375,28 @@ describe('leaving the name', () => {
     expect(harness.text()).toBe(SOURCE)
     expect(harness.cursor()).toEqual([[SOURCE.length, SOURCE.length]])
     expect(harness.errors).toEqual(["'1' is not a valid Java name. The old name was restored."])
+  })
+
+  it('takes a good name when it is asked to end, and keeps the cursor', () => {
+    const harness = renaming()
+    harness.type('total')
+    const cursor = harness.cursor()
+    leaveJavaRename(harness.view)
+    expect(harness.text()).toBe(named('total'))
+    expect(harness.cursor()).toEqual(cursor)
+    expect(isJavaRenameActive(harness.view.state)).toBe(false)
+    undo(harness.view)
+    expect(harness.text()).toBe(SOURCE)
+  })
+
+  it('restores the old name when it is asked to end without a good one', () => {
+    const harness = renaming()
+    harness.view.dispatch(harness.view.state.replaceSelection(''), { userEvent: 'delete.selection' })
+    leaveJavaRename(harness.view)
+    expect(harness.text()).toBe(SOURCE)
+    expect(harness.errors).toEqual(['Enter a name. The old name was restored.'])
+    leaveJavaRename(harness.view)
+    expect(harness.errors).toHaveLength(1)
   })
 
   it('makes an edit elsewhere after the rename, as its own step', () => {

@@ -3,6 +3,7 @@ import {
   ChangeSet,
   EditorSelection,
   EditorState,
+  MapMode,
   Prec,
   StateEffect,
   StateField,
@@ -11,9 +12,9 @@ import {
 } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { documentLoad } from './document-load'
-import { JAVA_KEYWORDS } from '../java-refactor/names'
 import type { JavaNameRange } from './java-symbols'
 import { checkJavaRename } from './rename-conflicts'
+import { JAVA_NAME_TEXT, javaNameProblem } from './rename-names'
 
 /**
  * A name being typed in place. The cursor stays in one occurrence and every
@@ -48,22 +49,6 @@ interface JavaRenameSession {
 const setSession = StateEffect.define<JavaRenameSession | null>()
 const editAfterSession = StateEffect.define<Transaction>()
 
-const NAME_START = '\\p{L}\\p{Nl}\\p{Sc}\\p{Pc}'
-const NAME_PART = `${NAME_START}\\p{Nd}\\p{Mn}\\p{Mc}`
-const JAVA_NAME = new RegExp(`^[${NAME_START}][${NAME_PART}]*$`, 'u')
-const JAVA_NAME_TEXT = new RegExp(`^[${NAME_PART}]+$`, 'u')
-/** Words the grammar gives a meaning in some places but still allows as names. */
-const CONTEXTUAL_WORDS = new Set(['record', 'var', 'yield'])
-
-/** Why `name` cannot name anything in Java, or null when it can. */
-function nameProblem(name: string): string | null {
-  if (!name) return 'Enter a name.'
-  if (name === '_' || name === 'goto' || (JAVA_KEYWORDS.has(name) && !CONTEXTUAL_WORDS.has(name))) {
-    return `'${name}' is a Java keyword.`
-  }
-  return JAVA_NAME.test(name) ? null : `'${name}' is not a valid Java name.`
-}
-
 const renameSession = StateField.define<JavaRenameSession | null>({
   create: () => null,
   update(session, tr) {
@@ -93,9 +78,9 @@ function activeSession(state: EditorState): JavaRenameSession | null {
   return session && !session.ended ? session : null
 }
 
-/** Whether a name is being typed in place. */
+/** Whether a name is being typed in place, up to the update that accepts or restores it. */
 export function isJavaRenameActive(state: EditorState): boolean {
-  return activeSession(state) !== null
+  return Boolean(state.field(renameSession, false))
 }
 
 /** Every occurrence of the name being typed in place, or null without a session. */
@@ -153,10 +138,11 @@ function checkSession(state: EditorState, session: JavaRenameSession): {
 } {
   const { from, to } = session.ranges[session.main]
   const name = state.sliceDoc(from, to)
-  const problem = nameProblem(name)
+  const problem = javaNameProblem(name)
   if (problem) return { problem, canInsist: false, qualifiers: [] }
   const check = checkJavaRename(session.before, state, session.changes, session.name, name)
-  return { ...check, problem: session.warned === name ? null : check.problem, canInsist: true }
+  const canInsist = !check.isInvalidName
+  return { ...check, problem: canInsist && session.warned === name ? null : check.problem, canInsist }
 }
 
 /**
@@ -205,6 +191,16 @@ function endSession(
   return left
 }
 
+/** Whether `edit` can follow `left`, which either restored the names at `restored` or qualified fields. */
+function fitsAfter(edit: ChangeSet, left: ChangeSet, restored: readonly JavaNameRange[] | null): boolean {
+  if (restored) return !restored.some(({ from, to }) => edit.touchesRange(from, to))
+  let isFieldKept = true
+  left.iterChangedRanges((position) => {
+    if (edit.mapPos(position, 1, MapMode.TrackAfter) === null) isFieldKept = false
+  })
+  return isFieldKept
+}
+
 /** End a session the user moved away from: take the name if it is a good one, or restore the old one. */
 function leaveSession(view: EditorView, session: JavaRenameSession): void {
   const { state } = view
@@ -215,7 +211,7 @@ function leaveSession(view: EditorView, session: JavaRenameSession): void {
   if (!edit) return
   if (left.empty) {
     view.dispatch(view.state.update(edit))
-  } else if (!problem || !session.ranges.some((range) => edit.changes.touchesRange(range.from, range.to))) {
+  } else if (fitsAfter(edit.changes, left, problem ? session.ranges : null)) {
     view.dispatch({
       changes: edit.changes.map(left),
       effects: StateEffect.mapEffects(edit.effects, left),
@@ -242,6 +238,12 @@ export function finishJavaRename(view: EditorView): boolean {
     endSession(view, qualifiers, EditorSelection.single(session.end ?? state.selection.main.head))
   }
   return true
+}
+
+/** End a running rename as moving the cursor away does. */
+export function leaveJavaRename(view: EditorView): void {
+  const session = activeSession(view.state)
+  if (session) leaveSession(view, session)
 }
 
 /** Put the name from before the session back. */
@@ -321,9 +323,8 @@ export const javaRenameExtension = [
   ])),
   EditorView.domEventHandlers({
     blur: (_event, view) => {
-      const session = activeSession(view.state)
       // The editor stays the active element when only the window loses focus.
-      if (session && view.root.activeElement !== view.contentDOM) leaveSession(view, session)
+      if (view.root.activeElement !== view.contentDOM) leaveJavaRename(view)
       return false
     },
   }),

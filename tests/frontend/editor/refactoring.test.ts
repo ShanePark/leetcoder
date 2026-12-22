@@ -684,6 +684,15 @@ describe('Inline method command', () => {
     expect(applyUndo(undone.state).handled).toBe(false)
   })
 
+  it('keeps what is typed next out of the undo step', () => {
+    const { view, state } = open(marked('    int f() {\n        int |k = 1;\n        return k;\n    }'))
+    expect(inlineJavaField(view)).toBe(true)
+    const inlined = show(state())
+    view.dispatch(state().update(state().replaceSelection('2'), { userEvent: 'input.type' }))
+    expect(show(state())).not.toBe(inlined)
+    expect(show(applyUndo(state()).state)).toBe(inlined)
+  })
+
   it('reports why a call cannot be replaced and changes nothing', () => {
     const text = marked('    int f() {\n        return up(1);\n    }\n\n    int |up(int k) {\n        return k > 3 ? k : up(k + 1);\n    }')
     const { view, state } = open(text)

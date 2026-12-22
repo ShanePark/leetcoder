@@ -173,6 +173,18 @@ export class JavaSymbols {
     return NOT_CODE.includes(this.tree.resolveInner(position, 1).name)
   }
 
+  /**
+   * Whether the name in `range` is declared as the body of a statement like
+   * `if (x)`. Java has no such declaration: the statement is still being typed
+   * and hides the name from the lines below.
+   */
+  isStatementBody(range: JavaNameRange): boolean {
+    const name = this.tree.resolveInner(range.from, 1)
+    if (name.name !== 'Definition') return false
+    const declaration = name.parent?.name === 'VariableDeclarator' ? name.parent.parent : name.parent
+    return Boolean(declaration?.name.endsWith('Declaration') && declaration.parent?.name.endsWith('Statement'))
+  }
+
   // --- all places ------------------------------------------------------------
 
   /** Every place with this name, in the order of the file. */

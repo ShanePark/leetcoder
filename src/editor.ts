@@ -150,6 +150,7 @@ import {
   canRenameJavaSymbol,
   isJavaRenameActive,
   javaRenameExtension,
+  leaveJavaRename,
   renameJavaSymbol,
 } from './editor/rename'
 import { fieldEnds, moveToFieldEnd } from './editor/field-ends'
@@ -256,6 +257,8 @@ export interface EditorCallbacks {
   onRefactorError?: (message: string) => void
   /** Rename symbol was used on the file's public type, whose name the file shares. */
   onRenameFile?: () => void
+  /** A name typed in place was accepted or restored, which need not change the text any more. */
+  onRenameEnd?: () => void
   /** Replaces the webview's own context menu over the code. */
   onContextMenu?: (request: EditorContextMenuRequest) => void
   /** Overridable so tests can drive clipboard shortcuts without a system clipboard. */
@@ -560,6 +563,7 @@ export class JavaEditor {
     const save = () => callbacks.onSave?.() !== false
     const run = () => callbacks.onRun?.() !== false
     const runTestAtCursor = (view: EditorView): boolean => {
+      leaveJavaRename(view)
       const methodName = findJavaTestMethodAt(view.state)
       // Returning true even when no callback is installed keeps the browser's
       // Ctrl+R refresh shortcut from escaping the editor.
@@ -921,6 +925,9 @@ export class JavaEditor {
           if (update.docChanged) {
             callbacks.onChange?.(update.state.doc.toString())
           }
+          if (isJavaRenameActive(update.startState) && !isJavaRenameActive(update.state)) {
+            callbacks.onRenameEnd?.()
+          }
           if (update.docChanged || update.selectionSet) {
             callbacks.onCursorChange?.()
           }
@@ -1014,6 +1021,16 @@ export class JavaEditor {
 
   getValue(): string {
     return this.view.state.doc.toString()
+  }
+
+  /** Whether a name is being typed in place, so that the text is not finished. */
+  isRenaming(): boolean {
+    return isJavaRenameActive(this.view.state)
+  }
+
+  /** End a running rename as moving the cursor away does. */
+  finishRename(): void {
+    leaveJavaRename(this.view)
   }
 
   /** Load a document. A waiting AI request's lock belongs to the one before. */

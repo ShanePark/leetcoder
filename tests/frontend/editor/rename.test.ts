@@ -473,6 +473,39 @@ class Other {
   })
 })
 
+describe('renaming below an unfinished statement', () => {
+  it.each(['if (x', 'if (x)', 'while (x', 'if (x) g(x); else'])('refuses a name whose declaration %j takes from the lines below', (head) => {
+    const source = `class A {
+    int total;
+    void f(int x) {
+        ${head}
+        int total = 1;
+        g(total);
+    }
+}`
+    const reason = "The statement before 'total' in line 5 is not finished."
+    for (const position of ['total;', 'total = ', 'total)'].map((use) => source.indexOf(use))) {
+      expect(planned(source, position)).toEqual({ reason })
+    }
+    expect(renamed(source, source.indexOf('int x') + 'int '.length)).toContain('int renamed')
+  })
+
+  it('renames the variables that the head of a loop or a resource declares', () => {
+    const source = `class A {
+    void f(int[] values) throws Exception {
+        for (int i = 0; i < 3; i++) g(i);
+        for (int i : values) g(i);
+        try (var i = open()) { g(i); }
+        if (values == null) { int i = 1; g(i); }
+        switch (values.length) { case 1: int i = 2; g(i); }
+    }
+}`
+    for (const use of source.matchAll(/g\(i\)/g)) {
+      expect(renamed(source, use.index + 2)).toContain('g(renamed)')
+    }
+  })
+})
+
 describe('rename availability', () => {
   const source = 'public class Solution { int solve(int value) { return value + Math.abs(1); } }'
 

@@ -2,10 +2,13 @@ import { ensureSyntaxTree } from '@codemirror/language'
 import type { ChangeSet, EditorState } from '@codemirror/state'
 import { erasure, sameType, type JavaMethod, type JavaTypeModel, type JavaVariable } from '../java-types'
 import { JavaSymbols, isSameSymbol, javaNameAt, type JavaNamedPlace, type JavaNameRange, type JavaSymbol } from './java-symbols'
+import { javaTypeNameProblem } from './rename-names'
 
 export interface JavaRenameCheck {
   /** Why the new name would break the program or change what it does, or null. */
   problem: string | null
+  /** Java does not allow the name at all, so the user cannot insist on it. */
+  isInvalidName?: boolean
   /** Qualifiers for fields that a variable hides now, as changes to the renamed document. */
   qualifiers: { from: number, insert: string }[]
 }
@@ -87,6 +90,10 @@ export function checkJavaRename(
   }))
   const declarations = places.filter(isDeclaration)
   const report = (problem: string): JavaRenameCheck => ({ problem, qualifiers: [] })
+  if (declarations.some(({ hadName, symbol }) => !hadName && symbol?.kind === 'type')) {
+    const problem = javaTypeNameProblem(newName)
+    if (problem) return { ...report(problem), isInvalidName: true }
+  }
 
   for (const ours of declarations.filter(({ hadName }) => !hadName)) {
     const other = declarations.find(({ hadName, symbol }) => hadName && excludeEachOther(old, ours.symbol!, symbol!))

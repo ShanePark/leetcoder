@@ -1,4 +1,5 @@
 import type { ProblemFileEntry } from '../backend'
+import { javaTypeNameProblem } from '../editor/rename-names'
 import type { AppState, GitChangedFile, GitContextMenuState } from './types'
 import type { FileOperationsController } from './file-operations-controller'
 import { joinFilePath, normalizeJavaFileName } from './file-helpers'
@@ -413,6 +414,13 @@ export class FileDialogController {
     }
     if (newName === file.name) {
       this.closeRenameDialog()
+      return
+    }
+    // The class in the file gets the same name.
+    const problem = javaTypeNameProblem(newName.replace(/\.java$/i, ''))
+    if (problem) {
+      this.options.setMessage(problem, 'error')
+      this.element<HTMLInputElement>('#rename-file-input').focus()
       return
     }
     const existingPaths = new Set(this.state.files.map((entry) => entry.path))
