@@ -19,7 +19,6 @@ import {
   copyLineDown,
   defaultKeymap,
   deleteLine,
-  history,
   historyKeymap,
   indentWithTab,
   isolateHistory,
@@ -155,6 +154,7 @@ import {
   javaDefinitionHoverRange,
   setDefinitionHover,
 } from './editor/definition-navigation'
+import { documentLoad, resettableHistory, resetUndoHistory } from './editor/document-load'
 import {
   applySelectedJavaIntention,
   applyJavaMethodCreation,
@@ -295,6 +295,13 @@ export interface JavaDocAltShortcutEvent {
   altKey: boolean
   metaKey: boolean
   ctrlKey: boolean
+}
+
+/** A click that goes to the definition. With Shift it changes the selection instead. */
+export function isDefinitionClick(
+  event: Pick<MouseEvent, 'metaKey' | 'altKey' | 'ctrlKey' | 'shiftKey'>,
+): boolean {
+  return (event.metaKey || event.altKey || event.ctrlKey) && !event.shiftKey
 }
 
 /** Match the macOS Option form without consuming unrelated modified keystrokes. */
@@ -657,7 +664,7 @@ export class JavaEditor {
     let hoveredDefinition = ''
 
     const updateDefinitionHover = (view: EditorView, event: MouseEvent): void => {
-      const modifierHeld = event.metaKey || event.altKey || event.ctrlKey
+      const modifierHeld = isDefinitionClick(event)
       const position = modifierHeld
         ? view.posAtCoords({ x: event.clientX, y: event.clientY })
         : null
@@ -807,7 +814,7 @@ export class JavaEditor {
             },
           },
         }),
-        history(),
+        resettableHistory,
         drawSelection(),
         highlightActiveLine(),
         highlightSpecialChars(),
@@ -820,6 +827,10 @@ export class JavaEditor {
         indentUnit.of('    '),
         EditorState.tabSize.of(4),
         EditorState.allowMultipleSelections.of(true),
+        // The platform default adds a cursor on Ctrl/Cmd+click, which is the
+        // go-to-definition click here and would leave the next key typing in
+        // two places.
+        EditorView.clickAddsSelectionRange.of((event) => event.altKey && event.shiftKey),
         indentOnInput(),
         javaIntentionsExtension,
         parameterInfo.extension,
@@ -926,7 +937,7 @@ export class JavaEditor {
         })),
         EditorView.domEventHandlers({
           click: (event, view) => {
-            if (event.button !== 0 || !(event.metaKey || event.altKey || event.ctrlKey)) {
+            if (event.button !== 0 || !isDefinitionClick(event)) {
               return false
             }
             const position = view.posAtCoords({ x: event.clientX, y: event.clientY })
@@ -996,42 +1007,40 @@ export class JavaEditor {
   setValue(source: string): void {
     const current = this.getValue()
     if (source === current) {
-      this.clearAiPending()
+      this.view.dispatch({ effects: clearAiPendingEffect, annotations: documentLoad.of(true) })
+      resetUndoHistory(this.view)
       return
     }
     this.view.dispatch({
       changes: { from: 0, to: current.length, insert: source },
       selection: { anchor: 0 },
       effects: clearAiPendingEffect,
-      // Loading a file is an external state replacement, not an edit the
-      // user should be able to undo back to the empty bootstrap document.
-      annotations: Transaction.addToHistory.of(false),
+      annotations: [Transaction.addToHistory.of(false), documentLoad.of(true)],
     })
+    resetUndoHistory(this.view)
     this.foldImports()
   }
 
   /**
    * Adopt a version of the same file that changed on disk.
    *
-   * Unlike `setValue` this keeps the cursor where it was, because the user did
-   * not navigate anywhere; another editor simply wrote the file they are
-   * already looking at.
+   * Unlike `setValue` this keeps the cursor, the scroll, and the undo history,
+   * because the user did not navigate anywhere; another editor simply wrote the
+   * file they are already looking at. Only the differing lines change, so all
+   * three stay with the code they belong to.
    */
-  reloadExternalValue(source: string): void {
+  reloadExternalValue(text: string): void {
     const current = this.getValue()
+    // A line change that carried only the `\r` of a line break would add a line.
+    const source = text.replace(/\r\n?/g, '\n')
     if (source === current) {
       return
     }
-    const selection = this.view.state.selection.main
     this.view.dispatch({
-      changes: { from: 0, to: current.length, insert: source },
-      selection: {
-        anchor: Math.min(selection.anchor, source.length),
-        head: Math.min(selection.head, source.length),
-      },
+      changes: lineDocumentChanges(current, source),
       // The lock was placed on the old text; the caller places it again.
       effects: clearAiPendingEffect,
-      annotations: Transaction.addToHistory.of(false),
+      annotations: [Transaction.addToHistory.of(false), documentLoad.of(true)],
     })
     this.foldImports()
   }
