@@ -14,6 +14,7 @@ import {
   showTooltip,
   type Tooltip,
 } from '@codemirror/view'
+import { ensureSyntaxTree } from '@codemirror/language'
 import { setEditorIssues, type EditorIssue } from './gutters'
 
 interface PositionedIssue {
@@ -53,6 +54,46 @@ function caretRangeLength(caret: string | null | undefined): number {
   return end - start
 }
 
+const WORD_CHARACTER = /[\p{L}\p{N}_$]/u
+const LITERAL_NODES = new Set([
+  'CharacterLiteral', 'FloatingPointLiteral', 'IntegerLiteral', 'StringLiteral', 'TextBlock',
+])
+/** Tokens javac points at to mean the expression they belong to. */
+const EXPRESSION_TOKENS = new Set([
+  '(', '[', 'ArithOp', 'AssignOp', 'BitOp', 'CompareOp', 'LogicOp', 'UpdateOp', 'instanceof', 'new',
+])
+
+/**
+ * The code a single compiler caret stands for. javac marks one character: the
+ * start of a name, the dot in front of a member, or the operator or bracket of
+ * an expression.
+ */
+function markedRange(state: EditorState, position: number, message: string): { from: number; to: number } {
+  const line = state.doc.lineAt(position)
+  const single = { from: position, to: Math.min(line.to, position + 1) }
+  // These point behind the last good token, not at the code they are about.
+  if (/\bexpected\b|^illegal start of|^reached end of file/.test(message)) return single
+  const text = state.sliceDoc(position, line.to)
+  const member = /^\.\s*(?=[\p{L}_$])/u.exec(text)?.[0].length ?? 0
+  const name = /^@?[\p{L}_$][\p{L}\p{N}_$]*/u.exec(text.slice(member))?.[0]
+  if (name && name !== 'new' && name !== 'instanceof') {
+    const startsName = position === line.from || !WORD_CHARACTER.test(state.sliceDoc(position - 1, position))
+    return member > 0 || startsName
+      ? { from: position + member, to: position + member + name.length }
+      : single
+  }
+  const token = ensureSyntaxTree(state, line.to, 50)?.resolveInner(position, 1)
+  if (!token) return single
+  const operator = token.from === position && EXPRESSION_TOKENS.has(token.name) ? token.parent : null
+  const node = token.from === position && LITERAL_NODES.has(token.name) ? token
+    : operator?.name === 'ArgumentList' || operator?.name === 'Dimension' ? operator.parent
+      // The grammar keeps no node for these two operators.
+      : operator ?? (/^(?:->|::)/.test(text) ? token : null)
+  if (!node || node.type.isError) return single
+  const indentation = /^\s*/.exec(line.text)![0].length
+  return { from: Math.max(node.from, line.from + indentation), to: Math.min(node.to, line.to) }
+}
+
 function columnFromCaret(caret: string | null | undefined): number | null {
   if (!caret) {
     return null
@@ -70,7 +111,11 @@ function resolveIssue(state: EditorState, issue: EditorIssue, id: number): Posit
   const rawColumn = issue.column ?? columnFromCaret(issue.caret)
   const column = validColumn(rawColumn, line.length)
   let from = column === null ? line.from : line.from + column - 1
-  let to = column === null ? line.to : Math.min(line.to, from + caretRangeLength(issue.caret))
+  const length = caretRangeLength(issue.caret)
+  let to = column === null ? line.to : Math.min(line.to, from + length)
+  if (column !== null && length === 1 && from < line.to) {
+    ({ from, to } = markedRange(state, from, issue.message?.trim() ?? ''))
+  }
   if (from === to && line.length > 0) {
     from -= 1
     to = line.to
@@ -126,6 +171,16 @@ function resolveIssues(state: EditorState, issues: readonly EditorIssue[]): read
   return resolved.sort((left, right) => left.from - right.from || left.to - right.to || left.id - right.id)
 }
 
+/** Whether an edit removed the line an issue is on together with its line break. */
+function lostItsLine(transaction: Transaction, entry: PositionedIssue): boolean {
+  const line = transaction.startState.doc.lineAt(entry.from)
+  let lost = false
+  transaction.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
+    if (from <= line.from && line.to <= to && to - from > line.length && inserted.length === 0) lost = true
+  })
+  return lost
+}
+
 function mapIssue(transaction: Transaction, entry: PositionedIssue): PositionedIssue {
   let from = transaction.changes.mapPos(entry.from, 1)
   let to = transaction.changes.mapPos(entry.to, -1)
@@ -157,7 +212,9 @@ export const diagnosticViewState = StateField.define<DiagnosticViewState>({
 
     if (transaction.docChanged) {
       return {
-        issues: value.issues.map((entry) => mapIssue(transaction, entry)),
+        issues: value.issues
+          .filter((entry) => !lostItsLine(transaction, entry))
+          .map((entry) => mapIssue(transaction, entry)),
         activeIds: null,
       }
     }
@@ -171,6 +228,8 @@ export const diagnosticViewState = StateField.define<DiagnosticViewState>({
         return { ...value, activeIds: null }
       }
     }
+    // Moving the cursor away leaves the diagnostic it was brought to.
+    if (transaction.selection && value.activeIds) return { ...value, activeIds: null }
     return value
   },
   provide: (field) => [
