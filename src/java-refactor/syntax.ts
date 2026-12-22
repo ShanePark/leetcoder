@@ -102,9 +102,3 @@ export function methodInvocationName(source: string, node: JavaSyntaxNode): stri
   const match = /(?:^|\.)\s*([$A-Za-z_][$\w]*)\s*\(/.exec(source.slice(node.from, node.to))
   return match?.[1] ?? null
 }
-
-export function methodInvocationReceiverText(source: string, node: JavaSyntaxNode): string {
-  const methodName = node.getChild('MethodName')
-  if (!methodName) return ''
-  return source.slice(node.from, methodName.from).trim().replace(/\.$/, '').trim()
-}

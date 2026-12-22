@@ -182,7 +182,6 @@ export {
   formatJavaDocClipboard,
   introduceJavaVariable,
   planJavaDocInsertion,
-  planJavaVariableInsertion,
   reformatJavaDocument,
   selectedLineBlocks,
   copySelectedText,
@@ -617,6 +616,7 @@ export class JavaEditor {
     const moveToLineEnd = (view: EditorView): boolean => moveToFieldEnd(view) || moveToJavaLineEnd(view)
     const clipboard = callbacks.clipboard ?? createClipboardBridge()
     const cut = (view: EditorView): boolean => cutSelectionOrLine(view, clipboard)
+    const introduceVariable = (view: EditorView): boolean => introduceJavaVariable(view, callbacks.onRefactorError)
     const extractMethod = (view: EditorView): boolean => extractJavaMethod(view, callbacks.onRefactorError)
     const inlineField = (view: EditorView): boolean => inlineJavaField(view, callbacks.onRefactorError)
     const javaCompletionSource = callbacks.requestJavaTypeMembers
@@ -737,8 +737,8 @@ export class JavaEditor {
       ] as Array<[(event: JavaDocAltShortcutEvent) => boolean, (view: EditorView) => boolean]> : []),
       [isProjectSearchAltShortcut, searchProject],
       [isParameterInfoAltShortcut, parameterInfo.show],
-      [isIntroduceVariableShortcut, introduceJavaVariable],
       [isReformatShortcut, reformat],
+      [isIntroduceVariableShortcut, introduceVariable],
       [isExtractMethodShortcut, extractMethod],
       [isInlineFieldShortcut, inlineField],
       // The other workspace chords (Cmd+1/2/4/9/K on macOS) are not in the
@@ -879,8 +879,8 @@ export class JavaEditor {
           ...commandBindings(completeStatementShortcuts, completeJavaStatement),
           ...commandBindings(moveLineUpShortcuts, moveLineUp),
           ...commandBindings(moveLineDownShortcuts, moveLineDown),
-          ...commandBindings(introduceVariableShortcuts, introduceJavaVariable),
           ...commandBindings(lineEndShortcuts, moveToLineEnd),
+          ...commandBindings(introduceVariableShortcuts, introduceVariable),
           ...commandBindings(extractMethodShortcuts, extractMethod),
           ...commandBindings(inlineFieldShortcuts, inlineField),
           ...commandBindings(renameMethodShortcuts, renameSymbol),

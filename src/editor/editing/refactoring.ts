@@ -1,316 +1,212 @@
-import { syntaxTree } from '@codemirror/language'
-import { EditorSelection, type EditorState } from '@codemirror/state'
+import { isolateHistory } from '@codemirror/commands'
+import { ChangeSet, EditorSelection, type ChangeSpec } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
+import type { SyntaxNode } from '@lezer/common'
+import { javaLanguage } from '../../java-language'
 import {
-  findJavaRefactorSelection,
-  inferJavaExpressionTypeAt,
-  isJavaElementReadMethod,
-  javaTypeBasedName,
+  findJavaExpressionOccurrences,
+  findJavaExpressionsAt,
+  findJavaExtractionsAt,
   planJavaFieldInlining,
   planJavaMethodExtraction,
+  planJavaMethodInlining,
+  planJavaVariableIntroduction,
+  type JavaRange,
 } from '../../java-refactor'
-import {
-  balancedJavaDelimiters,
-  isInsideCommentOrString,
-  isStatementCandidate,
-  lineAt,
-  lineBreakFor,
-  lineCodeEnd,
-} from '../statement-completion'
+import { showEditorChoices } from '../intentions/choices'
+import { startLinkedName } from '../rename'
+import { javaTypeModel } from '../type-model'
 
-export interface JavaVariableInsertion {
-  from: number
-  insert: string
-  replaceFrom: number
-  replaceTo: number
-  selected: string
-  /** The declared type, or `var` when it cannot be inferred. */
-  type: string
-  name: string
-  nameFrom: number
-  nameTo: number
+/** The closest statement of a kind around the code that starts at a position. */
+function statementAt(source: string, position: number, kind: 'ExpressionStatement' | 'LocalVariableDeclaration'): JavaRange | null {
+  let node: SyntaxNode | null = javaLanguage.parser.parse(source).resolveInner(position, 1)
+  while (node && node.name !== kind) node = node.parent
+  return node
 }
 
-type JavaSyntaxNode = ReturnType<typeof syntaxTree>['topNode']
-
-const JAVA_KEYWORDS = new Set([
-  'abstract', 'assert', 'boolean', 'break', 'byte', 'case', 'catch', 'char', 'class',
-  'const', 'continue', 'default', 'do', 'double', 'else', 'enum', 'extends', 'final',
-  'finally', 'float', 'for', 'goto', 'if', 'implements', 'import', 'instanceof', 'int',
-  'interface', 'long', 'native', 'new', 'package', 'private', 'protected', 'public',
-  'return', 'short', 'static', 'strictfp', 'super', 'switch', 'synchronized', 'this',
-  'throw', 'throws', 'transient', 'try', 'void', 'volatile', 'while', 'var', 'true',
-  'false', 'null', 'record', 'sealed', 'permits', 'non-sealed', 'yield',
-])
-
-function javaVariableBase(expression: string): string {
-  const value = expression.trim()
-  const method = /(?:^|\.)([A-Za-z_$][\w$]*)\s*\(/.exec(value)
-  if (method) {
-    const methodName = method[1]
-    const property = /^(?:get|is|has)([A-Z][A-Za-z0-9_$]*)$/.exec(methodName)
-    return property ? property[1][0].toLowerCase() + property[1].slice(1) : methodName
-  }
-  const created = /\bnew\s+(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_$][\w$]*)/.exec(value)
-  if (created) {
-    return created[1][0].toLowerCase() + created[1].slice(1)
-  }
-  const identifier = /^[A-Za-z_$][\w$]*$/.exec(value)
-  if (identifier) {
-    return identifier[0]
-  }
-  const property = /\.([A-Za-z_$][\w$]*)$/.exec(value)
-  return property?.[1] ?? 'value'
+/** Whether an expression is all there is to a statement, which a declaration then replaces. */
+function isWholeStatement(source: string, { from, to }: JavaRange): boolean {
+  const statement = statementAt(source, from, 'ExpressionStatement')
+  return statement?.from === from && /^\s*;?$/.test(source.slice(to, statement.to))
 }
 
-/** The method name of a call that spans the whole expression, such as `charAt` in `s.charAt(i)`. */
-function outermostQualifiedCall(expression: string): string | null {
-  for (const match of expression.matchAll(/\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) {
-    let depth = 0
-    for (let index = match.index + match[0].length - 1; index < expression.length; index += 1) {
-      if (expression[index] === '(') depth += 1
-      else if (expression[index] === ')' && --depth === 0) {
-        if (index === expression.length - 1) return match[1]!
-        break
-      }
-    }
-  }
-  return null
-}
-
-function uniqueJavaVariableName(source: string, from: number, to: number, base: string): string {
-  const fallback = /^[A-Za-z_$][\w$]*$/.test(base) && !JAVA_KEYWORDS.has(base) ? base : 'value'
-  const surrounding = `${source.slice(0, from)} ${source.slice(to)}`
-  const used = new Set(surrounding.match(/[A-Za-z_$][\w$]*/g) ?? [])
-  if (!used.has(fallback) && !JAVA_KEYWORDS.has(fallback)) {
-    return fallback
-  }
-  let suffix = 2
-  while (used.has(`${fallback}${suffix}`) || JAVA_KEYWORDS.has(`${fallback}${suffix}`)) {
-    suffix += 1
-  }
-  return `${fallback}${suffix}`
-}
-
-function exactJavaSyntaxNode(
-  state: EditorState,
-  from: number,
-  to: number,
-): JavaSyntaxNode | null {
-  let node: JavaSyntaxNode | null = syntaxTree(state).resolveInner(from, 1)
-  while (node) {
-    if (node.from === from && node.to === to) {
-      return node
-    }
-    node = node.parent
-  }
-  return null
-}
-
-function allowsJavaExpressionSelection(state: EditorState, from: number, to: number): boolean {
-  const exact = exactJavaSyntaxNode(state, from, to)
-  if (!exact) {
-    return true
-  }
-  if (exact.name === 'Definition' || exact.name === 'TypeName' || exact.name === 'PrimitiveType'
-    || exact.name === 'MethodName' || exact.name.endsWith('Statement')) {
-    return false
-  }
-  for (let node = exact.parent; node; node = node.parent) {
-    if (node.name === 'FieldDeclaration') {
-      return false
-    }
-  }
-  return true
-}
-
-/** Plan introducing a local for one single-line expression selection, typed when inferable and `var` otherwise. */
-export function planJavaVariableInsertion(
-  source: string,
-  selectionFrom: number,
-  selectionTo: number,
-): JavaVariableInsertion | null {
-  if (selectionFrom < 0 || selectionTo <= selectionFrom || selectionTo > source.length) {
-    return null
-  }
-  const line = lineAt(source, selectionFrom)
-  if (lineAt(source, selectionTo).from !== line.from
-    || isInsideCommentOrString(source, line.from)
-    || isInsideCommentOrString(source, selectionFrom)
-    || isInsideCommentOrString(source, selectionTo)) {
-    return null
-  }
-  const codeEnd = line.from + lineCodeEnd(line.text)
-  const code = source.slice(line.from, codeEnd)
-  const indent = /^[ \t]*/.exec(line.text)?.[0] ?? ''
-  const codeStart = line.from + indent.length
-  const rawSelected = source.slice(selectionFrom, selectionTo)
-  const selected = rawSelected.endsWith(';')
-    ? rawSelected.slice(0, -1).trimEnd()
-    : rawSelected
-  if (code.includes('/*')
-    || selectionFrom < codeStart
-    || selectionTo > codeEnd
-    || rawSelected.trim() !== rawSelected
-    || !balancedJavaDelimiters(selected)
-    || !isStatementCandidate(code.slice(indent.length))) {
-    return null
-  }
-  if (/;/.test(selected) || /(?:^|[^=!<>])=(?!=|>)/.test(selected)) {
-    return null
-  }
-  if (/^[A-Za-z_$][\w$]*$/.test(selected)) {
-    return null
-  }
-  const type = inferJavaExpressionTypeAt(source, selectionFrom, selectionFrom + selected.length) ?? 'var'
-  const call = outermostQualifiedCall(selected)
-  // An element read says more through its type (`c` for `s.charAt(i)`) than through its method name.
-  const base = type !== 'var' && call && isJavaElementReadMethod(call)
-    ? javaTypeBasedName(type)
-    : javaVariableBase(selected)
-  const name = uniqueJavaVariableName(source, selectionFrom, selectionTo, base)
-  const lineBreak = lineBreakFor(source, line)
-  const insert = `${indent}${type} ${name} = ${selected};${lineBreak}`
-  const nameFrom = line.from + indent.length + type.length + 1
-  return {
-    from: line.from,
-    insert,
-    replaceFrom: selectionFrom,
-    replaceTo: selectionTo,
-    selected,
-    type,
-    name,
-    nameFrom,
-    nameTo: nameFrom + name.length,
-  }
-}
-
-/** Introduce a local variable for the current single expression selection. */
-export function introduceJavaVariable(view: EditorView): boolean {
-  const { state } = view
-  const selection = state.selection.main
-  if (state.selection.ranges.length !== 1) {
-    return false
-  }
-  const source = state.doc.toString()
-  let from = Math.min(selection.from, selection.to)
-  let to = Math.max(selection.from, selection.to)
-  if (selection.empty) {
-    if (isInsideCommentOrString(source, selection.head)) return false
-    const inferred = findJavaRefactorSelection(source, selection.head, 'expression')
-    if (!inferred) return false
-    from = inferred.from
-    to = inferred.to
-  }
-  const plan = planJavaVariableInsertion(state.doc.toString(), from, to)
-  if (!plan || !allowsJavaExpressionSelection(state, from, from + plan.selected.length)) {
-    return false
-  }
-  const line = state.doc.lineAt(from)
-  const codeEnd = line.from + lineCodeEnd(line.text)
-  const indent = /^[\t ]*/.exec(line.text)?.[0] ?? ''
-  if (from === line.from + indent.length
-    && /^\s*;?\s*$/.test(state.sliceDoc(from + plan.selected.length, codeEnd))) {
-    view.dispatch({
-      changes: { from, to: codeEnd, insert: `${plan.type} ${plan.name} = ${plan.selected};` },
-      selection: { anchor: from + plan.type.length + 1, head: from + plan.type.length + 1 + plan.name.length },
-      userEvent: 'input.introduceVariable',
-    })
-    return true
-  }
-  let changes
-  if (plan.replaceFrom === plan.nameFrom - plan.type.length - 1) {
-    changes = [{
-      from: plan.from,
-      to: plan.replaceTo,
-      insert: `${plan.insert}${state.sliceDoc(plan.from, plan.replaceFrom)}${plan.name}`,
-    }]
-  } else {
-    changes = [
-      { from: plan.from, insert: plan.insert },
-      { from: plan.replaceFrom, to: plan.replaceTo, insert: plan.name },
-    ]
-  }
-  const usageEnd = state.changes(changes).mapPos(plan.replaceTo, 1)
+/**
+ * Apply a planned edit as one undo step, and let the user type the name it
+ * introduces. The cursor stays in the name, or goes behind its declaration
+ * with `leaves`.
+ */
+function dispatchNamedEdit(
+  view: EditorView,
+  { changes, nameRanges }: { changes: ChangeSpec; nameRanges: JavaRange[] },
+  userEvent: string,
+  onError?: (message: string) => void,
+  leaves = false,
+): void {
+  const [primary] = nameRanges
   view.dispatch({
     changes,
-    selection: EditorSelection.create([
-      EditorSelection.range(plan.nameFrom, plan.nameTo),
-      EditorSelection.range(usageEnd - plan.name.length, usageEnd),
-    ]),
-    userEvent: 'input.introduceVariable',
+    selection: { anchor: primary.from, head: primary.to },
+    annotations: isolateHistory.of('full'),
+    userEvent,
   })
+  // An import added along with the edit moves everything below it.
+  const shift = view.state.selection.main.from - primary.from
+  startLinkedName(
+    view,
+    nameRanges.map(({ from, to }) => ({ from: from + shift, to: to + shift })),
+    0,
+    onError,
+    leaves ? statementAt(view.state.doc.toString(), primary.from + shift, 'LocalVariableDeclaration')?.to : null,
+  )
+}
+
+/**
+ * Introduce a variable for one expression, after asking which of its
+ * occurrences to replace. The text from its end to `keyTo` is removed along
+ * with it. Returns false when the expression is refused.
+ */
+function introduceVariableFor(
+  view: EditorView,
+  expression: JavaRange,
+  keyTo: number,
+  onError?: (message: string) => void,
+): boolean {
+  const { state } = view
+  const removal = state.changes({ from: expression.to, to: keyTo })
+  const types = removal.empty ? javaTypeModel(state) : javaTypeModel(state).withSource(removal.apply(state.doc).toString())
+  const introduce = (target: EditorView, occurrences: readonly JavaRange[]): boolean => {
+    const plan = planJavaVariableIntroduction(types, expression.from, expression.to, occurrences)
+    if ('reason' in plan) {
+      onError?.(plan.reason)
+      return false
+    }
+    dispatchNamedEdit(target, {
+      changes: removal.compose(ChangeSet.of(plan.changes, removal.newLength)),
+      nameRanges: plan.nameRanges,
+    }, 'input.introduceVariable', onError, isWholeStatement(types.source, expression))
+    return true
+  }
+  const occurrences = findJavaExpressionOccurrences(types, expression.from, expression.to)
+  if (occurrences.length < 2) return introduce(view, [])
+  const restored = removal.invertedDesc
+  return showEditorChoices(view, {
+    title: 'Multiple occurrences found',
+    showTitle: true,
+    anchor: state.selection.main.head,
+    choices: [
+      { label: 'Replace this occurrence only', highlights: [expression], run: (target) => { introduce(target, []) } },
+      {
+        label: `Replace all ${occurrences.length} occurrences`,
+        highlights: occurrences.map(({ from, to }) => ({ from: restored.mapPos(from, 1), to: restored.mapPos(to, -1) })),
+        run: (target) => { introduce(target, occurrences) },
+      },
+    ],
+  })
+}
+
+/**
+ * Introduce a variable for an expression that a template key follows, as in
+ * `s.length().var`, and remove the key. Returns false when nothing was done.
+ */
+export function introduceJavaVariableForTemplate(
+  view: EditorView,
+  expression: JavaRange,
+  keyTo: number,
+  onError?: (message: string) => void,
+): boolean {
+  return !view.state.readOnly && introduceVariableFor(view, expression, keyTo, onError)
+}
+
+/** Run a command for one of the expressions around the cursor, and ask which one when there are several. */
+function chooseExpression(
+  view: EditorView,
+  expressions: readonly JavaRange[],
+  run: (view: EditorView, expression: JavaRange) => void,
+): void {
+  if (expressions.length === 1) {
+    run(view, expressions[0])
+    return
+  }
+  const { state } = view
+  showEditorChoices(view, {
+    title: 'Expressions',
+    showTitle: true,
+    anchor: state.selection.main.head,
+    choices: expressions.map((expression) => ({
+      label: state.sliceDoc(expression.from, expression.to).replace(/\s+/g, ' '),
+      highlights: [expression],
+      run: (target) => run(target, expression),
+    })),
+  })
+}
+
+/** Introduce a local variable for the selected expression, or for one around the cursor. */
+export function introduceJavaVariable(view: EditorView, onError?: (message: string) => void): boolean {
+  const { state } = view
+  if (state.readOnly) return true
+  if (state.selection.ranges.length !== 1) {
+    onError?.('Select one expression to introduce a variable.')
+    return true
+  }
+  const selection = state.selection.main
+  if (!selection.empty) {
+    introduceVariableFor(view, selection, selection.to, onError)
+    return true
+  }
+  const expressions = findJavaExpressionsAt(javaTypeModel(state), selection.head)
+  if ('reason' in expressions) onError?.(expressions.reason)
+  else chooseExpression(view, expressions, (target, range) => { introduceVariableFor(target, range, range.to, onError) })
   return true
 }
 
-/** Extract a selected expression or complete statement range into a helper. */
+function extractMethodFrom(view: EditorView, { from, to }: JavaRange, onError?: (message: string) => void): void {
+  const plan = planJavaMethodExtraction(javaTypeModel(view.state), from, to)
+  if ('reason' in plan) onError?.(plan.reason)
+  else dispatchNamedEdit(view, plan, 'input.extractMethod', onError)
+}
+
+/** Extract a method from the selected expression or statements, or from the code at the cursor. */
 export function extractJavaMethod(view: EditorView, onError?: (message: string) => void): boolean {
   const { state } = view
+  if (state.readOnly) return true
   if (state.selection.ranges.length !== 1) {
     onError?.('Select an expression or complete statements to extract a method.')
     return true
   }
   const selection = state.selection.main
-  const source = state.doc.toString()
-  const candidates: Array<{ from: number; to: number }> = []
-  if (selection.empty) {
-    if (isInsideCommentOrString(source, selection.head)) {
-      onError?.('Select an expression or complete statements to extract a method.')
-      return true
-    }
-    for (const preference of ['expression', 'statement'] as const) {
-      const inferred = findJavaRefactorSelection(source, selection.head, preference)
-      if (inferred && !candidates.some((candidate) => (
-        candidate.from === inferred.from && candidate.to === inferred.to
-      ))) {
-        candidates.push({ from: inferred.from, to: inferred.to })
-      }
-    }
-    if (candidates.length === 0) {
-      onError?.('Select an expression or complete statements to extract a method.')
-      return true
-    }
-  } else {
-    candidates.push({ from: selection.from, to: selection.to })
-  }
-
-  let failure: string | null = null
-  for (const candidate of candidates) {
-    const plan = planJavaMethodExtraction(source, candidate.from, candidate.to)
-    if ('reason' in plan) {
-      failure = plan.reason
-      continue
-    }
-    view.dispatch({
-      changes: plan.changes,
-      selection: EditorSelection.create(plan.nameRanges.map((range) => EditorSelection.range(range.from, range.to))),
-      scrollIntoView: true,
-      userEvent: 'input.extractMethod',
-    })
+  if (!selection.empty) {
+    extractMethodFrom(view, selection, onError)
     return true
   }
-  if (failure) onError?.(failure)
+  const candidates = findJavaExtractionsAt(javaTypeModel(state), selection.head)
+  if ('reason' in candidates) onError?.(candidates.reason)
+  else chooseExpression(view, candidates, (target, range) => extractMethodFrom(target, range, onError))
   return true
 }
 
-/** Inline all field or local-variable usages and remove its declaration. */
+/** Inline every use of a field, local variable, or method, and remove its declaration. */
 export function inlineJavaField(view: EditorView, onError?: (message: string) => void): boolean {
   const { state } = view
   if (state.readOnly) return true
   if (state.selection.ranges.length !== 1) {
-    onError?.('Select one field or local variable to inline.')
+    onError?.('Select one variable or method to inline.')
     return true
   }
   const selection = state.selection.main
-  const plan = planJavaFieldInlining(state.doc.toString(), selection.from, selection.to)
+  const types = javaTypeModel(state)
+  const method = planJavaMethodInlining(types, selection.from, selection.to)
+  const plan = method ?? planJavaFieldInlining(state.doc.toString(), selection.from, selection.to, types)
   if ('reason' in plan) {
     onError?.(plan.reason)
     return true
   }
   const changes = state.changes(plan.changes)
+  const uses = plan.changes.filter(({ insert }) => insert !== '')
+  const use = uses.find(({ from, to }) => from <= selection.head && selection.head <= to) ?? uses[0]
+  const position = use ? changes.mapPos(use.from) : changes.mapPos(selection.head, 1)
   view.dispatch({
     changes,
-    selection: EditorSelection.cursor(changes.mapPos(selection.head, 1)),
+    selection: EditorSelection.cursor(method && 'position' in method ? method.position : position),
     scrollIntoView: true,
     userEvent: 'input.inlineField',
   })

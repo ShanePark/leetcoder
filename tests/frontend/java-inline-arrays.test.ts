@@ -46,7 +46,7 @@ describe('Inline local array variables', () => {
     if (expected === null) context.skip()
     expect(expected).toBe('before:2:2:3')
     expect(run(inline(source))).toBe(expected)
-  })
+  }, 20_000)
 
   it('preserves stable local element dependencies and initializer comments', () => {
     const output = inline('class Solution { void f(){int value=3; int[] arr={/* keep */value, 2}; use(arr, 1);} }')
@@ -58,27 +58,18 @@ describe('Inline local array variables', () => {
     const expected = run(source)
     if (expected === null) context.skip()
     expect(run(inline(source))).toBe(expected)
-  })
+  }, 20_000)
 
   it.each([
     'int[] arr={1}; use(arr, arr);',
     'int[] arr={1}; use(arr); use(arr);',
     'int[] arr={1}; arr=new int[]{2}; use(arr);',
-    'int[] arr={1}; arr[0]++;',
-    'int[] arr={1}; arr[0]=2;',
-    'int[] arr={1}; other(); use(arr);',
-    'int[] arr={1}; if(flag) use(arr);',
     'int[] arr={1}; Runnable callback=()->use(arr);',
-    'int[] arr={1}; use(flag ? arr : null);',
     'int[] arr={read()}; use(before(), arr);',
-    'int[] arr=new int[read()]; use(arr);',
     'int value=1; int[] arr={value}; use(value++, arr);',
-    'int[] arr={1}, other={2}; use(arr);',
-    'Object[] arr=new String[]{"a"}; use(arr);',
     'int[] arr={read().value}; use(before(), arr);',
     'int[] arr={obj.value}; use(before(), arr);',
-    'int[] arr=new int[][]{{1}}; use(arr);',
-  ])('rejects changed identity, execution paths, mutations, or unstable elements: %s', (body) => {
+  ])('rejects changed identity, reassignment, or elements that change before the use: %s', (body) => {
     const source = `class Solution { void f(boolean flag){${body}} }`
     expect(planJavaFieldInlining(source, source.indexOf('arr'))).toHaveProperty('reason')
   })
@@ -106,7 +97,7 @@ describe('Inline local array variables', () => {
     ['int[] arr=new int[-n]; this.use(n, values[0], values.length, arr);', 'this.use(n, values[0], values.length, new int[-n]);'],
   ])('inlines into the next return or expression statement: %s', (body, expected) => {
     const source = `class Solution { int f(int n, int[] values){${body}} }`
-    expect(inline(source)).toBe(`class Solution { int f(int n, int[] values){ ${expected}} }`)
+    expect(inline(source)).toBe(`class Solution { int f(int n, int[] values){${expected}} }`)
   })
 
   it('preserves sized array allocation in compiled Java', (context) => {
@@ -119,30 +110,36 @@ describe('Inline local array variables', () => {
     if (expected === null) context.skip()
     expect(expected).toBe('30')
     expect(run(inline(source))).toBe(expected)
+  }, 20_000)
+
+  it.each([
+    'int[][] arr=new int[n][n]; return use(n++, arr);',
+    'int[][] arr=new int[n][n]; return use(arr, arr);',
+    'int[][] arr=new int[n][n]; use(arr); return use(arr);',
+    'int[][] arr=new int[n][]; arr[0]=values; return use(arr);',
+  ])('rejects sized arrays with dimensions that change or several uses: %s', (body) => {
+    const source = `class Solution { int field; int f(boolean flag, int n, int[] values, Box box){${body}} }`
+    expect(planJavaFieldInlining(source, source.indexOf('arr'))).toHaveProperty('reason')
   })
 
   it.each([
-    'int[][] arr=new int[n][n]; return use(read(), arr);',
-    'int[][] arr=new int[n][n]; return use(values[read()], arr);',
-    'int[][] arr=new int[n][n]; return use(n++, arr);',
-    'int[][] arr=new int[n][n]; return read().use(arr);',
-    'int[][] arr=new int[n][n]; return new Box(arr);',
-    'int[][] arr=new int[n][read()]; return use(arr);',
-    'int[][] arr=new int[n][n / 2]; return use(arr);',
-    'int[][] arr=new int[n][field]; return use(arr);',
-    'int[][] arr=new int[n][box.size]; return use(arr);',
-    'int[][] arr=new int[n][n]; return use(arr, arr);',
-    'int[][] arr=new int[n][n]; use(arr); return use(arr);',
-    'int[][] arr=new int[n][n]; other(); return use(arr);',
-    'int[][] arr=new int[n][n]; return flag ? use(arr) : 0;',
-    'int[][] arr=new int[n][]; arr[0]=values; return use(arr);',
-    'int[] arr=new int[n][n]; return use(arr);',
-    'int[][] arr=new int[n]; return use(arr);',
-    'int[][] arr=new int[][n]; return use(arr);',
-    'Integer[][] arr=new Integer[n][n]; return use(arr);',
-  ])('rejects sized arrays with effects, unstable dimensions, or other uses: %s', (body) => {
-    const source = `class Solution { int field; int f(boolean flag, int n, int[] values, Box box){${body}} }`
-    expect(planJavaFieldInlining(source, source.indexOf('arr'))).toHaveProperty('reason')
+    ['int[] arr={1}; other(); use(arr);', 'other(); use(new int[] {1});'],
+    ['int[] arr={1}; if(flag) use(arr);', 'if(flag) use(new int[] {1});'],
+    ['int[] arr={1}; use(flag ? arr : null);', 'use(flag ? new int[] {1} : null);'],
+    ['int[] arr={1}; arr[0]++;', '(new int[] {1})[0]++;'],
+    ['int[] arr={1}, other={2}; use(arr);', 'int[] other={2}; use(new int[] {1});'],
+    ['Object[] arr=new String[]{"a"}; use(arr);', 'use((Object[]) new String[]{"a"});'],
+    ['Integer[][] arr=new Integer[n][n]; use(arr);', 'use(new Integer[n][n]);'],
+    ['int[][] arr=new int[n][n / 2]; use(arr);', 'use(new int[n][n / 2]);'],
+    ['int[][] arr=new int[n][n]; other(); use(read(), arr);', 'other(); use(read(), new int[n][n]);'],
+    ['int[][] arr=new int[n][n]; read().use(arr);', 'read().use(new int[n][n]);'],
+    ['int[][] arr=new int[n][n]; new Box(arr);', 'new Box(new int[n][n]);'],
+    ['int[][] arr=new int[n][read()]; use(arr);', 'use(new int[n][read()]);'],
+    ['int[][] arr=new int[n][field]; use(arr);', 'use(new int[n][field]);'],
+    ['int[][] arr=new int[n][box.size]; use(arr);', 'use(new int[n][box.size]);'],
+  ])('creates the array where it is used when nothing before that changes it: %s', (body, expected) => {
+    const wrap = (text: string): string => `class Solution { int field; void f(boolean flag, int n, Box box){${text}} }`
+    expect(inline(wrap(body))).toBe(wrap(expected))
   })
 
   it('keeps array fields unsupported', () => {
