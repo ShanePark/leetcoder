@@ -14,6 +14,7 @@ import {
   sameType,
   someType,
   substitute,
+  unboxed,
   variableKey,
   type JavaClassType,
   type JavaSubstitution,
@@ -292,6 +293,8 @@ export class Calls {
         context.pending.push({ node, target })
         return
       case 'Conditional':
+        // Between two numbers or two booleans it has a type of its own: `x > 0 ? x : 2L` is a long wherever it stands.
+        if (this.isUnboxed(node)) break
         attribution.attribute(node.condition)
         this.checkArgument(node.whenTrue, target, context)
         this.checkArgument(node.whenFalse, target, context)
@@ -317,6 +320,12 @@ export class Calls {
     const isKnown = attribution.records.type(node) !== undefined && !attribution.isPoly(node)
     const type = isKnown ? attribution.recorded(node) : attribution.attribute(node, mentionsInference(target) ? null : target)
     context.relate(type, target)
+  }
+
+  /** Whether an expression is a primitive value, or a box of one, whatever is expected of it. */
+  private isUnboxed(expression: ExpressionNode): boolean {
+    const { shape, type } = this.argument(expression)
+    return shape === 'value' && type !== null && unboxed(type) !== null
   }
 
   /** Give the parts of a call that could not be resolved a type of their own. */
@@ -361,10 +370,12 @@ export class Calls {
       records.setVariable(parameter, type?.kind === 'unknown' ? null : type)
     })
     records.setType(node, functionType ? () => this.functionalTarget(target) : null)
-    const returnType = functionType?.returnType ?? null
+    const returnType = functionType && functionType.returnType.kind !== 'void' ? functionType.returnType : null
     const values = node.body.kind === 'Block' ? returnedValues(node.body) : [node.body]
+    // Unless the body ends in a `throw`, its `return` still has to be written.
+    if (returnType && node.body.kind === 'Block' && values.length === 0 && node.body.statements.at(-1)?.kind !== 'Throw') context.relate(null, returnType)
     for (const value of values) {
-      if (returnType && returnType.kind !== 'void') this.checkArgument(value, returnType, context)
+      if (returnType) this.checkArgument(value, returnType, context)
       else this.attribution.attribute(value)
     }
   }
@@ -407,12 +418,13 @@ export class Calls {
     const functionType = this.functionTypeOf(target, context)
     const qualifier = this.referenceTarget(node)
     records.setType(node, functionType ? () => this.functionalTarget(target) : null)
-    if (!functionType || !qualifier || qualifier.kind === 'package') return
-    let { type } = qualifier
+    if (!functionType) return
     const { parameters, returnType } = functionType
     const yields = (result: JavaType | null): void => {
       if (returnType.kind !== 'void') context.relate(result, returnType)
     }
+    if (!qualifier || qualifier.kind === 'package') return yields(null)
+    let { type } = qualifier
     if (node.name === 'new' && type.kind === 'array') return yields(type)
 
     const exact = this.exactMethod(node)
@@ -424,7 +436,7 @@ export class Calls {
     const callables = this.referencedMethods(node, type)
     const selection = exact
       ? { callable: exact.callable, isCertain: true, hasReceiver: node.name !== 'new' && qualifier.kind === 'type' && !exact.callable.method.isStatic }
-      : this.selectReference(callables, parameters.map((parameter) => solved(parameter)), qualifier.kind === 'type' && node.name !== 'new')
+      : this.selectReference(callables, parameters.map((parameter) => solved(parameter)), qualifier.kind === 'type' && node.name !== 'new' ? type : null)
     records.setCall(node, {
       callable: selection?.isCertain ? selection.callable : null, likely: selection?.callable ?? callables[0] ?? null, candidates: callables, formals: [],
     })
@@ -444,15 +456,16 @@ export class Calls {
     yields(relations.capture(substitute(callable.returnType, opened)))
   }
 
-  private selectReference(callables: readonly Callable[], types: readonly JavaType[], mayHaveReceiver: boolean): {
+  /** `receiver` is the type in front of the `::` when the first argument may be the object that the method is called on. */
+  private selectReference(callables: readonly Callable[], types: readonly JavaType[], receiver: JavaType | null): {
     callable: Callable
     isCertain: boolean
     hasReceiver: boolean
   } | null {
     const args = types.map((type): Argument => type.kind === 'unknown'
       ? { shape: 'unknown', node: null, type: null } : { shape: 'value', node: null, type })
-    const direct = this.overloads.select(callables.filter((callable) => !mayHaveReceiver || callable.method.isStatic), args)
-    const applied = mayHaveReceiver && args.length > 0
+    const direct = this.overloads.select(callables.filter((callable) => !receiver || callable.method.isStatic), args)
+    const applied = receiver && types.length > 0 && this.attribution.relations.subtype(types[0], receiver)
       ? this.overloads.select(callables.filter((callable) => !callable.method.isStatic), args.slice(1)) : null
     if (direct.callable && applied?.callable) return null
     const found = direct.callable ? direct : applied

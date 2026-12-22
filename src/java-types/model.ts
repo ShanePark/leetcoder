@@ -143,7 +143,7 @@ export class JavaTypeModel {
     attribution.ensureAttributed(target)
     const qualifier = attribution.qualifier(target)
     if (!qualifier || qualifier.kind === 'package') return null
-    const type = withoutCaptures(solved(qualifier.type))
+    const type = attribution.withoutForeignVariables(withoutCaptures(solved(qualifier.type)), target)
     if (type.kind === 'unknown' || type.kind === 'void' || type.kind === 'null') return null
     return { type, isStatic: qualifier.kind === 'type', isSuper: target.kind === 'Super', range: rangeOf(target), nameFrom }
   }

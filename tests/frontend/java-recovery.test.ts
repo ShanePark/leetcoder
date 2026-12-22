@@ -124,6 +124,15 @@ describe('a statement without its semicolon', () => {
     expect(syntax.unfinished).toEqual([])
     expect(statementEnd(source, nodeAt(syntax, 'sum++', 'ExpressionStatement'))).toBe(source.indexOf('sum++') + 'sum++'.length)
   })
+
+  it.each(['int[] a = new int[k]', 'int[][] a = new int[k][k]', 'a = new Integer[k]', 'help(new int[k])'])('reads the size in `%s` as a variable', (line) => {
+    const source = withLines(line)
+    const syntax = readJavaSyntax(source)
+
+    expect(syntax.source).toContain(line)
+    expect(syntax.errors).toEqual([])
+    expect(behind(syntax)).toEqual(SOUND)
+  })
 })
 
 describe('code that stays uncertain', () => {

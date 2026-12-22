@@ -114,6 +114,18 @@ class A extends Base<Leaf> {
   })
 })
 
+describe('the bundled library', () => {
+  const model = createJavaTypeModel('class A { }')
+  const methods = (type: string): string[] => model.membersOf(model.resolveType(type, 0)!).methods.map(({ name }) => name)
+
+  it('is the one of Java 17, which runs the tests', () => {
+    expect(methods('java.util.stream.Stream<String>')).toContain('toList')
+    expect(methods('java.util.LinkedList<String>')).toContain('removeLast')
+    expect(methods('java.util.List<String>').filter((name) => /First|Last|reversed/.test(name))).toEqual([])
+    expect(methods('StringBuilder')).not.toContain('repeat')
+  })
+})
+
 describe('the meaning of a type name', () => {
   it.each([
     ['class A { List<String> f; }', 'java.util.List'], ['import java.awt.List; class A { List f; }', 'java.awt.List'], ['import java.util.*; class A { List f; }', 'java.util.List'],
@@ -124,6 +136,10 @@ describe('the meaning of a type name', () => {
     const model = createJavaTypeModel(source)
     const from = source.indexOf(' f;') + 1
     expect(model.variableOf({ from, to: from + 1 })!.type).toMatchObject({ kind: 'class', name })
+  })
+
+  it('is looked for in classes that extend each other', () => {
+    expect(typeOf('class A extends B { Node node; Object o = «node»; } class B extends A { }')).toBe('Node')
   })
 
   it('falls back to the default imports of the editor', () => {

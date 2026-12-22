@@ -1,4 +1,4 @@
-import { InferenceVariable, type Relations } from './relations'
+import { InferenceVariable, markIncomplete, type BoundKind, type Relations } from './relations'
 import type { LambdaNode, MethodRefNode } from './syntax'
 import {
   ANY_WILDCARD,
@@ -109,25 +109,28 @@ export class InferenceContext {
   }
 
   private solution(variable: InferenceVariable): JavaType {
-    const equal = this.proper(variable.equal)
+    const equal = this.proper(variable, 'equal')
     if (equal.length > 0) return equal[0]
-    const lower = this.proper(variable.lower)
+    const lower = this.proper(variable, 'lower')
     if (variable.isIncomplete) return UNKNOWN
     if (lower.length > 0) return this.relations.lub(lower)
     if (variable.isAwaited) return UNKNOWN
-    const upper = this.proper(variable.upper).filter((type) => !isClass(type, OBJECT.name))
+    const upper = this.proper(variable, 'upper').filter((type) => !isClass(type, OBJECT.name))
+    if (variable.isIncomplete) return UNKNOWN
     return upper.length > 0 ? this.relations.glb(upper) : OBJECT
   }
 
   /** The bounds without inference variables; ones that lead back to a variable being resolved are left out. */
-  private proper(bounds: readonly JavaType[]): JavaType[] {
+  private proper(variable: InferenceVariable, kind: BoundKind): JavaType[] {
+    const bounds = variable[kind]
     const isFree = (type: JavaType): boolean => !someType(type, (part) => part instanceof InferenceVariable)
     const result = bounds.filter(isFree)
     for (const bound of bounds) {
       if (isFree(bound)) continue
       if (bound instanceof InferenceVariable && this.resolving.has(bound)) continue
       const type = this.instantiate(bound)
-      if (type.kind !== 'unknown') result.push(type)
+      if (type.kind === 'unknown') variable.isIncomplete = true
+      else result.push(type)
     }
     return result
   }
@@ -156,14 +159,6 @@ function hasOwnBound(variable: InferenceVariable, visited: Set<InferenceVariable
 export function awaitArgument(type: JavaType): void {
   someType(type, (part) => {
     if (part instanceof InferenceVariable) part.isAwaited = true
-    return false
-  })
-}
-
-/** Note that an argument without a known type takes part in deciding these variables. */
-export function markIncomplete(type: JavaType): void {
-  someType(type, (part) => {
-    if (part instanceof InferenceVariable) part.isIncomplete = true
     return false
   })
 }

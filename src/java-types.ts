@@ -18,6 +18,7 @@ export {
   erasure,
   isNumeric,
   isPrimitive,
+  OBJECT,
   sameType,
   simpleTypeName,
   unboxed,

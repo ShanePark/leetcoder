@@ -68,6 +68,20 @@ describe('lambdas and streams', () => {
     ['counts.merge(\'a\', 1, Integer::sum)', 'Integer'],
     ['IntStream.range(0, 3).mapToObj(i -> words.get(i)).toList()', 'List<String>'],
     ['Stream.iterate(1, x -> x * 2).limit(3).toList()', 'List<Integer>'],
+    ['list.stream().map(x -> x > 0 ? x : 2L).toList()', 'List<Long>'],
+    ['list.stream().map(x -> { return x > 0 ? (x > 1 ? 1 : 2) : 2.5; }).toList()', 'List<Double>'],
+    ["words.stream().map(w -> w.isEmpty() ? 0 : w.charAt(0)).toList()", 'List<Character>'],
+    ['list.stream().map(x -> x > 0 ? x : null).toList()', 'List<Integer>'],
+    ['list.stream().map(x -> x > 0 ? 1L : (x < 0 ? x : null)).toList()', 'List<Long>'],
+    ['list.stream().map(x -> x > 0 ? 1L : Collections.max(list)).toList()', 'List<Number>'],
+    ['Collections.asLifoQueue(list.isEmpty() ? new ArrayDeque<Integer>() : new LinkedList<Integer>())', 'Queue<Integer>'],
+    // Neither an `int` nor a `Character` is an object that `Integer.toString()` can be called on.
+    ['Arrays.stream(nums).mapToObj(Integer::toString).toList()', 'List<String>'],
+    ["Stream.of('a').map(Integer::toString).toList()", 'List<String>'],
+    ['words.stream().map("abc"::indexOf).toList()', 'List<Integer>'],
+    ['groups.values().stream().map(ArrayList::new).toList()', 'List<ArrayList<Integer>>'],
+    ['Executors.newCachedThreadPool().submit(() -> { list.clear(); })', 'Future<?>'],
+    ['Executors.newCachedThreadPool().submit(() -> { return 1; })', 'Future<Integer>'],
   ])('types %s', (expression, type) => {
     expect(typeIn(LOCALS, expression)).toBe(type)
   })
@@ -89,6 +103,7 @@ describe('lambdas and streams', () => {
     ['BiFunction<String, Integer, Long> f = (a, b) -> { return (long) «b»; };', 'Integer'],
     ['Function<String, Function<Integer, String>> f = a -> b -> a + «b»;', 'Integer'],
     ['new Thread(() -> { var y = 1L; Object o = «y»; });', 'long'],
+    ['list.stream().map(list.isEmpty() ? x -> 0 : x -> «x»);', 'Integer'],
   ])('types a name in %s', (statement, type) => {
     expect(typeOf(inMethod(`${LOCALS}\n${statement}`))).toBe(type)
   })
@@ -152,9 +167,38 @@ describe('what cannot be known', () => {
     expect(typeIn(LOCALS, 'List.of(missing())')).toBeNull()
   })
 
+  it.each([
+    'list.stream().map(x -> missing(x)).collect(Collectors.toList())', 'list.stream().map(this::missing).collect(Collectors.toList())',
+    'list.stream().map(missing.field::get).collect(Collectors.toList())', 'list.stream().map(x -> { return missing(x); }).collect(Collectors.toList())',
+    'list.stream().map(x -> { int half = x / 2; }).collect(Collectors.toList())', 'Stream.of(1, missing()).collect(Collectors.toSet())',
+    'list.stream().collect(Collectors.groupingBy(x -> missing(x), TreeMap::new, Collectors.counting()))',
+    'list.stream().collect(Collectors.groupingBy(x -> x, Collectors.mapping(x -> missing(x), Collectors.toList())))',
+    'Collections.synchronizedList(list.stream().map(x -> missing(x)).toList())', 'Optional.of(list.clear())', 'narrow(missing())',
+  ])('does not take the unknown for an Object in %s', (expression) => {
+    expect(typeIn(LOCALS, expression, '<T extends K, K> T narrow(K value) { return null; }')).toBeNull()
+  })
+
+  it('has no type for an argument that depends on an unknown parameter', () => {
+    expect(typeOf(inMethod(`${LOCALS} list.stream().map(x -> missing(x)).toList().add(«new ArrayList<>()»);`))).toBeNull()
+  })
+
+  it('knows the type arguments that do not depend on the unknown', () => {
+    expect(typeIn(LOCALS, 'list.stream().sorted(Comparator.comparing(x -> missing(x))).collect(Collectors.toList())')).toBe('List<Integer>')
+    expect(typeIn(LOCALS, 'list.stream().map(x -> new ArrayList<>()).collect(Collectors.toList())')).toBe('List<ArrayList<Object>>')
+    expect(typeIn(LOCALS, 'list.stream().map(x -> { throw new RuntimeException(); }).collect(Collectors.toList())')).toBe('List<Object>')
+  })
+
   it('still offers the members of such a value', () => {
     const { model, position } = at(inMethod(`${LOCALS} list.stream().map(x -> missing(x)).toList().¦`))
     expect(text(model.receiverBefore(position)!.type)).toBe('List<_>')
+  })
+
+  it('does not choose between the static and the other method that a reference can mean', () => {
+    expect(typeIn(LOCALS, 'list.stream().map(Integer::toString).toList()')).toBeNull()
+  })
+
+  it('does not call the method of a reference without an object', () => {
+    expect(typeIn(LOCALS, 'Stream.generate(Integer::toString).toList()')).toBeNull()
   })
 
   it('does not choose between overloads for an argument it cannot type', () => {

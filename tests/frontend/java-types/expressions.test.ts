@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inMethod, marked, text, typeIn, typeOf } from './helpers'
+import { at, inMethod, marked, text, typeIn, typeOf } from './helpers'
 
 describe('literals and operators', () => {
   it.each([
@@ -93,6 +93,25 @@ describe('members of the file', () => {
     expect(typeOf('class A { int n; } class B extends A { String s; class C { Object o = «n»; } }')).toBe('int')
     expect(typeOf('class A { int n; } class B extends A { String s; class C { Object o = «B.this.s»; } }')).toBe('String')
     expect(typeOf('class A { int n; } class B extends A { String n; int m() { return «super.n»; } }')).toBe('int')
+  })
+
+  it('knows the type variable of a generic class in a class inside it, but not what it stands for elsewhere', () => {
+    const chain = 'class Chain<T> { Node node; class Node { T item; List<T> all; int size; T get() { return item; } } }'
+    expect(typeOf(chain.replace('return item', 'return «item»'))).toBe('T')
+    for (const type of ['Chain<String>', 'Chain<T>']) {
+      const user = (code: string): string => `${chain} class A<T> { void f(${type} chain) { ${code} } }`
+      expect(typeOf(user('Object o = «chain.node.size»;'))).toBe('int')
+      for (const expression of ['chain.node.item', 'chain.node.get()', 'chain.node.all.get(0)']) {
+        expect(typeOf(user(`Object o = «${expression}»;`))).toBeNull()
+        const { model, position } = at(user(`${expression}.¦`))
+        expect(model.receiverBefore(position)).toBeNull()
+      }
+      expect(typeOf(user('Object o = «chain.node.all»;'))).toBeNull()
+    }
+  })
+
+  it('types a lambda that an enum constant passes to its constructor', () => {
+    expect(typeOf('enum Op { ADD((a, b) -> «a» + b); Op(BinaryOperator<Integer> f) { } }')).toBe('Integer')
   })
 
   it('gives an anonymous class its own members and the type it extends', () => {

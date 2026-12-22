@@ -10,18 +10,15 @@ export const JAVA_LIBRARY_TABLE = `
 .notify()void
 .notifyAll()void
 .toString()String
-.wait()void
-.(long timeoutMillis)void
+.wait(long timeoutMillis)void
 .(long timeoutMillis,int nanos)void
+.()void
 @cjava.lang.String|Serializable;Comparable<String>;CharSequence
 =CASE_INSENSITIVE_ORDER Comparator<String>
 +()
-+(String original)
 +(char[] value)
 +(char[] value,int offset,int count)
 +(int[] codePoints,int offset,int count)
-+(byte[] ascii,int hibyte,int offset,int count)
-+(byte[] ascii,int hibyte)
 +(byte[] bytes,int offset,int length,String charsetName)
 +(byte[] bytes,int offset,int length,java.nio.charset.Charset charset)
 +(byte[] bytes,String charsetName)
@@ -30,6 +27,9 @@ export const JAVA_LIBRARY_TABLE = `
 +(byte[] bytes)
 +(StringBuffer buffer)
 +(StringBuilder builder)
++(byte[] ascii,int hibyte,int offset,int count)
++(byte[] ascii,int hibyte)
++(String original)
 .codePointAt(int index)int
 .codePointBefore(int index)int
 .codePointCount(int beginIndex,int endIndex)int
@@ -46,18 +46,16 @@ export const JAVA_LIBRARY_TABLE = `
 :format(String format,Object... args)String
 :(Locale l,String format,Object... args)String
 .formatted(Object... args)String
-.getBytes(int srcBegin,int srcEnd,byte[] dst,int dstBegin)void
-.(String charsetName)byte[]
+.getBytes(String charsetName)byte[]
 .(java.nio.charset.Charset charset)byte[]
 .()byte[]
+.(int srcBegin,int srcEnd,byte[] dst,int dstBegin)void
 .getChars(int srcBegin,int srcEnd,char[] dst,int dstBegin)void
 .indent(int n)String
 .indexOf(int ch)int
 .(int ch,int fromIndex)int
-.(int ch,int beginIndex,int endIndex)int
 .(String str)int
 .(String str,int fromIndex)int
-.(String str,int beginIndex,int endIndex)int
 .intern()String
 .isBlank()boolean
 :join(CharSequence delimiter,CharSequence... elements)String
@@ -79,7 +77,6 @@ export const JAVA_LIBRARY_TABLE = `
 .resolveConstantDesc(java.lang.invoke.MethodHandles.Lookup lookup)String
 .split(String regex,int limit)String[]
 .(String regex)String[]
-.splitWithDelimiters(String regex,int limit)String[]
 .startsWith(String prefix,int toffset)boolean
 .(String prefix)boolean
 .strip()String
@@ -106,23 +103,23 @@ export const JAVA_LIBRARY_TABLE = `
 :(float f)String
 :(double d)String
 @cjava.lang.StringBuilder|Appendable;CharSequence;Serializable;Comparable<StringBuilder>
++(CharSequence seq)
 +()
 +(int capacity)
 +(String str)
-+(CharSequence seq)
 .append(Object obj)StringBuilder
-.(String str)StringBuilder
 .(StringBuffer sb)StringBuilder
 .(CharSequence s)StringBuilder
 .(CharSequence s,int start,int end)StringBuilder
 .(char[] str)StringBuilder
 .(char[] str,int offset,int len)StringBuilder
 .(boolean b)StringBuilder
-.(char c)StringBuilder
-.(int i)StringBuilder
 .(long lng)StringBuilder
 .(float f)StringBuilder
 .(double d)StringBuilder
+.(String str)StringBuilder
+.(char c)StringBuilder
+.(int i)StringBuilder
 .appendCodePoint(int codePoint)StringBuilder
 .capacity()int
 .codePointAt(int index)int
@@ -149,8 +146,6 @@ export const JAVA_LIBRARY_TABLE = `
 .lastIndexOf(String str)int
 .(String str,int fromIndex)int
 .offsetByCodePoints(int index,int codePointOffset)int
-.repeat(int codePoint,int count)StringBuilder
-.(CharSequence cs,int count)StringBuilder
 .replace(int start,int end,String str)StringBuilder
 .reverse()StringBuilder
 .setCharAt(int index,char ch)void
@@ -159,23 +154,23 @@ export const JAVA_LIBRARY_TABLE = `
 .(int start,int end)String
 .trimToSize()void
 @cjava.lang.StringBuffer|Appendable;CharSequence;Serializable;Comparable<StringBuffer>
++(CharSequence seq)
 +()
 +(int capacity)
 +(String str)
-+(CharSequence seq)
 .append(Object obj)StringBuffer
-.(String str)StringBuffer
 .(StringBuffer sb)StringBuffer
 .(CharSequence s)StringBuffer
 .(CharSequence s,int start,int end)StringBuffer
 .(char[] str)StringBuffer
 .(char[] str,int offset,int len)StringBuffer
 .(boolean b)StringBuffer
-.(char c)StringBuffer
-.(int i)StringBuffer
 .(long lng)StringBuffer
 .(float f)StringBuffer
 .(double d)StringBuffer
+.(String str)StringBuffer
+.(char c)StringBuffer
+.(int i)StringBuffer
 .appendCodePoint(int codePoint)StringBuffer
 .capacity()int
 .codePointAt(int index)int
@@ -202,8 +197,6 @@ export const JAVA_LIBRARY_TABLE = `
 .lastIndexOf(String str)int
 .(String str,int fromIndex)int
 .offsetByCodePoints(int index,int codePointOffset)int
-.repeat(int codePoint,int count)StringBuffer
-.(CharSequence cs,int count)StringBuffer
 .replace(int start,int end,String str)StringBuffer
 .reverse()StringBuffer
 .setCharAt(int index,char ch)void
@@ -275,10 +268,6 @@ export const JAVA_LIBRARY_TABLE = `
 =DIRECTIONALITY_RIGHT_TO_LEFT_EMBEDDING byte
 =DIRECTIONALITY_RIGHT_TO_LEFT_OVERRIDE byte
 =DIRECTIONALITY_POP_DIRECTIONAL_FORMAT byte
-=DIRECTIONALITY_LEFT_TO_RIGHT_ISOLATE byte
-=DIRECTIONALITY_RIGHT_TO_LEFT_ISOLATE byte
-=DIRECTIONALITY_FIRST_STRONG_ISOLATE byte
-=DIRECTIONALITY_POP_DIRECTIONAL_ISOLATE byte
 =MIN_HIGH_SURROGATE char
 =MAX_HIGH_SURROGATE char
 =MIN_LOW_SURROGATE char
@@ -290,6 +279,10 @@ export const JAVA_LIBRARY_TABLE = `
 =MAX_CODE_POINT int
 =SIZE int
 =BYTES int
+=DIRECTIONALITY_LEFT_TO_RIGHT_ISOLATE byte
+=DIRECTIONALITY_RIGHT_TO_LEFT_ISOLATE byte
+=DIRECTIONALITY_FIRST_STRONG_ISOLATE byte
+=DIRECTIONALITY_POP_DIRECTIONAL_ISOLATE byte
 +(char value)
 :charCount(int codePoint)int
 .charValue()char
@@ -322,12 +315,6 @@ export const JAVA_LIBRARY_TABLE = `
 :(int codePoint)boolean
 :isDigit(char ch)boolean
 :(int codePoint)boolean
-:isEmoji(int codePoint)boolean
-:isEmojiComponent(int codePoint)boolean
-:isEmojiModifier(int codePoint)boolean
-:isEmojiModifierBase(int codePoint)boolean
-:isEmojiPresentation(int codePoint)boolean
-:isExtendedPictographic(int codePoint)boolean
 :isHighSurrogate(char ch)boolean
 :isISOControl(char ch)boolean
 :(int codePoint)boolean
@@ -395,11 +382,9 @@ export const JAVA_LIBRARY_TABLE = `
 :bitCount(int i)int
 :compare(int x,int y)int
 :compareUnsigned(int x,int y)int
-:compress(int i,int mask)int
 :decode(String nm)Integer
 .describeConstable()Optional<Integer>
 :divideUnsigned(int dividend,int divisor)int
-:expand(int i,int mask)int
 :getInteger(String nm)Integer
 :(String nm,int val)Integer
 :(String nm,Integer val)Integer
@@ -411,11 +396,11 @@ export const JAVA_LIBRARY_TABLE = `
 :numberOfLeadingZeros(int i)int
 :numberOfTrailingZeros(int i)int
 :parseInt(String s,int radix)int
-:(CharSequence s,int beginIndex,int endIndex,int radix)int
 :(String s)int
+:(CharSequence s,int beginIndex,int endIndex,int radix)int
 :parseUnsignedInt(String s,int radix)int
-:(CharSequence s,int beginIndex,int endIndex,int radix)int
 :(String s)int
+:(CharSequence s,int beginIndex,int endIndex,int radix)int
 :remainderUnsigned(int dividend,int divisor)int
 .resolveConstantDesc(java.lang.invoke.MethodHandles.Lookup lookup)Integer
 :reverse(int i)int
@@ -446,11 +431,9 @@ export const JAVA_LIBRARY_TABLE = `
 :bitCount(long i)int
 :compare(long x,long y)int
 :compareUnsigned(long x,long y)int
-:compress(long i,long mask)long
 :decode(String nm)Long
 .describeConstable()Optional<Long>
 :divideUnsigned(long dividend,long divisor)long
-:expand(long i,long mask)long
 :getLong(String nm)Long
 :(String nm,long val)Long
 :(String nm,Long val)Long
@@ -462,11 +445,11 @@ export const JAVA_LIBRARY_TABLE = `
 :numberOfLeadingZeros(long i)int
 :numberOfTrailingZeros(long i)int
 :parseLong(String s,int radix)long
-:(CharSequence s,int beginIndex,int endIndex,int radix)long
 :(String s)long
+:(CharSequence s,int beginIndex,int endIndex,int radix)long
 :parseUnsignedLong(String s,int radix)long
-:(CharSequence s,int beginIndex,int endIndex,int radix)long
 :(String s)long
+:(CharSequence s,int beginIndex,int endIndex,int radix)long
 :remainderUnsigned(long dividend,long divisor)long
 .resolveConstantDesc(java.lang.invoke.MethodHandles.Lookup lookup)Long
 :reverse(long i)long
@@ -525,9 +508,9 @@ export const JAVA_LIBRARY_TABLE = `
 :toString(byte b)String
 :toUnsignedInt(byte x)int
 :toUnsignedLong(byte x)long
-:valueOf(byte b)Byte
-:(String s,int radix)Byte
+:valueOf(String s,int radix)Byte
 :(String s)Byte
+:(byte b)Byte
 @cjava.lang.Double|Number;Comparable<Double>
 =POSITIVE_INFINITY double
 =NEGATIVE_INFINITY double
@@ -535,10 +518,9 @@ export const JAVA_LIBRARY_TABLE = `
 =MAX_VALUE double
 =MIN_NORMAL double
 =MIN_VALUE double
-=SIZE int
-=PRECISION int
 =MAX_EXPONENT int
 =MIN_EXPONENT int
+=SIZE int
 =BYTES int
 =TYPE Class<Double>
 +(double value)
@@ -570,10 +552,9 @@ export const JAVA_LIBRARY_TABLE = `
 =MAX_VALUE float
 =MIN_NORMAL float
 =MIN_VALUE float
-=SIZE int
-=PRECISION int
 =MAX_EXPONENT int
 =MIN_EXPONENT int
+=SIZE int
 =BYTES int
 =TYPE Class<Float>
 +(float value)
@@ -581,8 +562,6 @@ export const JAVA_LIBRARY_TABLE = `
 +(String s)
 :compare(float f1,float f2)int
 .describeConstable()Optional<Float>
-:float16ToFloat(short floatBinary16)float
-:floatToFloat16(float f)short
 :floatToIntBits(float value)int
 :floatToRawIntBits(float value)int
 :hashCode(float value)int
@@ -617,8 +596,8 @@ export const JAVA_LIBRARY_TABLE = `
 :logicalXor(boolean a,boolean b)boolean
 :parseBoolean(String s)boolean
 :toString(boolean b)String
-:valueOf(boolean b)Boolean
-:(String s)Boolean
+:valueOf(String s)Boolean
+:(boolean b)Boolean
 @Cjava.lang.Number|Serializable
 +()
 .byteValue()byte
@@ -630,7 +609,6 @@ export const JAVA_LIBRARY_TABLE = `
 @cjava.lang.Math|
 =E double
 =PI double
-=TAU double
 :IEEEremainder(double f1,double f2)double
 :abs(int a)int
 :(long a)long
@@ -646,37 +624,21 @@ export const JAVA_LIBRARY_TABLE = `
 :atan2(double y,double x)double
 :cbrt(double a)double
 :ceil(double a)double
-:ceilDiv(int x,int y)int
-:(long x,int y)long
-:(long x,long y)long
-:ceilDivExact(int x,int y)int
-:(long x,long y)long
-:ceilMod(int x,int y)int
-:(long x,int y)int
-:(long x,long y)long
-:clamp(long value,int min,int max)int
-:(long value,long min,long max)long
-:(double value,double min,double max)double
-:(float value,float min,float max)float
 :copySign(double magnitude,double sign)double
 :(float magnitude,float sign)float
 :cos(double a)double
 :cosh(double x)double
 :decrementExact(int a)int
 :(long a)long
-:divideExact(int x,int y)int
-:(long x,long y)long
 :exp(double a)double
 :expm1(double x)double
 :floor(double a)double
 :floorDiv(int x,int y)int
+:(long x,long y)long
 :(long x,int y)long
-:(long x,long y)long
-:floorDivExact(int x,int y)int
-:(long x,long y)long
 :floorMod(int x,int y)int
-:(long x,int y)int
 :(long x,long y)long
+:(long x,int y)int
 :fma(double a,double b,double c)double
 :(float a,float b,float c)float
 :getExponent(float f)int
@@ -687,16 +649,16 @@ export const JAVA_LIBRARY_TABLE = `
 :log(double a)double
 :log10(double a)double
 :log1p(double x)double
-:max(int a,int b)int
-:(long a,long b)long
+:max(long a,long b)long
+:(int a,int b)int
 :(float a,float b)float
 :(double a,double b)double
-:min(int a,int b)int
-:(long a,long b)long
+:min(long a,long b)long
+:(int a,int b)int
 :(float a,float b)float
 :(double a,double b)double
-:multiplyExact(int x,int y)int
-:(long x,int y)long
+:multiplyExact(long x,int y)long
+:(int x,int y)int
 :(long x,long y)long
 :multiplyFull(int x,int y)long
 :multiplyHigh(long x,long y)long
@@ -729,7 +691,6 @@ export const JAVA_LIBRARY_TABLE = `
 :toRadians(double angdeg)double
 :ulp(double d)double
 :(float f)float
-:unsignedMultiplyHigh(long x,long y)long
 @cjava.lang.StrictMath|
 ?
 @cjava.lang.System|
@@ -825,13 +786,9 @@ export const JAVA_LIBRARY_TABLE = `
 .isAlive()boolean
 .isDaemon()boolean
 .isInterrupted()boolean
-.isVirtual()boolean
 .join(long millis)void
 .(long millis,int nanos)void
 .()void
-.(Duration duration)boolean
-:ofPlatform()Thread.Builder.OfPlatform
-:ofVirtual()Thread.Builder.OfVirtual
 :onSpinWait()void
 .resume()void
 .setContextClassLoader(ClassLoader cl)void
@@ -842,12 +799,9 @@ export const JAVA_LIBRARY_TABLE = `
 .setUncaughtExceptionHandler(Thread.UncaughtExceptionHandler ueh)void
 :sleep(long millis)void
 :(long millis,int nanos)void
-:(Duration duration)void
 .start()void
-:startVirtualThread(Runnable task)Thread
 .stop()void
 .suspend()void
-.threadId()long
 :yield()void
 @ijava.lang.Thread$UncaughtExceptionHandler|
 !uncaughtException(Thread t,Throwable e)void
@@ -858,29 +812,6 @@ export const JAVA_LIBRARY_TABLE = `
 =WAITING Thread.State
 =TIMED_WAITING Thread.State
 =TERMINATED Thread.State
-@ijava.lang.Thread$Builder|
-!factory()ThreadFactory
-!inheritInheritableThreadLocals(boolean inherit)Thread.Builder
-!name(String name)Thread.Builder
-!(String prefix,long start)Thread.Builder
-!start(Runnable task)Thread
-!uncaughtExceptionHandler(Thread.UncaughtExceptionHandler ueh)Thread.Builder
-!unstarted(Runnable task)Thread
-@ijava.lang.Thread$Builder$OfVirtual|Thread.Builder
-!inheritInheritableThreadLocals(boolean inherit)Thread.Builder.OfVirtual
-!name(String name)Thread.Builder.OfVirtual
-!(String prefix,long start)Thread.Builder.OfVirtual
-!uncaughtExceptionHandler(Thread.UncaughtExceptionHandler ueh)Thread.Builder.OfVirtual
-@ijava.lang.Thread$Builder$OfPlatform|Thread.Builder
-!daemon(boolean on)Thread.Builder.OfPlatform
-.()Thread.Builder.OfPlatform
-!group(java.lang.ThreadGroup group)Thread.Builder.OfPlatform
-!inheritInheritableThreadLocals(boolean inherit)Thread.Builder.OfPlatform
-!name(String name)Thread.Builder.OfPlatform
-!(String prefix,long start)Thread.Builder.OfPlatform
-!priority(int priority)Thread.Builder.OfPlatform
-!stackSize(long stackSize)Thread.Builder.OfPlatform
-!uncaughtExceptionHandler(Thread.UncaughtExceptionHandler ueh)Thread.Builder.OfPlatform
 @ijava.lang.Runnable|
 !run()void
 @cjava.lang.Runtime|
@@ -930,7 +861,6 @@ export const JAVA_LIBRARY_TABLE = `
 @cjava.lang.Void|
 =TYPE Class<Void>
 @cjava.lang.Class<T>|Serializable
-.accessFlags()Set<java.lang.reflect.AccessFlag>
 .arrayType()Class<?>
 .asSubclass<U>(Class<U> clazz)Class<?+U>
 .cast(Object obj)T
@@ -1007,25 +937,24 @@ export const JAVA_LIBRARY_TABLE = `
 .isRecord()boolean
 .isSealed()boolean
 .isSynthetic()boolean
-.isUnnamedClass()boolean
 .newInstance()T
 .toGenericString()String
 @Cjava.lang.ClassLoader|
-#+(String name,ClassLoader parent)
 #+(ClassLoader parent)
 #+()
+#+(String name,ClassLoader parent)
 .clearAssertionStatus()void
-#.defineClass(byte[] b,int off,int len)Class<?>
-#.(String name,byte[] b,int off,int len)Class<?>
+#.defineClass(String name,byte[] b,int off,int len)Class<?>
 #.(String name,byte[] b,int off,int len,java.security.ProtectionDomain protectionDomain)Class<?>
 #.(String name,java.nio.ByteBuffer b,java.security.ProtectionDomain protectionDomain)Class<?>
+#.(byte[] b,int off,int len)Class<?>
 #.definePackage(String name,String specTitle,String specVersion,String specVendor,String implTitle,String implVersion,String implVendor,URL sealBase)Package
 #.findClass(String name)Class<?>
 #.(String moduleName,String name)Class<?>
 #.findLibrary(String libname)String
 #.findLoadedClass(String name)Class<?>
-#.findResource(String moduleName,String name)URL
-#.(String name)URL
+#.findResource(String name)URL
+#.(String moduleName,String name)URL
 #.findResources(String name)Enumeration<URL>
 #.findSystemClass(String name)Class<?>
 #.getClassLoadingLock(String className)Object
@@ -1143,8 +1072,8 @@ export const JAVA_LIBRARY_TABLE = `
 +(String s)
 @cjava.lang.ArrayIndexOutOfBoundsException|IndexOutOfBoundsException
 +()
-+(String s)
 +(int index)
++(String s)
 @cjava.lang.ArrayStoreException|RuntimeException
 +()
 +(String s)
@@ -1304,7 +1233,6 @@ export const JAVA_LIBRARY_TABLE = `
 :(long[] a,long[] b)int
 :(long[] a,int aFromIndex,int aToIndex,long[] b,int bFromIndex,int bToIndex)int
 :copyOf<T>(T[] original,int newLength)T[]
-:<T,U>(U[] original,int newLength,Class<?+T[]> newType)T[]
 :(byte[] original,int newLength)byte[]
 :(short[] original,int newLength)short[]
 :(int[] original,int newLength)int[]
@@ -1313,8 +1241,8 @@ export const JAVA_LIBRARY_TABLE = `
 :(float[] original,int newLength)float[]
 :(double[] original,int newLength)double[]
 :(boolean[] original,int newLength)boolean[]
+:<T,U>(U[] original,int newLength,Class<?+T[]> newType)T[]
 :copyOfRange<T>(T[] original,int from,int to)T[]
-:<T,U>(U[] original,int from,int to,Class<?+T[]> newType)T[]
 :(byte[] original,int from,int to)byte[]
 :(short[] original,int from,int to)short[]
 :(int[] original,int from,int to)int[]
@@ -1323,29 +1251,30 @@ export const JAVA_LIBRARY_TABLE = `
 :(float[] original,int from,int to)float[]
 :(double[] original,int from,int to)double[]
 :(boolean[] original,int from,int to)boolean[]
+:<T,U>(U[] original,int from,int to,Class<?+T[]> newType)T[]
 :deepEquals(Object[] a1,Object[] a2)boolean
 :deepHashCode(Object[] a)int
 :deepToString(Object[] a)String
 :equals(long[] a,long[] a2)boolean
-:(long[] a,int aFromIndex,int aToIndex,long[] b,int bFromIndex,int bToIndex)boolean
 :(int[] a,int[] a2)boolean
-:(int[] a,int aFromIndex,int aToIndex,int[] b,int bFromIndex,int bToIndex)boolean
 :(short[] a,short[] a2)boolean
-:(short[] a,int aFromIndex,int aToIndex,short[] b,int bFromIndex,int bToIndex)boolean
-:(char[] a,char[] a2)boolean
-:(char[] a,int aFromIndex,int aToIndex,char[] b,int bFromIndex,int bToIndex)boolean
-:(byte[] a,byte[] a2)boolean
-:(byte[] a,int aFromIndex,int aToIndex,byte[] b,int bFromIndex,int bToIndex)boolean
 :(boolean[] a,boolean[] a2)boolean
-:(boolean[] a,int aFromIndex,int aToIndex,boolean[] b,int bFromIndex,int bToIndex)boolean
 :(double[] a,double[] a2)boolean
-:(double[] a,int aFromIndex,int aToIndex,double[] b,int bFromIndex,int bToIndex)boolean
 :(float[] a,float[] a2)boolean
-:(float[] a,int aFromIndex,int aToIndex,float[] b,int bFromIndex,int bToIndex)boolean
 :(Object[] a,Object[] a2)boolean
+:(long[] a,int aFromIndex,int aToIndex,long[] b,int bFromIndex,int bToIndex)boolean
+:(int[] a,int aFromIndex,int aToIndex,int[] b,int bFromIndex,int bToIndex)boolean
+:(short[] a,int aFromIndex,int aToIndex,short[] b,int bFromIndex,int bToIndex)boolean
+:(char[] a,int aFromIndex,int aToIndex,char[] b,int bFromIndex,int bToIndex)boolean
+:(byte[] a,int aFromIndex,int aToIndex,byte[] b,int bFromIndex,int bToIndex)boolean
+:(boolean[] a,int aFromIndex,int aToIndex,boolean[] b,int bFromIndex,int bToIndex)boolean
+:(double[] a,int aFromIndex,int aToIndex,double[] b,int bFromIndex,int bToIndex)boolean
+:(float[] a,int aFromIndex,int aToIndex,float[] b,int bFromIndex,int bToIndex)boolean
 :(Object[] a,int aFromIndex,int aToIndex,Object[] b,int bFromIndex,int bToIndex)boolean
 :<T>(T[] a,T[] a2,Comparator<?-T> cmp)boolean
 :<T>(T[] a,int aFromIndex,int aToIndex,T[] b,int bFromIndex,int bToIndex,Comparator<?-T> cmp)boolean
+:(char[] a,char[] a2)boolean
+:(byte[] a,byte[] a2)boolean
 :fill(long[] a,long val)void
 :(long[] a,int fromIndex,int toIndex,long val)void
 :(int[] a,int val)void
@@ -1601,7 +1530,6 @@ export const JAVA_LIBRARY_TABLE = `
 :min<T:Comparable<?-T>>(Collection<?+T> coll)T
 :<T>(Collection<?+T> coll,Comparator<?-T> comp)T
 :nCopies<T>(int n,T o)List<T>
-:newSequencedSetFromMap<E>(SequencedMap<E,Boolean> map)SequencedSet<E>
 :newSetFromMap<E>(Map<E,Boolean> map)Set<E>
 :replaceAll<T>(List<T> list,T oldVal,T newVal)boolean
 :reverse(List<?> list)void
@@ -1610,7 +1538,6 @@ export const JAVA_LIBRARY_TABLE = `
 :rotate(List<?> list,int distance)void
 :shuffle(List<?> list)void
 :(List<?> list,Random rnd)void
-:(List<?> list,RandomGenerator rnd)void
 :singleton<T>(T o)Set<T>
 :singletonList<T>(T o)List<T>
 :singletonMap<K,V>(K key,V value)Map<K,V>
@@ -1630,9 +1557,6 @@ export const JAVA_LIBRARY_TABLE = `
 :unmodifiableMap<K,V>(Map<?+K,?+V> m)Map<K,V>
 :unmodifiableNavigableMap<K,V>(NavigableMap<K,?+V> m)NavigableMap<K,V>
 :unmodifiableNavigableSet<T>(NavigableSet<T> s)NavigableSet<T>
-:unmodifiableSequencedCollection<T>(SequencedCollection<?+T> c)SequencedCollection<T>
-:unmodifiableSequencedMap<K,V>(SequencedMap<?+K,?+V> m)SequencedMap<K,V>
-:unmodifiableSequencedSet<T>(SequencedSet<?+T> s)SequencedSet<T>
 :unmodifiableSet<T>(Set<?+T> s)Set<T>
 :unmodifiableSortedMap<K,V>(SortedMap<K,?+V> m)SortedMap<K,V>
 :unmodifiableSortedSet<T>(SortedSet<T> s)SortedSet<T>
@@ -1686,7 +1610,7 @@ export const JAVA_LIBRARY_TABLE = `
 .toGMTString()String
 .toInstant()Instant
 .toLocaleString()String
-@ijava.util.Deque<E>|Queue<E>;SequencedCollection<E>
+@ijava.util.Deque<E>|Queue<E>
 !addFirst(E e)void
 !addLast(E e)void
 !descendingIterator()Iterator<E>
@@ -1704,7 +1628,6 @@ export const JAVA_LIBRARY_TABLE = `
 !removeFirstOccurrence(Object o)boolean
 !removeLast()E
 !removeLastOccurrence(Object o)boolean
-.reversed()Deque<E>
 @Cjava.util.Dictionary<K,V>|
 +()
 !elements()Enumeration<V>
@@ -1754,15 +1677,15 @@ export const JAVA_LIBRARY_TABLE = `
 +(String fileName)
 +(String fileName,String csn)
 +(String fileName,String csn,Locale l)
-+(String fileName,java.nio.charset.Charset charset,Locale l)
 +(File file)
 +(File file,String csn)
 +(File file,String csn,Locale l)
-+(File file,java.nio.charset.Charset charset,Locale l)
 +(PrintStream ps)
 +(OutputStream os)
 +(OutputStream os,String csn)
 +(OutputStream os,String csn,Locale l)
++(String fileName,java.nio.charset.Charset charset,Locale l)
++(File file,java.nio.charset.Charset charset,Locale l)
 +(OutputStream os,java.nio.charset.Charset charset,Locale l)
 .format(String format,Object... args)Formatter
 .(Locale l,String format,Object... args)Formatter
@@ -1780,14 +1703,12 @@ export const JAVA_LIBRARY_TABLE = `
 +()
 +(Map<?+K,?+V> m)
 .clone()Object
-:newHashMap<K,V>(int numMappings)HashMap<K,V>
 @cjava.util.HashSet<E>|AbstractSet<E>;Set<E>;Cloneable;Serializable
 +()
 +(Collection<?+E> c)
 +(int initialCapacity,float loadFactor)
 +(int initialCapacity)
 .clone()Object
-:newHashSet<T>(int numElements)HashSet<T>
 @cjava.util.Hashtable<K,V>|Dictionary<K,V>;Map<K,V>;Cloneable;Serializable
 +(int initialCapacity,float loadFactor)
 +(int initialCapacity)
@@ -1817,26 +1738,23 @@ export const JAVA_LIBRARY_TABLE = `
 !hasNext()boolean
 !next()E
 .remove()void
-@cjava.util.LinkedHashMap<K,V>|HashMap<K,V>;SequencedMap<K,V>
+@cjava.util.LinkedHashMap<K,V>|HashMap<K,V>;Map<K,V>
 +(int initialCapacity,float loadFactor)
 +(int initialCapacity)
 +()
 +(Map<?+K,?+V> m)
 +(int initialCapacity,float loadFactor,boolean accessOrder)
-:newLinkedHashMap<K,V>(int numMappings)LinkedHashMap<K,V>
 #.removeEldestEntry(Map.Entry<K,V> eldest)boolean
-@cjava.util.LinkedHashSet<E>|HashSet<E>;SequencedSet<E>;Cloneable;Serializable
+@cjava.util.LinkedHashSet<E>|HashSet<E>;Set<E>;Cloneable;Serializable
 +(int initialCapacity,float loadFactor)
 +(int initialCapacity)
 +()
 +(Collection<?+E> c)
-:newLinkedHashSet<T>(int numElements)LinkedHashSet<T>
 @cjava.util.LinkedList<E>|AbstractSequentialList<E>;List<E>;Deque<E>;Cloneable;Serializable
 +()
 +(Collection<?+E> c)
 .clone()Object
-.reversed()LinkedList<E>
-@ijava.util.List<E>|SequencedCollection<E>
+@ijava.util.List<E>|Collection<E>
 !add(int index,E element)void
 !addAll(int index,Collection<?+E> c)boolean
 :copyOf<E>(Collection<?+E> coll)List<E>
@@ -1859,7 +1777,6 @@ export const JAVA_LIBRARY_TABLE = `
 :<E>(E... elements)List<E>
 !remove(int index)E
 .replaceAll(UnaryOperator<E> operator)void
-.reversed()List<E>
 !set(int index,E element)E
 .sort(Comparator<?-E> c)void
 !subList(int fromIndex,int toIndex)List<E>
@@ -1886,21 +1803,19 @@ export const JAVA_LIBRARY_TABLE = `
 =ITALY Locale
 =JAPAN Locale
 =KOREA Locale
+=CHINA Locale
+=PRC Locale
+=TAIWAN Locale
 =UK Locale
 =US Locale
 =CANADA Locale
 =CANADA_FRENCH Locale
 =ROOT Locale
-=CHINA Locale
-=PRC Locale
-=TAIWAN Locale
 =PRIVATE_USE_EXTENSION char
 =UNICODE_LOCALE_EXTENSION char
 +(String language,String country,String variant)
 +(String language,String country)
 +(String language)
-:availableLocales()Stream<Locale>
-:caseFoldLanguageTag(String languageTag)String
 .clone()Object
 :filter(List<Locale.LanguageRange> priorityList,Collection<Locale> locales,Locale.FilteringMode mode)List<Locale>
 :(List<Locale.LanguageRange> priorityList,Collection<Locale> locales)List<Locale>
@@ -1937,9 +1852,6 @@ export const JAVA_LIBRARY_TABLE = `
 .hasExtensions()boolean
 :lookup(List<Locale.LanguageRange> priorityList,Collection<Locale> locales)Locale
 :lookupTag(List<Locale.LanguageRange> priorityList,Collection<String> tags)String
-:of(String language,String country,String variant)Locale
-:(String language,String country)Locale
-:(String language)Locale
 :setDefault(Locale newLocale)void
 :(Locale.Category category,Locale newLocale)void
 .stripExtensions()Locale
@@ -2055,7 +1967,6 @@ export const JAVA_LIBRARY_TABLE = `
 !navigableKeySet()NavigableSet<K>
 !pollFirstEntry()Map.Entry<K,V>
 !pollLastEntry()Map.Entry<K,V>
-.reversed()NavigableMap<K,V>
 !subMap(K fromKey,boolean fromInclusive,K toKey,boolean toInclusive)NavigableMap<K,V>
 !tailMap(K fromKey,boolean inclusive)NavigableMap<K,V>
 @ijava.util.NavigableSet<E>|SortedSet<E>
@@ -2068,7 +1979,6 @@ export const JAVA_LIBRARY_TABLE = `
 !lower(E e)E
 !pollFirst()E
 !pollLast()E
-.reversed()NavigableSet<E>
 !subSet(E fromElement,boolean fromInclusive,E toElement,boolean toInclusive)NavigableSet<E>
 !tailSet(E fromElement,boolean inclusive)NavigableSet<E>
 @cjava.util.Objects|
@@ -2090,7 +2000,6 @@ export const JAVA_LIBRARY_TABLE = `
 :<T>(T obj,Supplier<String> messageSupplier)T
 :requireNonNullElse<T>(T obj,T defaultObj)T
 :requireNonNullElseGet<T>(T obj,Supplier<?+T> supplier)T
-:toIdentityString(Object o)String
 :toString(Object o)String
 :(Object o,String nullDefault)String
 @cjava.util.Optional<T>|
@@ -2108,8 +2017,8 @@ export const JAVA_LIBRARY_TABLE = `
 .or(Supplier<?+Optional<?+T>> supplier)Optional<T>
 .orElse(T other)T
 .orElseGet(Supplier<?+T> supplier)T
-.orElseThrow()T
-.<X:Throwable>(Supplier<?+X> exceptionSupplier)T
+.orElseThrow<X:Throwable>(Supplier<?+X> exceptionSupplier)T
+.()T
 .stream()Stream<T>
 @cjava.util.OptionalDouble|
 :empty()OptionalDouble
@@ -2121,8 +2030,8 @@ export const JAVA_LIBRARY_TABLE = `
 :of(double value)OptionalDouble
 .orElse(double other)double
 .orElseGet(DoubleSupplier supplier)double
-.orElseThrow()double
-.<X:Throwable>(Supplier<?+X> exceptionSupplier)double
+.orElseThrow<X:Throwable>(Supplier<?+X> exceptionSupplier)double
+.()double
 .stream()DoubleStream
 @cjava.util.OptionalInt|
 :empty()OptionalInt
@@ -2134,8 +2043,8 @@ export const JAVA_LIBRARY_TABLE = `
 :of(int value)OptionalInt
 .orElse(int other)int
 .orElseGet(IntSupplier supplier)int
-.orElseThrow()int
-.<X:Throwable>(Supplier<?+X> exceptionSupplier)int
+.orElseThrow<X:Throwable>(Supplier<?+X> exceptionSupplier)int
+.()int
 .stream()IntStream
 @cjava.util.OptionalLong|
 :empty()OptionalLong
@@ -2147,8 +2056,8 @@ export const JAVA_LIBRARY_TABLE = `
 :of(long value)OptionalLong
 .orElse(long other)long
 .orElseGet(LongSupplier supplier)long
-.orElseThrow()long
-.<X:Throwable>(Supplier<?+X> exceptionSupplier)long
+.orElseThrow<X:Throwable>(Supplier<?+X> exceptionSupplier)long
+.()long
 .stream()LongStream
 @ijava.util.PrimitiveIterator<T,T_CONS>|Iterator<T>
 !forEachRemaining(T_CONS action)void
@@ -2184,7 +2093,6 @@ export const JAVA_LIBRARY_TABLE = `
 @cjava.util.Random|RandomGenerator;Serializable
 +()
 +(long seed)
-:from(RandomGenerator generator)Random
 #.next(int bits)int
 .setSeed(long seed)void
 @ijava.util.RandomAccess|
@@ -2192,16 +2100,16 @@ export const JAVA_LIBRARY_TABLE = `
 +(Readable source)
 +(InputStream source)
 +(InputStream source,String charsetName)
-+(InputStream source,java.nio.charset.Charset charset)
 +(File source)
 +(File source,String charsetName)
-+(File source,java.nio.charset.Charset charset)
 +(Path source)
 +(Path source,String charsetName)
-+(Path source,java.nio.charset.Charset charset)
 +(String source)
 +(java.nio.channels.ReadableByteChannel source)
 +(java.nio.channels.ReadableByteChannel source,String charsetName)
++(InputStream source,java.nio.charset.Charset charset)
++(File source,java.nio.charset.Charset charset)
++(Path source,java.nio.charset.Charset charset)
 +(java.nio.channels.ReadableByteChannel source,java.nio.charset.Charset charset)
 .delimiter()Pattern
 .findAll(Pattern pattern)Stream<MatchResult>
@@ -2256,27 +2164,6 @@ export const JAVA_LIBRARY_TABLE = `
 .(String pattern)Scanner
 .useLocale(Locale locale)Scanner
 .useRadix(int radix)Scanner
-@ijava.util.SequencedCollection<E>|Collection<E>
-.addFirst(E e)void
-.addLast(E e)void
-.getFirst()E
-.getLast()E
-.removeFirst()E
-.removeLast()E
-!reversed()SequencedCollection<E>
-@ijava.util.SequencedMap<K,V>|Map<K,V>
-.firstEntry()Map.Entry<K,V>
-.lastEntry()Map.Entry<K,V>
-.pollFirstEntry()Map.Entry<K,V>
-.pollLastEntry()Map.Entry<K,V>
-.putFirst(K k,V v)V
-.putLast(K k,V v)V
-!reversed()SequencedMap<K,V>
-.sequencedEntrySet()SequencedSet<Map.Entry<K,V>>
-.sequencedKeySet()SequencedSet<K>
-.sequencedValues()SequencedCollection<V>
-@ijava.util.SequencedSet<E>|SequencedCollection<E>;Set<E>
-!reversed()SequencedSet<E>
 @ijava.util.Set<E>|Collection<E>
 :copyOf<E>(Collection<?+E> coll)Set<E>
 :of<E>()Set<E>
@@ -2291,20 +2178,18 @@ export const JAVA_LIBRARY_TABLE = `
 :<E>(E e1,E e2,E e3,E e4,E e5,E e6,E e7,E e8,E e9)Set<E>
 :<E>(E e1,E e2,E e3,E e4,E e5,E e6,E e7,E e8,E e9,E e10)Set<E>
 :<E>(E... elements)Set<E>
-@ijava.util.SortedMap<K,V>|SequencedMap<K,V>
+@ijava.util.SortedMap<K,V>|Map<K,V>
 !comparator()Comparator<?-K>
 !firstKey()K
 !headMap(K toKey)SortedMap<K,V>
 !lastKey()K
-.reversed()SortedMap<K,V>
 !subMap(K fromKey,K toKey)SortedMap<K,V>
 !tailMap(K fromKey)SortedMap<K,V>
-@ijava.util.SortedSet<E>|Set<E>;SequencedSet<E>
+@ijava.util.SortedSet<E>|Set<E>
 !comparator()Comparator<?-E>
 !first()E
 !headSet(E toElement)SortedSet<E>
 !last()E
-.reversed()SortedSet<E>
 !subSet(E fromElement,E toElement)SortedSet<E>
 !tailSet(E fromElement)SortedSet<E>
 @ijava.util.Spliterator<T>|
@@ -2464,7 +2349,6 @@ export const JAVA_LIBRARY_TABLE = `
 +(int initialCapacity)
 +()
 +(Map<?+K,?+V> m)
-:newWeakHashMap<K,V>(int numMappings)WeakHashMap<K,V>
 @cjava.util.ConcurrentModificationException|RuntimeException
 +()
 +(String message)
@@ -2481,9 +2365,9 @@ export const JAVA_LIBRARY_TABLE = `
 .getKey()String
 @cjava.util.NoSuchElementException|RuntimeException
 +()
++(String s)
 +(String s,Throwable cause)
 +(Throwable cause)
-+(String s)
 @ijava.util.function.BiConsumer<T,U>|
 !accept(T t,U u)void
 .andThen(BiConsumer<?-T,?-U> after)BiConsumer<T,U>
@@ -2959,23 +2843,20 @@ export const JAVA_LIBRARY_TABLE = `
 @ijava.util.regex.MatchResult|
 !end()int
 !(int group)int
-.(String name)int
 !group()String
 !(int group)String
-.(String name)String
 !groupCount()int
-.hasMatch()boolean
-.namedGroups()Map<String,Integer>
 !start()int
 !(int group)int
-.(String name)int
 @cjava.util.regex.Matcher|MatchResult
 .appendReplacement(StringBuffer sb,String replacement)Matcher
 .(StringBuilder sb,String replacement)Matcher
 .appendTail(StringBuffer sb)StringBuffer
 .(StringBuilder sb)StringBuilder
+.end(String name)int
 .find()boolean
 .(int start)boolean
+.group(String name)String
 .hasAnchoringBounds()boolean
 .hasTransparentBounds()boolean
 .hitEnd()boolean
@@ -2994,6 +2875,7 @@ export const JAVA_LIBRARY_TABLE = `
 .reset()Matcher
 .(CharSequence input)Matcher
 .results()Stream<MatchResult>
+.start(String name)int
 .toMatchResult()MatchResult
 .useAnchoringBounds(boolean b)Matcher
 .usePattern(Pattern newPattern)Matcher
@@ -3015,13 +2897,11 @@ export const JAVA_LIBRARY_TABLE = `
 .flags()int
 .matcher(CharSequence input)Matcher
 :matches(String regex,CharSequence input)boolean
-.namedGroups()Map<String,Integer>
 .pattern()String
 :quote(String s)String
 .split(CharSequence input,int limit)String[]
 .(CharSequence input)String[]
 .splitAsStream(CharSequence input)Stream<String>
-.splitWithDelimiters(CharSequence input,int limit)String[]
 @cjava.util.regex.PatternSyntaxException|IllegalArgumentException
 +(String desc,String regex,int index)
 .getDescription()String
@@ -3304,9 +3184,8 @@ export const JAVA_LIBRARY_TABLE = `
 +(Throwable cause)
 @ijava.util.concurrent.Executor|
 !execute(Runnable command)void
-@ijava.util.concurrent.ExecutorService|Executor;AutoCloseable
+@ijava.util.concurrent.ExecutorService|Executor
 !awaitTermination(long timeout,TimeUnit unit)boolean
-.close()void
 !invokeAll<T>(Collection<?+Callable<T>> tasks)List<Future<T>>
 !<T>(Collection<?+Callable<T>> tasks,long timeout,TimeUnit unit)List<Future<T>>
 !invokeAny<T>(Collection<?+Callable<T>> tasks)T
@@ -3334,8 +3213,6 @@ export const JAVA_LIBRARY_TABLE = `
 :(ThreadFactory threadFactory)ExecutorService
 :newSingleThreadScheduledExecutor()ScheduledExecutorService
 :(ThreadFactory threadFactory)ScheduledExecutorService
-:newThreadPerTaskExecutor(ThreadFactory threadFactory)ExecutorService
-:newVirtualThreadPerTaskExecutor()ExecutorService
 :newWorkStealingPool(int parallelism)ExecutorService
 :()ExecutorService
 :privilegedCallable<T>(Callable<T> callable)Callable<T>
@@ -3353,7 +3230,6 @@ export const JAVA_LIBRARY_TABLE = `
 :commonPool()ForkJoinPool
 #.drainTasksTo(Collection<?-ForkJoinTask<?>> c)int
 .execute(ForkJoinTask<?> task)void
-.externalSubmit<T>(ForkJoinTask<T> task)ForkJoinTask<T>
 .getActiveThreadCount()int
 .getAsyncMode()boolean
 :getCommonPoolParallelism()int
@@ -3369,12 +3245,10 @@ export const JAVA_LIBRARY_TABLE = `
 .invoke<T>(ForkJoinTask<T> task)T
 .isQuiescent()boolean
 .isTerminating()boolean
-.lazySubmit<T>(ForkJoinTask<T> task)ForkJoinTask<T>
 :managedBlock(ForkJoinPool.ManagedBlocker blocker)void
 #.newTaskFor<T>(Runnable runnable,T value)RunnableFuture<T>
 #.<T>(Callable<T> callable)RunnableFuture<T>
 #.pollSubmission()ForkJoinTask<?>
-.setParallelism(int size)int
 .submit<T>(ForkJoinTask<T> task)ForkJoinTask<T>
 .<T>(Callable<T> task)ForkJoinTask<T>
 .<T>(Runnable task,T result)ForkJoinTask<T>
@@ -3389,7 +3263,6 @@ export const JAVA_LIBRARY_TABLE = `
 :adapt(Runnable runnable)ForkJoinTask<?>
 :<T>(Runnable runnable,T result)ForkJoinTask<T>
 :<T>(Callable<?+T> callable)ForkJoinTask<T>
-:adaptInterruptible<T>(Callable<?+T> callable)ForkJoinTask<T>
 .compareAndSetForkJoinTaskTag(short expect,short update)boolean
 .complete(V value)void
 .completeExceptionally(Throwable ex)void
@@ -3417,26 +3290,16 @@ export const JAVA_LIBRARY_TABLE = `
 .quietlyComplete()void
 .quietlyInvoke()void
 .quietlyJoin()void
-.(long timeout,TimeUnit unit)boolean
-.quietlyJoinUninterruptibly(long timeout,TimeUnit unit)boolean
 .reinitialize()void
 .setForkJoinTaskTag(short newValue)short
 #!setRawResult(V value)void
 .tryUnfork()boolean
 @ijava.util.concurrent.Future<V>|
 !cancel(boolean mayInterruptIfRunning)boolean
-.exceptionNow()Throwable
 !get()V
 !(long timeout,TimeUnit unit)V
 !isCancelled()boolean
 !isDone()boolean
-.resultNow()V
-.state()Future.State
-@ejava.util.concurrent.Future$State|Enum<Future.State>
-=RUNNING Future.State
-=SUCCESS Future.State
-=FAILED Future.State
-=CANCELLED Future.State
 @cjava.util.concurrent.FutureTask<V>|RunnableFuture<V>
 +(Callable<V> callable)
 +(Runnable runnable,V result)
@@ -3899,8 +3762,8 @@ export const JAVA_LIBRARY_TABLE = `
 .(long time,TimeUnit unit)long
 .tryUnlockRead()boolean
 .tryUnlockWrite()boolean
-.tryWriteLock()long
-.(long time,TimeUnit unit)long
+.tryWriteLock(long time,TimeUnit unit)long
+.()long
 .unlock(long stamp)void
 .unlockRead(long stamp)void
 .unlockWrite(long stamp)void
@@ -3910,7 +3773,6 @@ export const JAVA_LIBRARY_TABLE = `
 @cjava.math.BigDecimal|Number;Comparable<BigDecimal>
 =ZERO BigDecimal
 =ONE BigDecimal
-=TWO BigDecimal
 =TEN BigDecimal
 =ROUND_UP int
 =ROUND_DOWN int
@@ -3941,12 +3803,12 @@ export const JAVA_LIBRARY_TABLE = `
 .add(BigDecimal augend)BigDecimal
 .(BigDecimal augend,MathContext mc)BigDecimal
 .byteValueExact()byte
-.divide(BigDecimal divisor,int scale,int roundingMode)BigDecimal
-.(BigDecimal divisor,int scale,RoundingMode roundingMode)BigDecimal
-.(BigDecimal divisor,int roundingMode)BigDecimal
+.divide(BigDecimal divisor,int scale,RoundingMode roundingMode)BigDecimal
 .(BigDecimal divisor,RoundingMode roundingMode)BigDecimal
 .(BigDecimal divisor)BigDecimal
 .(BigDecimal divisor,MathContext mc)BigDecimal
+.(BigDecimal divisor,int scale,int roundingMode)BigDecimal
+.(BigDecimal divisor,int roundingMode)BigDecimal
 .divideAndRemainder(BigDecimal divisor)BigDecimal[]
 .(BigDecimal divisor,MathContext mc)BigDecimal[]
 .divideToIntegralValue(BigDecimal divisor)BigDecimal
@@ -3972,8 +3834,8 @@ export const JAVA_LIBRARY_TABLE = `
 .scale()int
 .scaleByPowerOfTen(int n)BigDecimal
 .setScale(int newScale,RoundingMode roundingMode)BigDecimal
-.(int newScale,int roundingMode)BigDecimal
 .(int newScale)BigDecimal
+.(int newScale,int roundingMode)BigDecimal
 .shortValueExact()short
 .signum()int
 .sqrt(MathContext mc)BigDecimal
@@ -3992,16 +3854,16 @@ export const JAVA_LIBRARY_TABLE = `
 @cjava.math.BigInteger|Number;Comparable<BigInteger>
 =ZERO BigInteger
 =ONE BigInteger
-=TWO BigInteger
 =TEN BigInteger
-+(byte[] val,int off,int len)
+=TWO BigInteger
 +(byte[] val)
-+(int signum,byte[] magnitude,int off,int len)
 +(int signum,byte[] magnitude)
 +(String val,int radix)
 +(String val)
 +(int numBits,Random rnd)
 +(int bitLength,int certainty,Random rnd)
++(byte[] val,int off,int len)
++(int signum,byte[] magnitude,int off,int len)
 .abs()BigInteger
 .add(BigInteger val)BigInteger
 .and(BigInteger val)BigInteger
@@ -4028,7 +3890,6 @@ export const JAVA_LIBRARY_TABLE = `
 .nextProbablePrime()BigInteger
 .not()BigInteger
 .or(BigInteger val)BigInteger
-.parallelMultiply(BigInteger val)BigInteger
 .pow(int exponent)BigInteger
 :probablePrime(int bitLength,Random rnd)BigInteger
 .remainder(BigInteger val)BigInteger
@@ -4089,8 +3950,8 @@ export const JAVA_LIBRARY_TABLE = `
 .size()int
 .toByteArray()byte[]
 .toString(String charsetName)String
-.(java.nio.charset.Charset charset)String
 .(int hibyte)String
+.(java.nio.charset.Charset charset)String
 .writeBytes(byte[] b)void
 .writeTo(OutputStream out)void
 @ijava.io.Closeable|AutoCloseable
@@ -4238,8 +4099,8 @@ export const JAVA_LIBRARY_TABLE = `
 .(byte[] b)int
 .(byte[] b,int off,int len)int
 .readAllBytes()byte[]
-.readNBytes(int len)byte[]
-.(byte[] b,int off,int len)int
+.readNBytes(byte[] b,int off,int len)int
+.(int len)byte[]
 .reset()void
 .skip(long n)long
 .skipNBytes(long n)void
@@ -4266,17 +4127,16 @@ export const JAVA_LIBRARY_TABLE = `
 +(OutputStream out)
 +(OutputStream out,boolean autoFlush)
 +(OutputStream out,boolean autoFlush,String encoding)
-+(OutputStream out,boolean autoFlush,java.nio.charset.Charset charset)
 +(String fileName)
 +(String fileName,String csn)
-+(String fileName,java.nio.charset.Charset charset)
 +(File file)
 +(File file,String csn)
++(OutputStream out,boolean autoFlush,java.nio.charset.Charset charset)
++(String fileName,java.nio.charset.Charset charset)
 +(File file,java.nio.charset.Charset charset)
 .append(CharSequence csq)PrintStream
 .(CharSequence csq,int start,int end)PrintStream
 .(char c)PrintStream
-.charset()java.nio.charset.Charset
 .checkError()boolean
 #.clearError()void
 .format(String format,Object... args)PrintStream
@@ -4309,12 +4169,12 @@ export const JAVA_LIBRARY_TABLE = `
 +(Writer out,boolean autoFlush)
 +(OutputStream out)
 +(OutputStream out,boolean autoFlush)
-+(OutputStream out,boolean autoFlush,java.nio.charset.Charset charset)
 +(String fileName)
 +(String fileName,String csn)
-+(String fileName,java.nio.charset.Charset charset)
 +(File file)
 +(File file,String csn)
++(OutputStream out,boolean autoFlush,java.nio.charset.Charset charset)
++(String fileName,java.nio.charset.Charset charset)
 +(File file,java.nio.charset.Charset charset)
 .append(CharSequence csq)PrintWriter
 .(CharSequence csq,int start,int end)PrintWriter
@@ -4428,7 +4288,6 @@ export const JAVA_LIBRARY_TABLE = `
 .getQuery()String
 .getRef()String
 .getUserInfo()String
-:of(java.net.URI uri,java.net.URLStreamHandler handler)URL
 .openConnection()java.net.URLConnection
 .(java.net.Proxy proxy)java.net.URLConnection
 .openStream()InputStream
@@ -4563,7 +4422,6 @@ export const JAVA_LIBRARY_TABLE = `
 .getSeconds()long
 .getUnits()List<java.time.temporal.TemporalUnit>
 .isNegative()boolean
-.isPositive()boolean
 .isZero()boolean
 .minus(Duration duration)Duration
 .(long amountToSubtract,java.time.temporal.TemporalUnit unit)Duration

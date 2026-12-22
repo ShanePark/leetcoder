@@ -109,7 +109,7 @@ export class Members {
 
   /** Methods of a class by name, without those that another one in the list overrides. */
   private methodsNamed(className: string, name: string | null): JavaMethodInfo[] {
-    const key = `${className} ${name ?? ''}`
+    const key = name === null ? className : `${className} ${name}`
     const known = this.named.get(key)
     if (known) return known
     const result: JavaMethodInfo[] = []

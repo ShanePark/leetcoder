@@ -29,7 +29,7 @@ import {
 
 const MARKERS = new Set(['java.io.Serializable', 'java.lang.Cloneable', 'java.lang.constant.Constable', 'java.lang.constant.ConstantDesc'])
 
-type BoundKind = 'equal' | 'lower' | 'upper'
+export type BoundKind = 'equal' | 'lower' | 'upper'
 
 let nextInferenceVariable = 1
 
@@ -43,7 +43,7 @@ export class InferenceVariable implements JavaTypeVariable {
   lower: JavaType[] = []
   upper: JavaType[] = []
   resolution: JavaType | null = null
-  /** Set when an argument that constrains the variable has no known type. */
+  /** Set when something that constrains the variable has no known type. */
   isIncomplete = false
   /** Set when an argument that may constrain the variable has not been written yet. */
   isAwaited = false
@@ -56,6 +56,21 @@ export class InferenceVariable implements JavaTypeVariable {
 
 export function isInference(type: JavaType): boolean {
   return type instanceof InferenceVariable && !type.resolution
+}
+
+/** Note that something without a known type takes part in deciding these variables. */
+export function markIncomplete(type: JavaType): void {
+  someType(type, (part) => {
+    if (part instanceof InferenceVariable) part.isIncomplete = true
+    return false
+  })
+}
+
+/** A type that is not known may be related to any other one, but it cannot decide what the other one leaves open. */
+function assumeRelated(left: JavaType, right: JavaType): true {
+  markIncomplete(left)
+  markIncomplete(right)
+  return true
 }
 
 export function mentionsInference(type: JavaType): boolean {
@@ -143,7 +158,8 @@ export class Relations {
 
   /** Whether `from` is a subtype of `to`; bounds are added to inference variables on either side. */
   subtype(from: JavaType, to: JavaType): boolean {
-    if (from === to || from.kind === 'unknown' || to.kind === 'unknown') return true
+    if (from === to) return true
+    if (from.kind === 'unknown' || to.kind === 'unknown') return assumeRelated(from, to)
     if (from instanceof InferenceVariable && from.resolution) return this.subtype(from.resolution, to)
     if (to instanceof InferenceVariable && to.resolution) return this.subtype(from, to.resolution)
     if (to instanceof InferenceVariable) return this.addBound(to, 'lower', from)
@@ -228,7 +244,8 @@ export class Relations {
   }
 
   equate(left: JavaType, right: JavaType): boolean {
-    if (left === right || left.kind === 'unknown' || right.kind === 'unknown') return true
+    if (left === right) return true
+    if (left.kind === 'unknown' || right.kind === 'unknown') return assumeRelated(left, right)
     if (left instanceof InferenceVariable && left.resolution) return this.equate(left.resolution, right)
     if (right instanceof InferenceVariable && right.resolution) return this.equate(left, right.resolution)
     if (left instanceof InferenceVariable) return this.addBound(left, 'equal', right)
@@ -247,7 +264,7 @@ export class Relations {
 
   /** Assignment and loose invocation: subtyping plus boxing, unboxing and unchecked conversion. */
   compatible(from: JavaType, to: JavaType): boolean {
-    if (from.kind === 'unknown' || to.kind === 'unknown') return true
+    if (from.kind === 'unknown' || to.kind === 'unknown') return assumeRelated(from, to)
     if (from instanceof InferenceVariable && from.resolution) return this.compatible(from.resolution, to)
     if (to instanceof InferenceVariable && to.resolution) return this.compatible(from, to.resolution)
     if (from.kind === 'void' || to.kind === 'void') return from.kind === to.kind

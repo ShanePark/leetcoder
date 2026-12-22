@@ -125,9 +125,9 @@ export function tokenizeJava(source: string): JavaTokens {
 function quotedEnd(source: string, start: number, quote: string): number {
   for (let index = start + 1; index < source.length; index += 1) {
     const char = source[index]
-    if (char === '\\') index += 1
-    else if (char === quote) return index + 1
-    else if (char === '\n' || char === '\r') return index
+    if (char === quote) return index + 1
+    if (char === '\n' || char === '\r') return index
+    if (char === '\\' && source[index + 1] !== '\n' && source[index + 1] !== '\r') index += 1
   }
   return source.length
 }

@@ -4,7 +4,7 @@ import type { InferenceContext } from './inference'
 import { isBundledClass } from './library'
 import { Members, type FieldMatch } from './members'
 import { Records } from './records'
-import { InferenceVariable, Relations, solved } from './relations'
+import { Relations, solved } from './relations'
 import { walkScopes } from './scope'
 import {
   forEachChild,
@@ -27,12 +27,14 @@ import {
   INT,
   NULL,
   STRING,
+  UNKNOWN,
   binaryPromotion,
   boxed,
   classType,
   isClass,
   isComplete,
   isPrimitive,
+  mapType,
   primitiveType,
   sameType,
   unaryPromotion,
@@ -501,18 +503,18 @@ export class Attribution {
   /** Drop types that hold something unknown or a type variable that has no meaning at `place`. */
   presentable(type: JavaType | null, place: JavaNode): JavaType | null {
     if (!type || type.kind === 'unknown') return null
-    const clean = withoutCaptures(solved(type))
-    return isComplete(clean) && this.isInScope(clean, place) ? clean : null
+    const clean = this.withoutForeignVariables(withoutCaptures(solved(type)), place)
+    return isComplete(clean) ? clean : null
   }
 
-  private isInScope(type: JavaType, place: JavaNode): boolean {
-    switch (type.kind) {
-      case 'typeVariable': return !(type instanceof InferenceVariable) && this.classes.resolveName(type.name, place)?.kind === 'typeVariable'
-      case 'class': return type.args.every((arg) => this.isInScope(arg, place))
-      case 'array': return this.isInScope(type.element, place)
-      case 'wildcard': return !type.bound || this.isInScope(type.bound, place)
-      default: return true
-    }
+  /**
+   * Take type variables that have no meaning at `place` for unknown. A member of an inner class can leave one of the generic
+   * class around it, whose arguments the type of the inner class does not tell.
+   */
+  withoutForeignVariables(type: JavaType, place: JavaNode): JavaType {
+    if (type.kind !== 'typeVariable') return mapType(type, (part) => this.withoutForeignVariables(part, place))
+    const named = this.classes.resolveName(type.name, place)
+    return named && sameType(named, type) ? type : UNKNOWN
   }
 }
 

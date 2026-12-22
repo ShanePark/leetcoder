@@ -538,8 +538,11 @@ class StatementScanner {
       && !(text === '>' && this.endsType(last)) && !(text === '*' && this.text(last - 1) === '.') && !(text === '?' && this.isWildcard(last))) {
       missing.text = '0'
     } else if (this.text(next) !== ',' && this.text(last - 1) === 'new' && PRIMITIVES.has(text)) missing.text = '[0]'
-    else if (this.text(next) !== ',' && (kind[last] === TOKEN_NAME || text === '>') && this.isCreation(last)) {
-      const type = this.tokens.text.slice(this.beforeType(last), last + 1)
+    else if (this.text(next) !== ',' && (kind[last] === TOKEN_NAME || text === '>')) {
+      const before = this.beforeType(last)
+      // The size in `new int[n` is no class name, and its `new` stands outside the brackets.
+      if (before < start || this.text(before) !== 'new') return
+      const type = this.tokens.text.slice(before, last + 1)
       const depth = type.filter((word) => word === '<').length - type.filter((word) => word === '>').length
       missing.text = `${'>'.repeat(Math.max(0, depth))}()`
     }

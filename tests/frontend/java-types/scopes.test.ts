@@ -12,6 +12,7 @@ describe('variables that can be named', () => {
     ['int a = 1, b = ¦;', ['int a']],
     ['int a = ¦;', []],
     ['{ int a = 1; } ¦', []],
+    ['{ int a = 1; }¦', []],
     ['for (int i = 0; i < 3; i++) { int j = 0; ¦ }', ['int j', 'int i']],
     ['for (int i = 0; ¦', ['int i']],
     ['for (int i = 0; i < 3; i++) ¦', ['int i']],

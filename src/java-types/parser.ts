@@ -576,7 +576,11 @@ class Parser {
     if (this.is('public', at) || this.is('private', at) || this.is('protected', at)) return true
     if (this.is('static', at) && !this.isTypeKeyword(at + 1)) return true
     while (this.is('final', at) || this.is('abstract', at)) at += 1
-    return this.is('void', at) && this.isName(at + 1) && this.is('(', at + 2)
+    if (this.is('void', at)) return this.isName(at + 1) && this.is('(', at + 2)
+    const name = this.skipType(at)
+    if (name < 0 || !this.isName(name) || !this.is('(', name + 1) || this.isWord('record', at)) return false
+    const end = this.skipGroup(name + 1)
+    return this.is('{', end) || this.is('throws', end)
   }
 
   private statement(): StatementNode {

@@ -44,10 +44,7 @@ const PRIMITIVE_TYPES = Object.fromEntries((
 ).map((name) => [name, { kind: 'primitive', name }])) as unknown as Record<JavaPrimitiveName, JavaPrimitiveType>
 
 export const BOOLEAN = PRIMITIVE_TYPES.boolean
-export const CHAR = PRIMITIVE_TYPES.char
 export const INT = PRIMITIVE_TYPES.int
-export const LONG = PRIMITIVE_TYPES.long
-export const DOUBLE = PRIMITIVE_TYPES.double
 
 export function primitiveType(name: string): JavaPrimitiveType | null {
   return Object.hasOwn(PRIMITIVE_TYPES, name) ? PRIMITIVE_TYPES[name as JavaPrimitiveName] : null

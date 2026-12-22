@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { at, inMethod, text } from './helpers'
+import { at, inMethod, text, typeOf } from './helpers'
 
 const LOCALS = `
   Map<String, Integer> map = new HashMap<>();
@@ -170,6 +170,26 @@ describe('a lambda whose body does not return its value yet', () => {
   })
 })
 
+describe('a block that is not closed', () => {
+  it.each([
+    'public int next(String word) {', 'static int next(String word) {', 'void next(String word) {', 'int next(String word) {', 'Node next(String word) {',
+    'final int[][] next(String word) {', 'Map.Entry<String, List<Integer>> next(String word) throws Exception {', '@Deprecated T[] next(String word) {',
+  ])('ends before the method %s', (header) => {
+    expect(typeOf(`class A<T> {\n    void f(int n) {\n        while (n > 0) {\n            n--;\n    }\n\n    ${header}\n        return «word».length();\n    }\n}`)).toBe('String')
+  })
+
+  it.each(['record Pair(int a, int b) { }', 'final record Pair(int a, int b) { }', 'Object o = make(n);', 'Runnable r = () -> { };', 'wor make(n);'])('goes on after %s', (statement) => {
+    expect(typeOf(`class A { void f(String word, int n) { while (n > 0) { ${statement} «word».trim(); } } }`)).toBe('String')
+  })
+})
+
+describe('a literal that is not closed', () => {
+  it.each(['"abc', "'a", '"abc\\', "'\\", '"a\\"'])('ends with its line: %s', (literal) => {
+    expect(typeOf(inMethod(`String t = ${literal}\n        int n = 1;\n        return «n»;`))).toBe('int')
+    expect(typeOf(inMethod(`String t = ${literal}\r\n        int n = 1;\r\n        return «n»;`))).toBe('int')
+  })
+})
+
 describe('an argument list that is not closed', () => {
   // A word that starts no expression used to be read again and again.
   it.each([
@@ -178,6 +198,13 @@ describe('an argument list that is not closed', () => {
   ])('ends before %s', (statement, type) => {
     expect(receiver(inMethod(LOCALS + statement))).toBe(type)
   })
+})
+
+it('knows the members of a class after a method of it without a name was asked for', () => {
+  const { model, position } = at(inMethod(`${LOCALS} map.merge(k, 1, Integer::¦);`))
+  expect(model.callAt(position)?.name).toBe('merge')
+  const { type } = model.receiverBefore(position)!
+  expect(model.membersOf(type, { position }).methods.map(({ name }) => name)).toContain('sum')
 })
 
 describe('an assertion', () => {

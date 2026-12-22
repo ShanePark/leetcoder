@@ -15,7 +15,10 @@ export interface JavaTextRange {
  */
 export class JavaSyntax {
   constructor(
-    /** The text that `tree` was read from: the source, with what is missing written over blanks, so that offsets are the same. */
+    /**
+     * The text that `tree` was read from: the source, with what is missing written over blanks, so that offsets are the same.
+     * A token that nothing can complete is blanked or moved, so this text must never take the place of the source.
+     */
     readonly source: string,
     readonly tree: Tree,
     /** The code that was completed, as it stands in the file, apart from statements that only lack their semicolon. */

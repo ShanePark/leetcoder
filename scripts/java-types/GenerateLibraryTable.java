@@ -46,6 +46,9 @@ import javax.tools.ToolProvider;
 /**
  * Writes src/java-types/library-data.ts, the bundled signature table of the Java type engine.
  *
+ * The JDK classes are those of Java 17 whatever JDK this runs on: the test runner compiles with that one, where a newer
+ * method such as `List.removeLast()` does not exist.
+ *
  * Run from the repository root with a full JDK 21 (its lib/src.zip supplies parameter names):
  *
  *   java scripts/java-types/GenerateLibraryTable.java src/java-types/library-data.ts <assertj-core.jar:junit-jupiter-api.jar>
@@ -65,6 +68,7 @@ import javax.tools.ToolProvider;
  * Members that only repeat an inherited signature are omitted.
  */
 public class GenerateLibraryTable {
+    private static final String JAVA_RELEASE = "17";
     private static final Map<String, String> PACKAGES = new LinkedHashMap<>();
 
     static {
@@ -82,7 +86,7 @@ public class GenerateLibraryTable {
             + "DoubleSummaryStatistics EnumMap EnumSet Enumeration Formatter GregorianCalendar HashMap HashSet Hashtable HexFormat IdentityHashMap "
             + "IntSummaryStatistics Iterator LinkedHashMap LinkedHashSet LinkedList List ListIterator Locale LongSummaryStatistics "
             + "Map NavigableMap NavigableSet Objects Optional OptionalDouble OptionalInt OptionalLong PrimitiveIterator "
-            + "PriorityQueue Properties Queue Random RandomAccess Scanner SequencedCollection SequencedMap SequencedSet Set "
+            + "PriorityQueue Properties Queue Random RandomAccess Scanner Set "
             + "SortedMap SortedSet Spliterator Spliterators SplittableRandom Stack StringJoiner StringTokenizer Timer TimerTask "
             + "TreeMap TreeSet UUID Vector WeakHashMap ConcurrentModificationException EmptyStackException "
             + "InputMismatchException MissingResourceException NoSuchElementException");
@@ -147,7 +151,7 @@ public class GenerateLibraryTable {
         StandardJavaFileManager files = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8);
         files.setLocation(StandardLocation.CLASS_PATH, java.util.Arrays.stream(classPath.split(File.pathSeparator))
             .filter(entry -> !entry.isEmpty()).map(File::new).collect(Collectors.toList()));
-        JavacTask task = (JavacTask) compiler.getTask(null, files, null, List.of("-proc:none"), null,
+        JavacTask task = (JavacTask) compiler.getTask(null, files, null, List.of("-proc:none", "--release", JAVA_RELEASE), null,
             List.of(source("Empty.java", "class Empty {}")));
         task.analyze();
         GenerateLibraryTable generator = new GenerateLibraryTable(task, readParameterNames(compiler));
