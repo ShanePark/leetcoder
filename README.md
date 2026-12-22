@@ -38,16 +38,22 @@ You write the solution yourself; the app takes care of everything around it.
   read its description, and create a solution; the daily card shows a disabled
   **Opened** button while that file is open. Browse by difficulty,
   search files and saved contents, and duplicate, rename, or delete solutions.
-- **Java assistance:** complete local symbols, members, field chains through
-  classes in the same file, collections, supported Stream chains, and classpath
-  library APIs, with overload and parameter hints.
-- **Editing:** use live templates, automatic imports, formatting that keeps the
-  cursor in place, JavaDoc (filled from a copied `Runtime` result), find in file, a jump to the next compiler error,
-  same-file navigation and usage highlighting, and supported renaming,
-  variable/method extraction, inlining, and intentions such as creating a method
-  on a class in the same file or adding a parameter and updating its calls.
-  Debug badges offer **Delete** for one statement and **Delete all** for the
-  current file. Each action takes one undo step.
+- **Java assistance:** complete variables, members, constructors, types,
+  methods to override, and names for new variables, with what fits the expected
+  type first. Types are read from the unfinished code, through chains of calls,
+  generics, and lambda parameters, for classes in the same file, the Java
+  library, and the classpath. Calls show their overloads and parameters.
+- **Editing:** use live and postfix templates (`fori`, `words.for`), automatic
+  imports, statement completion, formatting that keeps the cursor in place,
+  JavaDoc (filled from a copied `Runtime` result), find in file, a jump to the
+  next compiler error, and same-file navigation with a way back.
+- **Refactoring:** rename variables, methods, classes, and labels in place with
+  a check for conflicts, introduce variables, extract methods, and inline both
+  only where the behavior stays the same; a refusal says why. Code actions
+  (Alt+Enter) create missing methods, fields, and classes, change parameters
+  with their calls, and convert loops and conditions. Debug badges offer
+  **Delete** for one statement and **Delete all** for the current file. Each
+  action takes one undo step.
 - **Tests:** run the class with **Run** or the test at the cursor with
   **Run selected**, follow progress, stop execution, and inspect results and
   output. A verdict line tops the test list, and a draggable split separates the

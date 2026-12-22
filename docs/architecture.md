@@ -29,6 +29,9 @@ flowchart LR
   app --> ui[views and controllers]
   app --> editor[editor facade]
   editor --> completions[completion facade]
+  editor --> refactor[Java refactoring facade]
+  completions --> types[Java type engine]
+  refactor --> types
   app --> services[frontend services]
   ui --> backend[backend facade / client]
   services --> backend
@@ -57,7 +60,8 @@ claims. Choose exact files before assigning independent work.
 | Backend boundary | `src/backend.ts`, `src/backend/{contracts,client,transport,errors}.ts`, `src/backend/normalizers/` | Compatibility barrel; DTOs and `BackendClient`; command composition; invoke/events/progress; error classification; native/older-response adaptation. Normalizers share guards/coercions in `common.ts`. Depends on domain `ProblemFilePlan` and Tauri APIs. |
 | Problem domain | `src/domain/` | Naming, difficulty/package mapping, method extraction, scaffold planning/rendering. `index.ts` is the public entry; no DOM, Tauri, or CodeMirror dependencies. |
 | Editor | `src/editor.ts`, `src/editor/` | `JavaEditor`, keymap and platform matcher wiring; editing/refactoring, intentions, statement completion, navigation, imports, input behavior, theme, diagnostics/gutters, string-aware paste, syntax-based test markers. Depends on completions, Java transformations, clipboard, shortcuts, and CSS tokens. |
-| Completions | `src/completions.ts`, `src/completions/` | Public completion/source APIs and built-in catalog; source masking/symbols/methods, type resolution, imports, templates, library metadata. `JavaSourceAnalysis` coordinates reuse within a request; member inspection is injected. |
+| Java language and types | `src/java-language.ts`, `src/java-recovery.ts`, `src/java-recovery/`, `src/java-types.ts`, `src/java-types/` | The one CodeMirror Java language of the app, with the module words the grammar treats as keywords fixed; the syntax tree of a file with unfinished statements; the synchronous type engine that names, types, and methods are resolved with. The engine reads Java with its own error-tolerant parser, knows project classes only from the metadata it is given, and has no DOM, CodeMirror, app, or backend dependency. Import it through `src/java-types.ts`. |
+| Completions | `src/completions.ts`, `src/completions/` | Public completion source and built-in catalog; what a position asks for, options for members, types, constructors, and names, ranking, accepted edits, imports, templates, library metadata. Types come from the editor's shared type model (`src/editor/type-model.ts`). |
 | Frontend services | `src/java-refactor/`, `src/problem-generator.ts`, `live-diagnostics.ts`, `update-controller.ts`, `update-progress.ts`, `java-format.ts`, `java-refactor.ts`, `clipboard.ts`, `icons.ts`, `sanitize.ts` | Retries, debounced compiler snapshots, update state/progress, Java transforms, clipboard, icons, safe markup. Use backend/domain/editor boundaries as appropriate. |
 | Native wiring | `src-tauri/src/{lib,commands,models}.rs` | Command registration/adaptation and serialized DTOs; thin integration layer over features. |
 | Repository | `src-tauri/src/repository.rs`, `src-tauri/src/repository/` | Stable file-operation facade; validation, listing/reading/writing, duplicate filename/type/write orchestration, rename, atomic creation, source names, tests. Filesystem work uses models/security. |
@@ -65,7 +69,7 @@ claims. Choose exact files before assigning independent work.
 | Java library metadata | `src/app/{ps-library-controller,java-type-members-controller}.ts`, `src-tauri/src/java_library.rs`, `src-tauri/src/java_library/` | Metadata/member caches, classpaths, fingerprints, bounded helper inspection/processes, embedded helper sources, tests. Uses backend/completion contracts, security, Gradle/JDK tools. |
 | Git | `src-tauri/src/git.rs`, `src-tauri/src/git/` | Status, changed-path selection, diff, commit/push, bounded process capture, orchestration, tests. `path.rs` provides one status snapshot to selection/diff; commit batches existing-file staging but handles deletions per path. Uses models/security and Git. |
 | Test runner | `src-tauri/src/runner.rs`, `src-tauri/src/runner/` | Validation, JDK discovery, Gradle setup, JUnit parsing, diagnostics, process/progress/cancellation, orchestration, tests. Uses models/security and Java/Gradle/JUnit tools. |
-| AI test generation and review | `src/app/{ai-controller,ai-case-dialog,ai-review-view,ai-review-stream-view,ai-usage-meter,ai-follow-up,ai-follow-up-view,ai-edit-diff-dialog,markdown-view,llm-settings-controller,llm-settings-view}.ts`, `src/line-diff.ts`, `src/partial-json.ts`, `src/editor/ai-tests.ts`, `src/editor/ai-pending.ts`, `src/backend/normalizers/ai.ts`, `src-tauri/src/ai.rs`, `src-tauri/src/ai/`, `eval/` | Generate and review button flows, the lock and inline status of a running test request in the region it will change (`src/editor/ai-pending.ts`), with results for a file no longer open written to disk through `DocumentController.rewriteClosedFile`, failing-case dialog, Review tab rendering, the streamed review with its status line (`ai-review-stream-view.ts`) over a tolerant partial JSON parser (`src/partial-json.ts`), the conversation's live usage meter and output estimate (`ai-usage-meter.ts`), review follow-up flow (`ai-follow-up.ts`, under the controller's in-flight flag), its streamed conversation, composer, and proposed-change cards (`ai-follow-up-view.ts`), the proposed-change diff modal (`ai-edit-diff-dialog.ts`), the shared line diff that also drives reformat (`src/line-diff.ts`), the text-node-only Markdown renderer (`markdown-view.ts`), AI settings tab with Claude and OpenAI connections and review language, stub lookup and output validation, key store, model catalog, price cache, usage ledger, prompt, provider requests, prompt eval, tests. Commands and DTOs live in the native facade. See `docs/ai-test-generation.md`. |
+| AI test generation and review | `src/app/{ai-controller,ai-case-dialog,ai-review-view,ai-review-stream-view,ai-usage-meter,ai-follow-up,ai-follow-up-view,ai-edit-diff-dialog,markdown-view,llm-settings-controller,llm-settings-view}.ts`, `src/line-diff.ts`, `src/partial-json.ts`, `src/editor/ai-tests.ts`, `src/editor/ai-pending.ts`, `src/backend/normalizers/ai.ts`, `src-tauri/src/ai.rs`, `src-tauri/src/ai/`, `eval/` | Generate and review button flows, the lock and inline status of a running test request in the region it will change (`src/editor/ai-pending.ts`), with results for a file no longer open written to disk through `DocumentController.rewriteClosedFile`, failing-case dialog, Review tab rendering, the streamed review with its status line (`ai-review-stream-view.ts`) over a tolerant partial JSON parser (`src/partial-json.ts`), the conversation's live usage meter and output estimate (`ai-usage-meter.ts`), review follow-up flow (`ai-follow-up.ts`, under the controller's in-flight flag), its streamed conversation, composer, and proposed-change cards (`ai-follow-up-view.ts`), the proposed-change diff modal (`ai-edit-diff-dialog.ts`), the shared line diff that also drives a reload from disk (`src/line-diff.ts`), the text-node-only Markdown renderer (`markdown-view.ts`), AI settings tab with Claude and OpenAI connections and review language, stub lookup and output validation, key store, model catalog, price cache, usage ledger, prompt, provider requests, prompt eval, tests. Commands and DTOs live in the native facade. See `docs/ai-test-generation.md`. |
 | Search, network, updates, watching | `src-tauri/src/{project_search,leetcode,update,watcher,security}.rs` and owned subtrees | Saved-text search, problem fetching, rebuild/update lifecycle, coalesced file watching, path/symlink containment. Uses models and feature-specific subprocess/network contracts. |
 | Styles | `src/styles.css`, `src/styles/` | One ordered CSS entry; partials own theme, base/buttons, shell/sidebar/problem/editor/panels/results/Git/AI edit/update/toasts/menus/dialogs/search. Theme tokens are shared with the editor theme; import order is a cascade contract. |
 
@@ -85,12 +89,62 @@ The app's integration leaves have explicit ownership:
 
 Focused implementation trees keep distinct responsibilities behind their facades:
 
-- `src/completions/source/` owns masking, symbols/iterables, and methods/navigation;
-  `catalog.ts` owns built-ins. `src/java-refactor/` owns AST syntax/selection,
-  declarations/dataflow, expression types, and edit plans under its shared types.
-- `src/editor/intentions/` separates analysis/inference/rendering/planning from the
-  CodeMirror menu; `src/editor/editing/` separates refactoring, JavaDoc, clipboard,
-  and command behavior. Auto-import and method-call input are independent leaves.
+- In `src/completions/`, `position.ts` decides what may stand at the cursor, `members.ts`,
+  `type-options.ts`, `constructors.ts`, `names.ts`, `keywords.ts`, and `overrides.ts`
+  (methods to implement or override) build the options from the type model, `ranking.ts`
+  and `type-use.ts` order them, and `accept.ts` writes the accepted one. `source/` owns
+  masking and the identifier at a position; `catalog.ts` owns built-ins.
+- `src/java-refactor/` owns AST syntax/selection, operator grouping, the effects, control
+  flow, and exceptions of code, and edit plans under its shared types.
+  `evaluation/` is the one place that decides what code reads, changes, and throws, and
+  whether two names can stand for the same object. Every planner that moves code asks it.
+  Inlining a method works in steps on a `rewrite.ts`: the copied body gets variables for
+  its parameters, and those go through the checks of inlining a variable.
+- `src/java-types/` separates tokens/parser/syntax, names and scopes, class members and
+  visibility, type relations and inference, and overload selection behind
+  `createJavaTypeModel`. An answer of `null` means "not known": callers refuse or fall
+  back, and never guess from it. `library-data.ts` is a table of JDK classes that
+  `scripts/java-types/` generates.
+- `src/editor/type-model.ts` shares one type model per document state and asks the app
+  for classes the model lacks. Editor features take the model from there instead of
+  building their own.
+- `src/editor/java-symbols.ts` decides what a name in the file stands for and where else
+  it is used. Rename, usage highlighting, and go to definition share it, and
+  `rename-conflicts.ts` compares its answers before and after a rename.
+- A planner in `src/java-refactor/` returns either the edits or the reason it refuses;
+  the commands in `src/editor/editing/refactoring.ts` show that reason. Rename and the
+  name of an introduced variable or method share the linked-name session in
+  `src/editor/rename-session.ts`, and choices share the popup in
+  `src/editor/intentions/choices.ts`.
+- `src/java-recovery.ts` reads the structure of a file in which a statement is still being
+  written. The parser takes the code behind such a statement for a part of it, so what is
+  missing is written over the blanks behind it before parsing: offsets stay the same, and
+  text always comes from the original source. Refactorings, the formatter, statement moves,
+  and intentions share this tree. They refuse code that is unfinished itself or whose place
+  is not certain. A sound file keeps the tree it has.
+- `syntaxTree(state)` can be incomplete, because background parsing stops after a time
+  limit. A command that the user starts takes `ensureSyntaxTree` and does nothing, with
+  a reason, when that is `null`; only decorations may read the partial tree.
+- `src/editor/document-load.ts` marks the transactions that put another text into the
+  editor, which ends a running edit session, and empties the undo history, so that no
+  edit of one document reaches the next.
+- `src/editor/intentions/` separates planning from the CodeMirror menu. A planner is a
+  pure function of the source, the cursor, and the type model, with one module per kind
+  of action; `expected.ts` tells which type a place asks for, and `mismatches.ts` finds
+  what does not fit. `src/editor/editing/` separates refactoring, JavaDoc, clipboard,
+  line breaks, statement moves, and command behavior. Auto-import (with pruning),
+  import folding, and method-call input are independent leaves.
+  `src/editor/java-structure.ts` finds strings, comments, brackets, and statement
+  ends for input handling while the code does not parse yet.
+- Completion templates separate the templates themselves (`live-templates.ts`,
+  `postfix-templates.ts`, `loop-template.ts`) from their context, variables, and
+  insertion.
+- `src/java-format/` owns the Java layout rules: `tree.ts` completes the syntax tree
+  with the tokens the grammar leaves out, `indentation.ts` gives the column of a line,
+  and `whitespace.ts` decides on spaces, line breaks, and blank lines between tokens
+  and turns them into edits. `src/java-format.ts` adds the import block to them for the
+  reformat command. `src/editor/java-indent.ts` applies the same columns to a line
+  being typed. `src/completions/imports.ts` owns the order of import statements.
 - Native `leetcode/` separates pooled clients/parsing/request log/tests;
   `update/` separates source validation, rebuild/environment setup, progress, and tests.
   `project_search/` and `commands/` retain cohesive implementation with owned tests.
@@ -118,7 +172,7 @@ completion state remains in `src/completions/library.ts`.
   `src/editor.ts` exports for `JavaEditor`/actions, `src/completions.ts` for
   completion/source APIs, and `src/domain/index.ts` for domain planning.
   Internal modules may be imported by focused tests; compatibility moves
-  must not force caller path churn. `JavaSourceAnalysis` remains internal.
+  must not force caller path churn.
 - Preserve native command names, arguments, DTO serialization, and event names.
   Command wrappers live in `commands.rs` and the update facade, registration
   in `lib.rs`, and shared wire models in `models.rs`. A DTO change updates
@@ -157,7 +211,8 @@ while integrating a changed contract. No two writers share an existing test file
 | App | `tests/frontend/app/`; assign controller/view/helper suites with their source. Lifecycle, background-services, and project-search integration suites share single-owner `lifecycle-harness.ts` / `lifecycle-mocks.ts`. |
 | Backend | `tests/frontend/backend/`; one normalizer per owner. `files-problem.test.ts` covers two adapters and remains single-owner. Client/transport/error work owns `transport-client.test.ts`. |
 | Editor | `tests/frontend/editor/`; facade/keymap integration has one owner. `helpers.ts` is a shared read-only fixture unless explicitly assigned. |
-| Completions | `tests/frontend/completions/` and `completions-analysis.test.ts`; `helpers.ts` is read-only. Source analysis contracts integrate with facade/template consumers before test changes. |
+| Java types | `tests/frontend/java-types/`; the parser, relations, and library table have one owner together. Expected types come from javac, not from the engine. |
+| Completions | `tests/frontend/completions/`; `helpers.ts` is read-only. Source analysis contracts integrate with facade/template consumers before test changes. |
 | Preview | `tests/frontend/dev-mock/`; backend, storage, and test-runner suites match the preview leaves. |
 | Services | Their individual suites in `tests/frontend/`, including Java format/refactor, diagnostics, generation, updates, and rebuild-script behavior. Preserve existing javac checks for refactoring. |
 | Native features | Tests in each owned feature tree. Repository file/collision/no-clobber/security tests stay acceptance checks; duplicate template tests preserve generated-text assertions. |

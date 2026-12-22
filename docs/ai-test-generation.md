@@ -706,7 +706,7 @@ covers generation, review, and review follow-ups.
   equals `baseCode`; otherwise Accept is disabled with the reason ("Open X to
   apply this change." or "The file changed since this change was proposed. Ask
   again for a new one."), and Accept rechecks both. Applying replaces the editor
-  text with minimal line changes (`src/line-diff.ts`, shared with reformat) as one
+  text with minimal line changes (`src/line-diff.ts`, shared with a reload from disk) as one
   undo step, so the cursor and scroll stay put. The decision lives in memory with
   the turn.
 - Answers render a Markdown subset (`src/app/markdown-view.ts`): headings,
