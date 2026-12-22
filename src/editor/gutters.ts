@@ -1,3 +1,4 @@
+import { syntaxTree } from '@codemirror/language'
 import {
   EditorState,
   RangeSet,
@@ -87,7 +88,9 @@ export function buildTestRunMarkers(
 export const testMethodMarkers = StateField.define<readonly JavaTestMethodMarker[]>({
   create: (state) => findJavaTestMethodMarkers(state),
   update(value, transaction) {
-    return transaction.docChanged ? findJavaTestMethodMarkers(transaction.state) : value
+    // A long file is parsed in steps, so its last tests turn up after it was opened.
+    return transaction.docChanged || syntaxTree(transaction.startState) !== syntaxTree(transaction.state)
+      ? findJavaTestMethodMarkers(transaction.state) : value
   },
 })
 

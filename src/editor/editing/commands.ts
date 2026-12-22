@@ -1,12 +1,13 @@
 import { acceptCompletion, nextSnippetField } from '@codemirror/autocomplete'
-import { countColumn, EditorSelection, type ChangeSpec, type SelectionRange } from '@codemirror/state'
 import { copyLineDown, isolateHistory, toggleComment } from '@codemirror/commands'
 import { ensureSyntaxTree, getIndentation, indentString } from '@codemirror/language'
+import { countColumn, EditorSelection, type ChangeSpec, type SelectionRange, type Text } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { expandJavaPrintTemplate, expandJavaTestTemplate } from '../../completions'
 import { javaFormatEdits } from '../../java-format'
 import { diffLines } from '../../line-diff'
 import { importFoldEffects } from '../import-folding'
+import { leaveJavaBracket } from '../leave-bracket'
 
 /** Compute one CodeMirror change for replacing the differing source suffix. */
 export function minimalDocumentChange(before: string, after: string) {
@@ -92,36 +93,131 @@ export function expandJavaTemplateOnTab(view: EditorView): boolean {
     || acceptCompletion(view)
     || expandJavaTestTemplate(view)
     || expandJavaPrintTemplate(view)
+    || leaveJavaBracket(view)
 }
 
 /**
- * Backspace on a whitespace-only line: at or before the proper indentation the
- * blank line is removed and the cursor joins the previous line's end; beyond it
- * the line is trimmed back to the proper indentation. Returns false (so the
- * default Backspace runs) unless every cursor qualifies on a distinct line.
+ * Tab after code on the line fills up to the next tab stop at the cursor. In
+ * front of the code, or with a selection, it is left to indent the line.
  */
-export function smartBackspaceOnBlankLine(view: EditorView): boolean {
+export function insertJavaTab(view: EditorView): boolean {
+  const { state } = view
+  if (state.readOnly || state.selection.ranges.some(({ empty, head }) => {
+    const line = state.doc.lineAt(head)
+    return !empty || state.sliceDoc(line.from, head).trim() === ''
+  })) return false
+  view.dispatch(state.update(state.changeByRange(({ head }) => {
+    const line = state.doc.lineAt(head)
+    const column = countColumn(state.sliceDoc(line.from, head), state.tabSize)
+    const width = state.tabSize - column % state.tabSize
+    return { changes: { from: head, insert: ' '.repeat(width) }, range: EditorSelection.cursor(head + width) }
+  }), { scrollIntoView: true, userEvent: 'input' }))
+  return true
+}
+
+/** Whether joining two lines needs a space between their texts. */
+function needsSpaceBetween(before: string, after: string): boolean {
+  return before !== '' && after !== '' && !/[([.]$/.test(before) && !/^[)\];,.]/.test(after)
+    && !(before.endsWith('{') && after.startsWith('}'))
+}
+
+/**
+ * Backspace with only spaces before the cursor: beyond the proper indentation,
+ * go back to it; at or before it, remove the blank line above or join the
+ * previous line. Returns false (so the default Backspace runs) unless every
+ * cursor qualifies on a distinct line.
+ */
+export function smartBackspaceInIndentation(view: EditorView): boolean {
   const { state } = view
   const lines = new Set<number>()
   const edits: Array<{ changes: ChangeSpec; cursor: number }> = []
   for (const range of state.selection.ranges) {
-    if (!range.empty) return false
+    if (!range.empty || state.readOnly) return false
     const line = state.doc.lineAt(range.head)
-    if (line.number === 1 || lines.has(line.number) || line.text.trim() !== '') return false
+    const before = line.text.slice(0, range.head - line.from)
+    if (line.number === 1 || lines.has(line.number) || before.trim() !== '') return false
     lines.add(line.number)
-    const column = countColumn(line.text.slice(0, range.head - line.from), state.tabSize)
-    const proper = getIndentation(state, line.from) ?? countColumn(line.text, state.tabSize)
-    if (column <= proper) {
-      edits.push({ changes: { from: line.from - 1, to: line.to }, cursor: line.from - 1 })
-    } else {
-      const indent = indentString(state, proper)
-      edits.push({ changes: { from: line.from, to: line.to, insert: indent }, cursor: line.from + indent.length })
+    const text = line.text.trimStart()
+    const textFrom = line.to - text.length
+    const proper = getIndentation(state, line.from) ?? (text ? null : countColumn(line.text, state.tabSize))
+    if (proper === null) return false
+    if (countColumn(before, state.tabSize) > proper) {
+      const insert = indentString(state, proper)
+      edits.push({ changes: { from: line.from, to: textFrom, insert }, cursor: line.from + insert.length })
+      continue
     }
+    const previous = state.doc.line(line.number - 1)
+    if (!previous.text.trim()) {
+      // Of two blank lines one stays, ready to be typed on.
+      const indent = text ? before : indentString(state, proper)
+      const changes = text ? { from: previous.from, to: line.from } : { from: previous.from, to: line.to, insert: indent }
+      edits.push({ changes, cursor: previous.from + indent.length })
+      continue
+    }
+    const from = text ? previous.from + previous.text.trimEnd().length : previous.to
+    const insert = needsSpaceBetween(previous.text.trimEnd(), text) ? ' ' : ''
+    edits.push({ changes: { from, to: textFrom, insert }, cursor: from + insert.length })
   }
   let index = 0
-  view.dispatch(state.changeByRange((_range: SelectionRange) => {
-    const { changes, cursor } = edits[index++]
-    return { changes, range: EditorSelection.cursor(cursor) }
-  }), { scrollIntoView: true, userEvent: 'delete.backward' })
+  view.dispatch({
+    ...state.changeByRange(() => {
+      const { changes, cursor } = edits[index++]
+      return { changes, range: EditorSelection.cursor(cursor) }
+    }),
+    scrollIntoView: true,
+    userEvent: 'delete.backward',
+  })
   return true
+}
+
+/** Duplicate selections inside a line right after themselves, and whole lines otherwise. */
+export function duplicateLineOrSelection(view: EditorView): boolean {
+  const { state } = view
+  if (state.readOnly) return false
+  const isolated = isolateHistory.of('full')
+  if (!state.selection.ranges.every((range) => !range.empty && range.to <= state.doc.lineAt(range.from).to)) {
+    return copyLineDown({ state, dispatch: (transaction) => view.dispatch({
+      changes: transaction.changes,
+      selection: transaction.newSelection,
+      scrollIntoView: true,
+      userEvent: 'input.copyline',
+      annotations: isolated,
+    }) })
+  }
+  view.dispatch({
+    ...state.changeByRange((range) => ({
+      changes: { from: range.to, insert: state.sliceDoc(range.from, range.to) },
+      range: EditorSelection.range(range.anchor + range.to - range.from, range.head + range.to - range.from),
+    })),
+    scrollIntoView: true,
+    userEvent: 'input.copyline',
+    annotations: isolated,
+  })
+  return true
+}
+
+/** Toggle line comments; without a selection the cursor goes on to the next line. */
+export function toggleJavaComment(view: EditorView): boolean {
+  const { state } = view
+  const { doc, selection } = state
+  const next = (range: SelectionRange, changed: Text): SelectionRange | null => {
+    const line = doc.lineAt(range.head)
+    if (line.number === doc.lines) return null
+    const below = changed.line(line.number + 1)
+    return EditorSelection.cursor(Math.min(below.from + range.head - line.from, below.to))
+  }
+  return toggleComment({ state, dispatch: (transaction) => view.dispatch({
+    changes: transaction.changes,
+    selection: selection.ranges.every((range) => range.empty)
+      ? EditorSelection.create(
+          selection.ranges.map((range, index) => (
+            next(range, transaction.newDoc) ?? transaction.newSelection.ranges[index]
+          )),
+          selection.mainIndex,
+        )
+      : transaction.newSelection,
+    scrollIntoView: true,
+    userEvent: 'input',
+    annotations: isolateHistory.of('full'),
+  }) })
 }

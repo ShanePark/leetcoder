@@ -73,6 +73,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { id: 'select-all', bindings: ['Mod-a', 'Alt-a'], description: 'Select all' },
       { id: 'insert-javadoc', bindings: ['Shift-Mod-j', 'Shift-Alt-j'], description: 'Insert JavaDoc', hint: true },
       { id: 'complete-statement', bindings: ['Shift-Mod-Enter', 'Shift-Alt-Enter'], description: 'Complete current statement' },
+      { id: 'new-line-below', bindings: ['Shift-Enter'], description: 'Start a new line below' },
+      { id: 'new-line-above', bindings: ['Mod-Alt-Enter'], description: 'Start a new line above' },
       { id: 'show-intentions', bindings: ['Mod-Enter', 'Alt-Enter'], description: 'Show code actions' },
       { id: 'complete', bindings: ['Ctrl-Space'], description: 'Complete', hint: true },
       { id: 'show-parameter-info', bindings: ['Mod-p', 'Alt-p'], description: 'Show parameter info' },

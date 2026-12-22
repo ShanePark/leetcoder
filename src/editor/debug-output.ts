@@ -1,26 +1,53 @@
 import { isolateHistory } from '@codemirror/commands'
 import { javaLanguage } from '../java-language'
 import { syntaxTree } from '@codemirror/language'
-import { type ChangeSpec, type EditorState, type Range, Transaction } from '@codemirror/state'
+import { type EditorState, type Range, Transaction } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'
 import { iconFor } from '../icons'
 import { isJavaTestMethod } from './test-markers'
 
 type JavaSyntaxNode = ReturnType<typeof syntaxTree>['topNode']
 
-/** A `System.out` or `System.err` call statement. */
+/** A statement that only prints: a `System.out` or `System.err` call, or a stack trace. */
 export interface JavaDebugOutput {
   from: number
   to: number
 }
 
-const DEBUG_RECEIVER = /^(?:java\.lang\.)?System\.(?:out|err)$/
+const DEBUG_RECEIVER = /^(?:java\.lang\.)?System\.(?:out|err)(?:\.|::)$/
 
-function isDebugCall(state: EditorState, statement: JavaSyntaxNode): boolean {
+function isPrintCall(state: EditorState, call: JavaSyntaxNode): boolean {
+  const method = call.name === 'MethodInvocation' ? call.getChild('MethodName') : call.lastChild
+  if (!method) return false
+  if (DEBUG_RECEIVER.test(state.sliceDoc(call.from, method.from).replace(/\s+/g, ''))) return true
+  return call.name === 'MethodInvocation' && call.from < method.from
+    && state.sliceDoc(method.from, method.to) === 'printStackTrace'
+}
+
+/** Whether a call is a `forEach` that prints every element and does nothing else. */
+function isPrintingForEach(state: EditorState, call: JavaSyntaxNode): boolean {
+  const method = call.getChild('MethodName')
+  if (!method || !/^forEach(?:Ordered)?$/.test(state.sliceDoc(method.from, method.to))) return false
+  const action = call.getChild('ArgumentList')?.firstChild?.nextSibling
+  if (action?.name === 'MethodReference') return isPrintCall(state, action)
+  const body = action?.name === 'LambdaExpression' ? action.lastChild : null
+  if (body?.name === 'MethodInvocation') return isPrintCall(state, body)
+  const statements = body?.name === 'Block' ? body.getChildren('ExpressionStatement') : []
+  return statements.length > 0
+    && statements.length + 2 === childCount(body!)
+    && statements.every((statement) => isDebugStatement(state, statement))
+}
+
+function childCount(node: JavaSyntaxNode): number {
+  let count = 0
+  for (let child = node.firstChild; child; child = child.nextSibling) count += 1
+  return count
+}
+
+function isDebugStatement(state: EditorState, statement: JavaSyntaxNode): boolean {
   const call = statement.firstChild
-  const method = call?.name === 'MethodInvocation' ? call.getChild('MethodName') : null
-  if (!call || !method || call.to !== statement.lastChild?.from) return false
-  return DEBUG_RECEIVER.test(state.sliceDoc(call.from, method.from).replace(/\s+/g, '').replace(/\.$/, ''))
+  if (call?.name !== 'MethodInvocation' || call.to !== statement.lastChild?.from) return false
+  return isPrintCall(state, call) || isPrintingForEach(state, call)
 }
 
 // Tests and `main` print on purpose and are not part of a submitted solution.
@@ -41,9 +68,8 @@ function debugStatements(state: EditorState, tree = syntaxTree(state)): JavaSynt
     enter: (node) => {
       if (node.name !== 'ExpressionStatement') return
       const statement = node.node
-      if (isDebugCall(state, statement) && !inLocalHarness(source, statement)) {
-        statements.push(statement)
-      }
+      if (!isDebugStatement(state, statement) || inLocalHarness(source, statement)) return
+      statements.push(statement)
       return false
     },
   })
@@ -59,7 +85,12 @@ function inStatementList(statement: JavaSyntaxNode): boolean {
   return statement.parent?.name === 'Block' || statement.parent?.name === 'SwitchBlock'
 }
 
-function removeStatementRange(state: EditorState, from: number, to: number): ChangeSpec {
+interface TextRange {
+  from: number
+  to: number
+}
+
+function removeStatementRange(state: EditorState, from: number, to: number): TextRange {
   const first = state.doc.lineAt(from)
   const last = state.doc.lineAt(to)
   const prefix = state.sliceDoc(first.from, from)
@@ -68,6 +99,17 @@ function removeStatementRange(state: EditorState, from: number, to: number): Cha
   if (!before && !after) return { from: first.from, to: Math.min(last.to + 1, state.doc.length) }
   if (!after) return { from: first.from + before.length, to: last.to }
   return { from, to: !before || before.length < prefix.length ? last.to - after.length : to }
+}
+
+/** Take a neighbouring blank line along when removing whole lines would leave two in a row, or one at an end of the block. */
+function withBlankLine(state: EditorState, { from, to }: TextRange): TextRange {
+  if (state.doc.lineAt(from).from !== from || state.doc.lineAt(to).from !== to || from === 0) return { from, to }
+  const above = state.doc.lineAt(from - 1)
+  const below = state.doc.lineAt(to)
+  const atStart = !above.text.trim() || above.text.trimEnd().endsWith('{')
+  if (atStart && !below.text.trim()) return { from, to: Math.min(below.to + 1, state.doc.length) }
+  if (!above.text.trim() && below.text.trimStart().startsWith('}')) return { from: above.from, to }
+  return { from, to }
 }
 
 export function removeJavaDebugOutput(
@@ -81,7 +123,7 @@ export function removeJavaDebugOutput(
   const completeTree = !target && tree.length < state.doc.length ? javaLanguage.parser.parse(state.doc.toString()) : tree
   const outputs = debugStatements(state, completeTree)
   const selected = target ? outputs.filter(({ from, to }) => from === target.from && to === target.to) : outputs
-  const changes: ChangeSpec[] = []
+  const changes: { from: number, to: number, insert?: string }[] = []
   for (let index = 0; index < selected.length; index += 1) {
     const statement = selected[index]
     const { from } = statement
@@ -97,7 +139,13 @@ export function removeJavaDebugOutput(
       if (next.from > state.doc.lineAt(to).to || !inStatementList(next) || state.sliceDoc(to, next.from).trim()) break
       to = next.to
     }
-    changes.push(removeStatementRange(state, from, to))
+    let removed = removeStatementRange(state, from, to)
+    const previous = changes.at(-1)
+    if (previous && !previous.insert && previous.to === removed.from) {
+      removed = { from: previous.from, to: removed.to }
+      changes.pop()
+    }
+    changes.push(withBlankLine(state, removed))
   }
   if (!changes.length) return
   if (anchor !== undefined) {

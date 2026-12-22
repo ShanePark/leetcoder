@@ -235,6 +235,36 @@ describe('JavaDoc editor helpers', () => {
     const position = javaDoc.indexOf('text') + 4
     expect(formatJavaDocClipboard('single line', javaDoc, position)).toBe('single line')
   })
+
+  it('drops the stars of a pasted comment and keeps the comment open', () => {
+    const source = '/**\n * text\n */\nclass Solution {}'
+    const position = source.indexOf('text')
+
+    expect(formatJavaDocClipboard(' * one\n * two\n', source, position)).toBe('one\n * two')
+    expect(formatJavaDocClipboard('/**\n * one\n */', source, position)).toBe('one')
+    expect(formatJavaDocClipboard('one */ two', source, position)).toBe('one *&#47; two')
+    expect(formatJavaDocClipboard('one\ntwo', '/**\n *\n */', 6)).toBe(' one\n * two')
+  })
+
+  it.each([
+    'interface Shape {}',
+    'public enum Color { RED }',
+    'record Point(int x, int y) {}',
+    '@interface Marker {}',
+    '@Deprecated public class Old {}',
+  ])('documents the type declared by %s', (declaration) => {
+    expect(planJavaDocInsertion(`package demo;\n\n${declaration}`, 20))
+      .toMatchObject({ from: 15, insert: '/**\n * \n */\n' })
+  })
+
+  it('goes above the annotations of a type and finds its JavaDoc there', () => {
+    const source = 'import java.util.List;\n\n@SuppressWarnings("unchecked")\n@Deprecated\nclass Old {}'
+    expect(planJavaDocInsertion(source, source.indexOf('Old'))?.from).toBe(source.indexOf('@Supp'))
+
+    const documented = source.replace('@Supp', '/**\n * Notes\n */\n@Supp')
+    expect(planJavaDocInsertion(documented, documented.indexOf('Old')))
+      .toMatchObject({ insert: '', cursor: documented.indexOf('Notes') })
+  })
 })
 
 describe('JavaDoc submission results', () => {

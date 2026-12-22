@@ -16,17 +16,13 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language'
 import {
-  copyLineDown,
   defaultKeymap,
   deleteLine,
   historyKeymap,
   indentWithTab,
   isolateHistory,
-  moveLineDown,
-  moveLineUp,
   redo,
   selectAll,
-  toggleComment,
   undo,
 } from '@codemirror/commands'
 import {
@@ -70,15 +66,13 @@ import {
   shortcutLabel,
   type WorkspaceShortcutId,
 } from './shortcuts'
-import {
-  handleJavaIdentifierCallInput,
-  handleJavaIdentifierCallKey,
-} from './editor/method-call-input'
 import { javaAutoImports, javaImportPruning } from './editor/auto-import'
 import { foldableImportBlock, javaFolding, javaImportFolding } from './editor/import-folding'
+import { handleJavaIdentifierCallInput } from './editor/method-call-input'
 import { leetcoderHighlight, leetcoderTheme } from './editor/theme'
 import { javaBracketMatching } from './editor/bracket-matching'
 import { insertSingleCompletion, startCompletionOrInsertSingle } from './editor/single-completion'
+import { deleteJavaBracketPair, handleJavaCloserInput } from './editor/closer-input'
 import { javaIndentation } from './editor/java-indent'
 import {
   findBareJavaTest,
@@ -119,22 +113,31 @@ import { debugOutputHighlighting } from './editor/debug-output'
 import {
   cutSelectionOrLine,
   copySelectedText,
+  duplicateLineOrSelection,
   expandJavaTemplateOnTab,
   extractJavaMethod,
   inlineJavaField,
-  formatJavaDocClipboard,
   insertClassJavaDoc,
+  insertJavaNewline,
+  insertJavaTab,
   introduceJavaVariable,
+  javaReindentOnInput,
   lineDocumentChanges,
+  moveJavaStatementDown,
+  moveJavaStatementUp,
   reformatJavaDocument,
-  smartBackspaceOnBlankLine,
+  rememberNativeCopy,
+  smartBackspaceInIndentation,
+  startNewJavaLine,
+  startNewJavaLineAbove,
+  toggleJavaComment,
 } from './editor/editing'
 import {
   completeJavaStatement,
   moveToJavaLineEnd,
 } from './editor/statement-completion'
 import {
-  handleJavaStringPaste,
+  handleJavaPaste,
   pasteJavaClipboard,
 } from './editor/paste'
 import {
@@ -166,11 +169,7 @@ import {
 } from './editor/intentions'
 
 export { javaAutoImports } from './editor/auto-import'
-export {
-  handleJavaIdentifierCallInput,
-  handleJavaIdentifierCallKey,
-  prepareSelectedJavaIdentifierCall,
-} from './editor/method-call-input'
+export { handleJavaIdentifierCallInput } from './editor/method-call-input'
 export {
   expandJavaTemplateOnTab,
   extractJavaMethod,
@@ -487,16 +486,6 @@ export function isProjectSearchAltShortcut(event: JavaDocAltShortcutEvent): bool
     && !event.ctrlKey
 }
 
-/** Key names for both an unshifted layout and browsers reporting Shift+9 as `9`. */
-const javaIdentifierCallKeyBindings = [
-  { key: '(', run: handleJavaIdentifierCallKey },
-  { key: 'Shift-(', run: handleJavaIdentifierCallKey },
-  { key: 'Shift-9', run: handleJavaIdentifierCallKey },
-]
-
-/** High-precedence keymap used by the editor and its keyboard regression tests. */
-export const javaIdentifierCallKeymap = Prec.highest(keymap.of(javaIdentifierCallKeyBindings))
-
 /** Match the cross-platform Ctrl/Command+Option+V chord by physical key. */
 export function isIntroduceVariableShortcut(event: JavaDocAltShortcutEvent): boolean {
   return event.code === 'KeyV'
@@ -700,22 +689,22 @@ export class JavaEditor {
       [(event) => !event.altKey && isFontSizeShortcut(event, 'Minus', macPlatform), fontSize.decrease],
       ...(!macPlatform ? [
         [isJavaDocAltShortcut, insertJavaDoc],
-        [isLineDuplicateAltShortcut, copyLineDown],
+        [isLineDuplicateAltShortcut, duplicateLineOrSelection],
         [isLineDeleteAltShortcut, deleteLine],
         [isLineCutAltShortcut, cut],
         [isCopyAltShortcut, copySelection],
         [isPasteAltShortcut, pasteFromClipboard],
         [isSelectAllAltShortcut, selectAll],
-        [isToggleCommentAltShortcut, toggleComment],
+        [isToggleCommentAltShortcut, toggleJavaComment],
         [isShortcutHelpAltShortcut, showShortcuts],
         [isSaveAltShortcut, save],
         [isRedoAltShortcut, redo],
         [isUndoAltShortcut, undo],
         [isCompleteStatementAltShortcut, completeJavaStatement],
         [isShowIntentionsAltShortcut, showIntentions],
-        [isMoveLineUpAltShortcut, moveLineUp],
-        [isMoveLineDownAltShortcut, moveLineDown],
         [isLineEndAltShortcut, moveToLineEnd],
+        [isMoveLineUpAltShortcut, moveJavaStatementUp],
+        [isMoveLineDownAltShortcut, moveJavaStatementDown],
         [isSettingsAltShortcut, showSettings],
         [isFileSearchAltShortcut, focusFileSearch],
         [isFindAltShortcut, openFind],
@@ -818,10 +807,9 @@ export class JavaEditor {
         drawSelection(),
         highlightActiveLine(),
         highlightSpecialChars(),
-        // Handle the actual text insertion before closeBrackets. This is the
-        // reliable path for keyboard layouts whose keydown event doesn't
-        // report the printable `(` key.
+        // Correct a stale native range before closeBrackets uses it.
         Prec.high(EditorView.inputHandler.of(handleJavaIdentifierCallInput)),
+        EditorView.inputHandler.of(handleJavaCloserInput),
         closeBrackets(),
         javaBracketMatching(),
         indentUnit.of('    '),
@@ -833,11 +821,9 @@ export class JavaEditor {
         // two places.
         EditorView.clickAddsSelectionRange.of((event) => event.altKey && event.shiftKey),
         indentOnInput(),
+        javaReindentOnInput,
         javaIntentionsExtension,
         parameterInfo.extension,
-        // Consume the printable opening parenthesis before the browser can
-        // emit a second input event with the stale selection range.
-        javaIdentifierCallKeymap,
         javaTypeLookup(callbacks.requestJavaTypeMembers),
         // Run before autocompletion's own Prec.highest Enter binding so an
         // accepted completion can also finish an already active live
@@ -850,9 +836,12 @@ export class JavaEditor {
         // plain popup start; this command must run first.
         Prec.highest(keymap.of(commandBindings(completeShortcuts, startCompletionOrInsertSingle, false))),
         keymap.of([
+          { key: 'Backspace', run: deleteJavaBracketPair },
           ...closeBracketsKeymap,
-          { key: 'Backspace', run: smartBackspaceOnBlankLine },
+          { key: 'Backspace', run: smartBackspaceInIndentation },
           ...completionKeymap,
+          { key: 'Enter', run: insertJavaNewline },
+          { key: 'Tab', run: insertJavaTab },
           ...defaultKeymap,
           ...historyKeymap,
           indentWithTab,
@@ -868,9 +857,11 @@ export class JavaEditor {
           ...commandBindings(runAllTestsShortcuts, run),
           ...commandBindings(javaDocShortcuts, insertJavaDoc, false),
           ...commandBindings(completeStatementShortcuts, completeJavaStatement),
-          ...commandBindings(moveLineUpShortcuts, moveLineUp),
-          ...commandBindings(moveLineDownShortcuts, moveLineDown),
+          ...commandBindings(bindings('new-line-below'), startNewJavaLine),
+          ...commandBindings(bindings('new-line-above'), startNewJavaLineAbove),
           ...commandBindings(lineEndShortcuts, moveToLineEnd),
+          ...commandBindings(moveLineUpShortcuts, moveJavaStatementUp),
+          ...commandBindings(moveLineDownShortcuts, moveJavaStatementDown),
           ...commandBindings(introduceVariableShortcuts, introduceVariable),
           ...commandBindings(extractMethodShortcuts, extractMethod),
           ...commandBindings(inlineFieldShortcuts, inlineField),
@@ -882,7 +873,7 @@ export class JavaEditor {
           // Familiar line-editing shortcuts. CodeMirror's built-in
           // commands handle selected line blocks and multiple cursors while
           // preserving the document's configured line separator.
-          ...commandBindings(duplicateLineShortcuts, copyLineDown),
+          ...commandBindings(duplicateLineShortcuts, duplicateLineOrSelection),
           ...commandBindings(deleteLineShortcuts, deleteLine),
           ...commandBindings(cutLineShortcuts, cut),
           ...commandBindings(copyShortcuts, copySelection),
@@ -890,7 +881,7 @@ export class JavaEditor {
           ...commandBindings(selectAllShortcuts, selectAll),
           ...commandBindings(undoShortcuts, undo),
           ...commandBindings(redoShortcuts, redo),
-          ...commandBindings(toggleCommentShortcuts, toggleComment),
+          ...commandBindings(toggleCommentShortcuts, toggleJavaComment),
           ...commandBindings(showShortcutsBindings, showShortcuts),
           ...commandBindings(settingsShortcuts, showSettings),
           // The find bar's input runs this scope, so the shortcut refocuses it.
@@ -899,10 +890,7 @@ export class JavaEditor {
           ...commandBindings(fileSearchShortcuts, focusFileSearch),
           ...commandBindings(reformatShortcuts, reformat),
         ])),
-        EditorView.domEventHandlers({ paste: handleJavaStringPaste }),
-        EditorView.clipboardInputFilter.of((text, state) => state.selection.ranges.length === 1
-          ? formatJavaDocClipboard(text, state.doc.toString(), state.selection.main.head)
-          : text),
+        EditorView.domEventHandlers({ paste: handleJavaPaste, copy: rememberNativeCopy, cut: rememberNativeCopy }),
         autocompletion({
           // A name being renamed is new text, so symbol suggestions would only
           // capture the Enter that accepts it.

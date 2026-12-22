@@ -47,6 +47,20 @@ describe('debug output detection', () => {
     expect(texts('class A { A() { System.out.println(); } void f(int x) { switch (x) { case 1: System.err.print(x); break; } } }'))
       .toEqual(['System.out.println();', 'System.err.print(x);'])
   })
+
+  it.each([
+    ['a stack trace', 'try { work(); } catch (Exception e) { e.printStackTrace(); }', ['e.printStackTrace();']],
+    ['a method reference', 'list.forEach(System.out::println);', ['list.forEach(System.out::println);']],
+    ['a printing lambda', 'map.forEach((k, v) -> System.out.println(k + v));', ['map.forEach((k, v) -> System.out.println(k + v));']],
+    ['a printing lambda body', 'list.forEach(x -> { System.out.print(x); System.out.println(); });', ['list.forEach(x -> { System.out.print(x); System.out.println(); });']],
+    ['a print beside other code in a lambda', 'list.forEach(x -> { sum += x; System.out.println(x); });', ['System.out.println(x);']],
+    ['a print in an anonymous class', 'run(new Runnable() { public void run() { System.out.println(1); } });', ['System.out.println(1);']],
+    ['a lambda that works', 'list.forEach(x -> visit(x));', []],
+    ['a declaration beside the print', 'list.forEach(x -> { int y = visit(x); System.out.println(y); });', ['System.out.println(y);']],
+    ['a method named like it', 'printStackTrace(); this.out.println(1); log.out::println;', []],
+  ])('finds %s', (_name, statement, expected) => {
+    expect(texts(`class A { void f() { ${statement} } }`)).toEqual(expected)
+  })
 })
 
 function debugEditor(source: string): ReturnType<typeof mutableEditorView> {
@@ -83,6 +97,22 @@ describe('debug output deletion', () => {
     }
 }`)
     expect(applyUndo(editor.state()).state.doc.toString()).toBe(source)
+  })
+
+  it.each([
+    ['two blank lines', ['a();', '', 'PRINT', '', 'b();'], ['a();', '', 'b();']],
+    ['blank lines around neighbouring prints', ['a();', '', 'PRINT', '', 'PRINT', 'PRINT', '', 'b();'], ['a();', '', 'b();']],
+    ['a blank line at the start', ['PRINT', '', 'a();'], ['a();']],
+    ['a blank line at the end', ['a();', '', 'PRINT'], ['a();']],
+    ['prints with a blank line between them at the end', ['a();', 'PRINT', '', 'PRINT'], ['a();']],
+    ['no blank line that still separates', ['a();', 'PRINT', '', 'b();'], ['a();', '', 'b();']],
+  ])('leaves %s neatly', (_name, lines, expected) => {
+    const body = (statements: string[]) => `class A {\n    void f() {\n${statements
+      .map((line) => line && `        ${line.replace('PRINT', 'System.out.println(1);')}`).join('\n')}\n    }\n}`
+    const editor = debugEditor(body(lines))
+    removeJavaDebugOutput(editor.view)
+    expect(editor.state().doc.toString()).toBe(body(expected))
+    expect(applyUndo(editor.state()).state.doc.toString()).toBe(body(lines))
   })
 
   it('removes all solution output in one undo step while preserving harnesses and required bodies', () => {

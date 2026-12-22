@@ -1,3 +1,5 @@
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
+import { EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 import {
   buildTestRunMarkers,
@@ -5,7 +7,9 @@ import {
   findJavaTestMethodMarkers,
   testRunShortcutLabel,
 } from '../../../src/editor'
+import { java } from '../../../src/java-language'
 import { renderJavaProblemSource } from '../../../src/domain/template'
+import { testMethodMarkers } from '../../../src/editor/gutters'
 import { findBareJavaTest } from '../../../src/editor/test-markers'
 import { javaState } from './helpers'
 
@@ -47,7 +51,20 @@ describe('Java test method lookup', () => {
     expect(findJavaTestMethodAt(state, source.indexOf('helper()') + 'helper()'.length)).toBeNull()
     const gapBeforeTest2 = source.indexOf('\n\n    @Test', source.indexOf('helper')) + 1
     expect(findJavaTestMethodAt(state, gapBeforeTest2)).toBeNull()
-    expect(findJavaTestMethodAt(state, source.indexOf('}') + 1)).toBeNull()
+    expect(findJavaTestMethodAt(state, source.indexOf('class'))).toBeNull()
+  })
+
+  it('finds a test from the indentation before it and from right after its closing brace', () => {
+    const source = 'class Solution {\n    @Test\n    void test1() {\n    }\n\n    void helper() {}\n}'
+    const state = javaState(source)
+    const testLine = source.indexOf('    @Test')
+
+    expect(findJavaTestMethodAt(state, testLine)).toBe('test1')
+    expect(findJavaTestMethodAt(state, testLine + 2)).toBe('test1')
+    expect(findJavaTestMethodAt(state, source.indexOf('}') + 1)).toBe('test1')
+    expect(findJavaTestMethodAt(state, source.indexOf('}') + 2)).toBeNull()
+    expect(findJavaTestMethodAt(state, source.indexOf('    void helper'))).toBeNull()
+    expect(findJavaTestMethodAt(state, source.indexOf('helper() {}') + 'helper() {}'.length)).toBeNull()
   })
 
   it('ignores annotation-looking text in comments and strings', () => {
@@ -217,5 +234,27 @@ describe('bare test stub lookup', () => {
   it('still finds the stub beside a syntax error in another method', () => {
     const source = 'class S {\n    int a() { int x = ; }\n    @Test void test() {\n        assertThat()\n    }\n}'
     expect(findBareJavaTest(source).status).toBe('bare')
+  })
+})
+
+describe('Java tests at the end of a file that is parsed in steps', () => {
+  const source = `class S {\n${'    int f(int a) { return a; }\n'.repeat(400)}    @Test\n    void last() {}\n}`
+
+  function openedState(): EditorState {
+    const state = EditorState.create({ doc: source, extensions: [java(), testMethodMarkers] })
+    expect(syntaxTree(state).length).toBeLessThan(source.indexOf('@Test'))
+    return state
+  }
+
+  it('finds the test at the cursor before the background parse gets there', () => {
+    expect(findJavaTestMethodAt(openedState(), source.indexOf('last'))).toBe('last')
+  })
+
+  it('shows its run icon as soon as the background parse gets there', () => {
+    const state = openedState()
+    expect(state.field(testMethodMarkers)).toEqual([])
+    ensureSyntaxTree(state, source.length, 60_000)
+    const parsed = state.update({}).state
+    expect(parsed.field(testMethodMarkers).map(({ methodName }) => methodName)).toEqual(['last'])
   })
 })

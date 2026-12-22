@@ -2,8 +2,9 @@ import { java } from '../../../src/java-language'
 import { history, undoDepth } from '@codemirror/commands'
 import { ensureSyntaxTree, foldEffect, foldedRanges, indentUnit } from '@codemirror/language'
 import { EditorSelection, EditorState } from '@codemirror/state'
-import { cutSelectionOrLine } from '../../../src/editor/editing'
+import type { EditorView } from '@codemirror/view'
 import { describe, expect, it, vi } from 'vitest'
+import { cutSelectionOrLine, duplicateLineOrSelection, insertJavaTab, toggleJavaComment } from '../../../src/editor/editing'
 import { javaFolding } from '../../../src/editor/import-folding'
 import {
   copySelectedText,
@@ -42,6 +43,21 @@ describe('line block selection', () => {
       ]),
     })
     expect(selectedLineBlocks(state)).toEqual([{ from: 0, to: 4 }, { from: 8, to: 14 }])
+  })
+})
+
+describe('Tab without a template', () => {
+  it.each([
+    ['int a = 1;| // one', 'int a = 1;  | // one'],
+    ['int a = 12;|', 'int a = 12; |'],
+    ['int a = 123;|', 'int a = 123;    |'],
+    ['int a|;\nint bcd|;', 'int a   |;\nint bcd |;'],
+  ])('fills up to the next tab stop: %s', (before, after) => {
+    expect(markedSource(runEditorCommand(markedState(before), insertJavaTab))).toBe(after)
+  })
+
+  it.each(['    |int a;', '|', 'int «a»;', 'int a|;\n|int b;'])('is left to indent the line: %s', (source) => {
+    expect(insertJavaTab({ state: markedState(source) } as EditorView)).toBe(false)
   })
 })
 
@@ -316,5 +332,31 @@ describe('clipboard cut command', () => {
     expect(cutSelectionOrLine(editor.view, { writeText: async (text) => { copied.push(text) } })).toBe(true)
     expect(copied).toEqual(['second\n'])
     expect(editor.state().doc.toString()).toBe('first\nthird')
+  })
+})
+
+describe('duplicate command', () => {
+  it.each([
+    ['foo(«a»);', 'foo(a«a»);'],
+    ['fo|o();\nbar();', 'foo();\nfo|o();\nbar();'],
+    ['«foo();\nbar();»', 'foo();\nbar();\n«foo();\nbar();»'],
+  ])('duplicates %j', (before, after) => {
+    expect(markedSource(runEditorCommand(markedState(inMethod(before)), duplicateLineOrSelection)))
+      .toBe(inMethod(after))
+  })
+})
+
+describe('comment command', () => {
+  it.each([
+    ['fo|o();\nbar();', '// foo();\nba|r();'],
+    ['// foo();|\nbar();', 'foo();\nbar();|'],
+    ['«foo();\nbar();»', '// «foo();\n// bar();»'],
+  ])('toggles %j', (before, after) => {
+    expect(markedSource(runEditorCommand(markedState(inMethod(before)), toggleJavaComment)))
+      .toBe(inMethod(after))
+  })
+
+  it('stays on the last line of the document', () => {
+    expect(markedSource(runEditorCommand(markedState('class A {}|'), toggleJavaComment))).toBe('// class A {}|')
   })
 })
