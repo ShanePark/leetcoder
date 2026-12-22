@@ -30,8 +30,13 @@ flowchart LR
   app --> editor[editor facade]
   editor --> completions[completion facade]
   editor --> refactor[Java refactoring facade]
+  editor --> format[Java formatter]
   completions --> types[Java type engine]
   refactor --> types
+  refactor --> format
+  refactor --> recovery[Java recovery]
+  format --> recovery
+  recovery --> types
   app --> services[frontend services]
   ui --> backend[backend facade / client]
   services --> backend
@@ -45,6 +50,13 @@ Pure domain, scanning, and planning code stays below orchestration and must not
 import app state or DOM code. Controllers may use app contracts, but do not
 import `LeetcoderApp`. Existing facades remain compatibility and integration
 points; put feature implementation in their owned submodules.
+
+A few leaves are shared against the direction of the diagram, without closing an import
+cycle. Refactorings and the formatter take the import table, the import order, the masking
+of comments and literals, and loop variable names from `model.ts`, `imports.ts`,
+`source.ts`, and `loop-names.ts` in `src/completions/`. Postfix templates and Java recovery
+take operator precedence and syntax helpers from `operators.ts` and `syntax.ts` in
+`src/java-refactor/`.
 
 ## Module map
 
@@ -60,7 +72,7 @@ claims. Choose exact files before assigning independent work.
 | Backend boundary | `src/backend.ts`, `src/backend/{contracts,client,transport,errors}.ts`, `src/backend/normalizers/` | Compatibility barrel; DTOs and `BackendClient`; command composition; invoke/events/progress; error classification; native/older-response adaptation. Normalizers share guards/coercions in `common.ts`. Depends on domain `ProblemFilePlan` and Tauri APIs. |
 | Problem domain | `src/domain/` | Naming, difficulty/package mapping, method extraction, scaffold planning/rendering. `index.ts` is the public entry; no DOM, Tauri, or CodeMirror dependencies. |
 | Editor | `src/editor.ts`, `src/editor/` | `JavaEditor`, keymap and platform matcher wiring; editing/refactoring, intentions, statement completion, navigation, imports, input behavior, theme, diagnostics/gutters, string-aware paste, syntax-based test markers. Depends on completions, Java transformations, clipboard, shortcuts, and CSS tokens. |
-| Java language and types | `src/java-language.ts`, `src/java-recovery.ts`, `src/java-recovery/`, `src/java-types.ts`, `src/java-types/` | The one CodeMirror Java language of the app, with the module words the grammar treats as keywords fixed; the syntax tree of a file with unfinished statements; the synchronous type engine that names, types, and methods are resolved with. The engine reads Java with its own error-tolerant parser, knows project classes only from the metadata it is given, and has no DOM, CodeMirror, app, or backend dependency. Import it through `src/java-types.ts`. |
+| Java language and types | `src/java-language.ts`, `src/java-recovery.ts`, `src/java-recovery/`, `src/java-types.ts`, `src/java-types/` | The one CodeMirror Java language of the app, with the module words the grammar treats as keywords fixed; the syntax tree of a file with unfinished statements; the synchronous type engine that names, types, and methods are resolved with. The engine reads Java with its own error-tolerant parser, knows project classes only from the metadata it is given, and has no DOM, CodeMirror, or app dependency; from the backend contracts it takes only the type of that metadata. Import it through `src/java-types.ts`; only the recovery scan reads `tokens.ts` directly. |
 | Completions | `src/completions.ts`, `src/completions/` | Public completion source and built-in catalog; what a position asks for, options for members, types, constructors, and names, ranking, accepted edits, imports, templates, library metadata. Types come from the editor's shared type model (`src/editor/type-model.ts`). |
 | Frontend services | `src/java-refactor/`, `src/problem-generator.ts`, `live-diagnostics.ts`, `update-controller.ts`, `update-progress.ts`, `java-format.ts`, `java-refactor.ts`, `clipboard.ts`, `icons.ts`, `sanitize.ts` | Retries, debounced compiler snapshots, update state/progress, Java transforms, clipboard, icons, safe markup. Use backend/domain/editor boundaries as appropriate. |
 | Native wiring | `src-tauri/src/{lib,commands,models}.rs` | Command registration/adaptation and serialized DTOs; thin integration layer over features. |
@@ -98,13 +110,18 @@ Focused implementation trees keep distinct responsibilities behind their facades
   flow, and exceptions of code, and edit plans under its shared types.
   `evaluation/` is the one place that decides what code reads, changes, and throws, and
   whether two names can stand for the same object. Every planner that moves code asks it.
+  Code that ends normally keeps its result and effects. Code that throws may throw another
+  exception, or the same one before or after other effects of the moved code, because a null,
+  an index, or a division can fail almost anywhere. A variable for a single use also moves
+  past calls outside the file, and past changes through another variable that the file does
+  not show to hold the same object.
   Inlining a method works in steps on a `rewrite.ts`: the copied body gets variables for
   its parameters, and those go through the checks of inlining a variable.
 - `src/java-types/` separates tokens/parser/syntax, names and scopes, class members and
   visibility, type relations and inference, and overload selection behind
   `createJavaTypeModel`. An answer of `null` means "not known": callers refuse or fall
-  back, and never guess from it. `library-data.ts` is a table of JDK classes that
-  `scripts/java-types/` generates.
+  back, and never guess from it. `library-data.ts` is a table of the JDK classes of
+  Java 17, which the runner compiles with; `scripts/java-types/` generates it.
 - `src/editor/type-model.ts` shares one type model per document state and asks the app
   for classes the model lacks. Editor features take the model from there instead of
   building their own.
@@ -115,16 +132,20 @@ Focused implementation trees keep distinct responsibilities behind their facades
   the commands in `src/editor/editing/refactoring.ts` show that reason. Rename and the
   name of an introduced variable or method share the linked-name session in
   `src/editor/rename-session.ts`, and choices share the popup in
-  `src/editor/intentions/choices.ts`.
+  `src/editor/intentions/choices.ts`. The document controller ends a running session
+  before it saves, runs, or leaves the document, and autosave waits for its end.
 - `src/java-recovery.ts` reads the structure of a file in which a statement is still being
   written. The parser takes the code behind such a statement for a part of it, so what is
-  missing is written over the blanks behind it before parsing: offsets stay the same, and
-  text always comes from the original source. Refactorings, the formatter, statement moves,
-  and intentions share this tree. They refuse code that is unfinished itself or whose place
-  is not certain. A sound file keeps the tree it has.
+  missing is written over the blanks behind it before parsing. Offsets stay the same, but
+  in badly damaged code tokens are blanked or moved as well, so text always comes from the
+  original source. Refactorings, the formatter, statement moves, and intentions share this
+  tree. They refuse code that is unfinished itself or whose place is not certain. A sound
+  file keeps the tree it has.
 - `syntaxTree(state)` can be incomplete, because background parsing stops after a time
   limit. A command that the user starts takes `ensureSyntaxTree` and does nothing, with
-  a reason, when that is `null`; only decorations may read the partial tree.
+  a reason, or only the plain text edit, when that is `null`. Only decorations and
+  auto-import, which must not hold up typing, may read the partial tree, and the search
+  for the test at the cursor, where a miss only runs more tests.
 - `src/editor/document-load.ts` marks the transactions that put another text into the
   editor, which ends a running edit session, and empties the undo history, so that no
   edit of one document reaches the next.
@@ -133,9 +154,12 @@ Focused implementation trees keep distinct responsibilities behind their facades
   of action; `expected.ts` tells which type a place asks for, and `mismatches.ts` finds
   what does not fit. `src/editor/editing/` separates refactoring, JavaDoc, clipboard,
   line breaks, statement moves, and command behavior. Auto-import (with pruning),
-  import folding, and method-call input are independent leaves.
+  import folding, and method-call input are independent leaves. What auto-import does
+  after a pause stays out of the undo history, and therefore waits until a rename ends.
   `src/editor/java-structure.ts` finds strings, comments, brackets, and statement
   ends for input handling while the code does not parse yet.
+  `src/editor/composition.ts` corrects what WebKitGTK does differently while an input
+  method composes text, and adds nothing to the editor in other engines.
 - Completion templates separate the templates themselves (`live-templates.ts`,
   `postfix-templates.ts`, `loop-template.ts`) from their context, variables, and
   insertion.

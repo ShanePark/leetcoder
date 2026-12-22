@@ -49,10 +49,12 @@ You write the solution yourself; the app takes care of everything around it.
   next compiler error, and same-file navigation with a way back.
 - **Refactoring:** rename variables, methods, classes, and labels in place with
   a check for conflicts, introduce variables, extract methods, and inline both
-  only where the behavior stays the same; a refusal says why. Code actions
+  only where the behavior stays the same; a refusal says why. Code that
+  throws may throw at another point, or another exception. Code actions
   (Alt+Enter) create missing methods, fields, and classes, change parameters
   with their calls, and convert loops and conditions. Debug badges offer
-  **Delete** for one statement and **Delete all** for the current file. Each
+  **Delete** for one statement and **Delete all** for the current file, except
+  for output that also changes something, such as `println(queue.poll())`. Each
   action takes one undo step.
 - **Tests:** run the class with **Run** or the test at the cursor with
   **Run selected**, follow progress, stop execution, and inspect results and
