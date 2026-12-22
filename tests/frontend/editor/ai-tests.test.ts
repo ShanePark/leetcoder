@@ -171,7 +171,7 @@ describe('AI test candidate document', () => {
   })
 
   it('rejects an unclosed body that swallows the members after it', () => {
-    expect(checkAiTestCandidate(TEMPLATE, bodyOf(TEMPLATE), '\nif (a) {\n')).not.toBeNull()
+    expect(checkAiTestCandidate(TEMPLATE, bodyOf(TEMPLATE), '\nif (a) {\n')).toBe('outside-test-body')
   })
 
   it('rejects syntax errors inside the body', () => {

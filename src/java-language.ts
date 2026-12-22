@@ -1,5 +1,7 @@
 import { javaLanguage as baseJavaLanguage } from '@codemirror/lang-java'
-import { LanguageSupport } from '@codemirror/language'
+import { LanguageSupport, syntaxTree, syntaxTreeAvailable } from '@codemirror/language'
+import type { EditorState } from '@codemirror/state'
+import type { Tree } from '@lezer/common'
 
 /** Words the grammar reserves everywhere although Java reserves them only in `module-info.java`. */
 const MODULE_WORDS: ReadonlySet<string> = new Set([
@@ -20,6 +22,19 @@ const parser = javaLanguage.parser as unknown as { specializers: Specializer[] }
 parser.specializers = parser.specializers.map((specialize): Specializer => (
   (value, stack) => MODULE_WORDS.has(value) ? -1 : specialize(value, stack)
 ))
+
+let lastParse: { source: string, tree: Tree } | null = null
+
+/** The tree of a whole source, parsed in full. Keeps the last one, since several features read the same text after each edit. */
+export function readJavaTree(source: string): Tree {
+  if (lastParse?.source !== source) lastParse = { source, tree: javaLanguage.parser.parse(source) }
+  return lastParse.tree
+}
+
+/** Saves `readJavaTree` the parse of a document that the editor has parsed to its end already. */
+export function keepJavaTree(source: string, state: EditorState): void {
+  if (syntaxTreeAvailable(state)) lastParse = { source, tree: syntaxTree(state) }
+}
 
 export function java(): LanguageSupport {
   return new LanguageSupport(javaLanguage)

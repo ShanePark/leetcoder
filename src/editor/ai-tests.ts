@@ -1,4 +1,4 @@
-import { javaLanguage } from '../java-language'
+import { javaLanguage, readJavaTree } from '../java-language'
 import { EditorSelection, type StateEffect } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import type { SyntaxNode, Tree } from '@lezer/common'
@@ -293,7 +293,7 @@ function methodName(source: string, method: SyntaxNode): string | null {
  * method. Null when no top-level class has an intact body.
  */
 export function findAiCaseTestSlot(source: string): AiCaseTestSlot | null {
-  const root = javaLanguage.parser.parse(source).topNode
+  const root = readJavaTree(source).topNode
   const bodies = directChildren(root)
     .filter((node) => node.name === 'ClassDeclaration')
     .map((node) => node.getChild('ClassBody'))

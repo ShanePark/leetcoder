@@ -1,6 +1,11 @@
 import { javaLanguage as stockJavaLanguage } from '@codemirror/lang-java'
-import { describe, expect, it } from 'vitest'
-import { javaLanguage } from '../../src/java-language'
+import { syntaxTree } from '@codemirror/language'
+import { EditorState } from '@codemirror/state'
+import { describe, expect, it, vi } from 'vitest'
+import { findAiCaseTestSlot } from '../../src/editor/ai-tests'
+import { isJavaSolutionUnimplemented } from '../../src/editor/solution-stub'
+import { findBareJavaTest } from '../../src/editor/test-markers'
+import { java, javaLanguage, keepJavaTree, readJavaTree } from '../../src/java-language'
 
 function errorCount(source: string, language = javaLanguage): number {
   let errors = 0
@@ -31,5 +36,35 @@ describe('Java parser', () => {
 
   it('leaves the stock parser unchanged', () => {
     expect(errorCount(inMethod('int to = 1;'), stockJavaLanguage)).toBeGreaterThan(0)
+  })
+})
+
+describe('parsing for the questions asked on every edit', () => {
+  it('reads one text once, and a changed text again', () => {
+    const parse = vi.spyOn(javaLanguage.parser, 'parse')
+    const ask = (source: string) => [
+      isJavaSolutionUnimplemented(source), findBareJavaTest(source).status, findAiCaseTestSlot(source)?.methodName,
+    ]
+    try {
+      expect(ask(inMethod(''))).toEqual([true, 'missing', 'test2'])
+      expect(parse).toHaveBeenCalledTimes(1)
+      expect(ask(inMethod('return;'))).toEqual([false, 'missing', 'test2'])
+      expect(parse).toHaveBeenCalledTimes(2)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
+  it('takes over what the editor has parsed already', () => {
+    const source = inMethod('int kept = 1;')
+    const state = EditorState.create({ doc: source, extensions: [java()] })
+    const parse = vi.spyOn(javaLanguage.parser, 'parse')
+    try {
+      keepJavaTree(source, state)
+      expect(readJavaTree(source)).toBe(syntaxTree(state))
+      expect(parse).not.toHaveBeenCalled()
+    } finally {
+      parse.mockRestore()
+    }
   })
 })

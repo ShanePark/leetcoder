@@ -1,4 +1,4 @@
-import { javaLanguage } from '../java-language'
+import { readJavaTree } from '../java-language'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import type { EditorState } from '@codemirror/state'
 
@@ -205,7 +205,7 @@ function isBareBlock(source: string, block: JavaSyntaxNode): boolean {
  * the editor's tree, which may still be unfinished for a long document.
  */
 export function findBareJavaTest(source: string): BareJavaTestLookup {
-  const root = javaLanguage.parser.parse(source).topNode
+  const root = readJavaTree(source).topNode
   const block = findJavaTestBlock(source, root)
   if (!block) {
     return { status: methodsNamedTest(source, root).length > 0 ? 'filled' : 'missing' }

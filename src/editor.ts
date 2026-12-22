@@ -10,7 +10,7 @@ import {
   snippetKeymap,
   startCompletion,
 } from '@codemirror/autocomplete'
-import { java } from './java-language'
+import { java, keepJavaTree } from './java-language'
 import {
   foldEffect,
   foldGutter,
@@ -928,7 +928,9 @@ export class JavaEditor {
         tooltips({ parent: parent.ownerDocument.body }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
-            callbacks.onChange?.(update.state.doc.toString())
+            const source = update.state.doc.toString()
+            keepJavaTree(source, update.state)
+            callbacks.onChange?.(source)
           }
           if (isJavaRenameActive(update.startState) && !isJavaRenameActive(update.state)) {
             callbacks.onRenameEnd?.()
