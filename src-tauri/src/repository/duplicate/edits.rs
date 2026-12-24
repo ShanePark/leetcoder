@@ -78,6 +78,52 @@ fn is_performance_comment(comment: &str) -> bool {
     })
 }
 
+/// Removes the comments directly above a member: `start` is the end of the code
+/// before it and `end` its first token, so only whitespace and comments lie
+/// between. Comments that trail the previous code on its line, or that a blank
+/// line separates from the member, belong to something else and stay.
+pub(super) fn remove_leading_comments(source: &str, start: usize, end: usize) -> Option<Edit> {
+    let gap = &source[start..end];
+    let mut on_own_line = !gap.contains('\n');
+    let mut first_comment = None;
+    let mut index = 0usize;
+    while index < gap.len() {
+        let rest = &gap[index..];
+        let blank = rest.len() - rest.trim_start().len();
+        if blank > 0 {
+            let newlines = rest[..blank].matches('\n').count();
+            on_own_line |= newlines > 0;
+            if newlines > 1 {
+                first_comment = None;
+            }
+            index += blank;
+            continue;
+        }
+        if on_own_line && first_comment.is_none() {
+            first_comment = Some(start + index);
+        }
+        index += if rest.starts_with("/*") {
+            rest[2..].find("*/").map_or(rest.len(), |close| close + 4)
+        } else {
+            rest.find('\n').unwrap_or(rest.len())
+        };
+    }
+
+    let comment = first_comment?;
+    let line_start = |position: usize| source[..position].rfind('\n').map_or(0, |line| line + 1);
+    // Whole lines go when the member starts its own, which keeps its indentation.
+    let (start, end) = if line_start(end) > comment {
+        (line_start(comment), line_start(end))
+    } else {
+        (comment, end)
+    };
+    Some(Edit {
+        start,
+        end,
+        replacement: String::new(),
+    })
+}
+
 pub(super) fn apply_edits(source: &str, mut edits: Vec<Edit>) -> String {
     edits.sort_by_key(|edit| edit.start);
     let mut output = String::with_capacity(source.len());

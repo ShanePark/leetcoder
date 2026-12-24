@@ -1,4 +1,7 @@
-use super::edits::{apply_edits, line_indent, newline_before, remove_performance_comments, Edit};
+use super::edits::{
+    apply_edits, line_indent, newline_before, remove_leading_comments, remove_performance_comments,
+    Edit,
+};
 use super::lexer::{token_is, token_text, tokenize, Token};
 use super::references::{
     collect_harness_identifiers, collect_retained_member_methods, HarnessReferences,
@@ -126,6 +129,12 @@ fn process_type_body(
                 header,
                 body: Some((body_open, body_close)),
             } => {
+                // Comments on a solution method tend to explain the answer.
+                edits.extend(remove_leading_comments(
+                    source,
+                    cursor,
+                    tokens[member_start].start,
+                ));
                 let indent = line_indent(source, tokens[member_start].start);
                 let newline = newline_before(source);
                 let body_indent = format!("{indent}    ");
