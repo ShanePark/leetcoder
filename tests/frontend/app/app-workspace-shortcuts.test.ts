@@ -17,6 +17,7 @@ interface AppInternals {
   documentController: {
     openFile: (file: ProblemFileEntry) => Promise<void>
   }
+  overlay: { openSettingsDialog: (section?: string) => void }
   renderAll: () => void
   fileOperationsController: {
     createFileForToday: () => Promise<void>
@@ -88,6 +89,25 @@ describe('LeetcoderApp workspace shortcuts', () => {
       expect(internals(app).state.bottomPanelTab).toBe('tests')
 
       testMocks.editorInstances.at(-1)?.triggerWorkspaceShortcut('show-git-panel')
+      expect(internals(app).state.bottomPanelTab).toBe('git')
+    } finally {
+      await app.destroy()
+    }
+  })
+
+  it('opens settings, the shortcut list, and the commit message with Ctrl from anywhere on Linux', async () => {
+    const app = await startApp(dom, createBackend().backend)
+    const open = vi.spyOn(internals(app).overlay, 'openSettingsDialog')
+    try {
+      const comma = keydown({ key: ',', code: 'Comma', ctrlKey: true })
+      dom.window.dispatch('keydown', comma)
+      expect(comma.preventDefault).toHaveBeenCalledOnce()
+      expect(open).toHaveBeenLastCalledWith('appearance')
+
+      dom.window.dispatch('keydown', keydown({ key: '?', code: 'Slash', ctrlKey: true, shiftKey: true }))
+      expect(open).toHaveBeenLastCalledWith('keymap')
+
+      dom.window.dispatch('keydown', keydown({ key: 'k', code: 'KeyK', ctrlKey: true }))
       expect(internals(app).state.bottomPanelTab).toBe('git')
     } finally {
       await app.destroy()

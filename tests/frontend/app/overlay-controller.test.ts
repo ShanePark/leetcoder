@@ -128,6 +128,7 @@ function createRoot(): {
   settingsKeymapNav: FakeElement
   linuxTab: FakeElement
   macosTab: FakeElement
+  shortcutSearch: FakeElement
   selectedThemeInput: FakeElement
   closeSettings: FakeElement
   about: FakeElement
@@ -158,6 +159,7 @@ function createRoot(): {
   linuxTab.id = 'shortcuts-linux-tab'
   const macosTab = root.register('#shortcuts-macos-tab')
   macosTab.id = 'shortcuts-macos-tab'
+  const shortcutSearch = root.register('#shortcuts-search')
   const closeSettings = root.register('#close-settings')
   root.register('#settings-dialog')
   const about = root.register('#about-dialog')
@@ -174,6 +176,7 @@ function createRoot(): {
     settingsKeymapNav,
     linuxTab,
     macosTab,
+    shortcutSearch,
     selectedThemeInput,
     closeSettings,
     about,
@@ -250,7 +253,7 @@ describe('OverlayController', () => {
 
     controller.openSettingsDialog('keymap')
     await Promise.resolve()
-    expect(elements.root.ownerDocument.activeElement).toBe(elements.linuxTab)
+    expect(elements.root.ownerDocument.activeElement).toBe(elements.shortcutSearch)
     const settingsEscape = { key: 'Escape', preventDefault: vi.fn() } as unknown as KeyboardEvent
     expect(controller.handleEscape(settingsEscape)).toBe(true)
     expect(settingsEscape.preventDefault).toHaveBeenCalledOnce()
@@ -261,6 +264,35 @@ describe('OverlayController', () => {
     expect(elements.root.ownerDocument.activeElement).toBe(elements.closeAbout)
     controller.closeAboutDialog()
     expect(elements.root.ownerDocument.activeElement).toBe(elements.activeTarget)
+  })
+
+  it('filters the shortcut list, and clears the search with Escape before closing', () => {
+    const elements = createRoot()
+    installDocument(elements.root.ownerDocument)
+    const controller = new OverlayController({ root: elements.root as unknown as HTMLElement, macPlatform: false })
+    const shownQuery = () => vi.mocked(renderSettingsDialog).mock.lastCall?.[1].shortcutQuery
+    const search = (text: string) => {
+      elements.shortcutSearch.value = text
+      elements.shortcutSearch.dispatch('input')
+    }
+    const escape = () => controller.handleEscape({ key: 'Escape', preventDefault: vi.fn() } as unknown as KeyboardEvent)
+
+    controller.openSettingsDialog('keymap')
+    search('ctrl+d')
+    expect(shownQuery()).toBe('ctrl+d')
+    escape()
+    expect(shownQuery()).toBe('')
+    expect(controller.isSettingsDialogOpen).toBe(true)
+    escape()
+    expect(controller.isSettingsDialogOpen).toBe(false)
+
+    // Another section closes at once, and the next visit starts with every shortcut.
+    controller.openSettingsDialog('keymap')
+    search('save')
+    controller.setSettingsSection('appearance')
+    escape()
+    expect(controller.isSettingsDialogOpen).toBe(false)
+    expect(shownQuery()).toBe('')
   })
 
   it('closes the menu from an outside pointer and removes every listener on dispose', async () => {

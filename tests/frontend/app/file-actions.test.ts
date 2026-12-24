@@ -121,24 +121,28 @@ describe('file explorer actions', () => {
     expect(isMacPlatform('Win32', 'iPhone Safari')).toBe(true)
   })
 
-  it('matches Cmd+W on macOS and Alt+W on other platforms only', () => {
+  it('matches Cmd+W on macOS and Alt+W or Ctrl+W on other platforms only', () => {
     const base = { key: 'w', shiftKey: false, altKey: false, metaKey: false, ctrlKey: false }
 
     expect(isCloseTabShortcut({ ...base, metaKey: true }, true)).toBe(true)
     expect(isCloseTabShortcut({ ...base, altKey: true }, true)).toBe(false)
     expect(isCloseTabShortcut({ ...base, metaKey: true, shiftKey: true }, true)).toBe(false)
     expect(isCloseTabShortcut({ ...base, altKey: true }, false)).toBe(true)
+    expect(isCloseTabShortcut({ ...base, ctrlKey: true }, false)).toBe(true)
+    expect(isCloseTabShortcut({ ...base, ctrlKey: true }, true)).toBe(false)
     expect(isCloseTabShortcut({ ...base, metaKey: true }, false)).toBe(false)
     expect(isCloseTabShortcut({ ...base, altKey: true, ctrlKey: true }, false)).toBe(false)
   })
 
-  it('matches Cmd+Shift+W on macOS and Alt+Shift+W on other platforms only', () => {
+  it('matches Cmd+Shift+W on macOS and Alt+Shift+W or Ctrl+Shift+W on other platforms only', () => {
     const base = { key: 'w', shiftKey: true, altKey: false, metaKey: false, ctrlKey: false }
 
     expect(isCloseAllTabsShortcut({ ...base, metaKey: true }, true)).toBe(true)
     expect(isCloseAllTabsShortcut({ ...base, altKey: true }, true)).toBe(false)
     expect(isCloseAllTabsShortcut({ ...base, metaKey: true, shiftKey: false }, true)).toBe(false)
     expect(isCloseAllTabsShortcut({ ...base, altKey: true }, false)).toBe(true)
+    expect(isCloseAllTabsShortcut({ ...base, ctrlKey: true }, false)).toBe(true)
+    expect(isCloseAllTabsShortcut({ ...base, ctrlKey: true }, true)).toBe(false)
     expect(isCloseAllTabsShortcut({ ...base, metaKey: true }, false)).toBe(false)
     expect(isCloseAllTabsShortcut({ ...base, altKey: true, ctrlKey: true }, false)).toBe(false)
   })

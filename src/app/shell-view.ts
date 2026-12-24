@@ -335,12 +335,19 @@ export function renderShellView(root: HTMLElement, options: ShellViewOptions): v
                   <h3 class="settings-panel-title">Keyboard shortcuts</h3>
                   <p class="settings-description">Reference for the shortcuts available in leetcoder.</p>
                 </div>
-                <div class="shortcuts-platform-tabs" role="tablist" aria-label="Operating system">
-                  <button id="shortcuts-linux-tab" class="shortcuts-platform-tab" type="button" role="tab" aria-controls="shortcuts-body">Linux</button>
-                  <button id="shortcuts-macos-tab" class="shortcuts-platform-tab" type="button" role="tab" aria-controls="shortcuts-body">macOS</button>
+                <div class="shortcuts-toolbar">
+                  <div class="shortcuts-platform-tabs" role="tablist" aria-label="Operating system">
+                    <button id="shortcuts-linux-tab" class="shortcuts-platform-tab" type="button" role="tab" aria-controls="shortcuts-body">Linux</button>
+                    <button id="shortcuts-macos-tab" class="shortcuts-platform-tab" type="button" role="tab" aria-controls="shortcuts-body">macOS</button>
+                  </div>
+                  <label class="sr-only" for="shortcuts-search">Search shortcuts by action or key</label>
+                  <div class="file-search-field shortcuts-search-field">
+                    <span id="shortcuts-search-icon" aria-hidden="true"></span>
+                    <input id="shortcuts-search" type="search" placeholder="Search by action or key" autocomplete="off" spellcheck="false" aria-controls="shortcuts-body">
+                  </div>
                 </div>
                 <div id="shortcuts-body" class="shortcuts-body" role="tabpanel"></div>
-                <p class="shortcuts-note">App commands use Alt on Linux and Cmd on macOS. Standard editor shortcuts such as Ctrl+C, Ctrl+V, and Ctrl+Z remain available on Linux.</p>
+                <p class="shortcuts-note">Commands use Alt on Linux and Cmd on macOS. Linux also accepts Ctrl where it is the usual key, such as Ctrl+C and Ctrl+,.</p>
               </section>
               <section id="settings-llm-panel" class="settings-panel llm-settings-panel" role="tabpanel" aria-labelledby="settings-llm-nav" hidden>
                 <div class="llm-ai-heading">

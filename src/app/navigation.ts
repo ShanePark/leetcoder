@@ -35,7 +35,7 @@ export interface TabCloseShortcutEvent {
 }
 
 /**
- * Match only Cmd+W on Apple platforms and Alt+W everywhere else. Keeping the
+ * Match only Cmd+W on Apple platforms and Alt+W or Ctrl+W elsewhere. Keeping the
  * platform and event data as arguments makes the shortcut behavior testable
  * without depending on the host browser's navigator or KeyboardEvent.
  */
@@ -48,7 +48,7 @@ export function isCloseTabShortcut(
   }
   return macPlatform
     ? event.metaKey && !event.altKey && !event.ctrlKey
-    : event.altKey && !event.metaKey && !event.ctrlKey
+    : event.altKey !== event.ctrlKey && !event.metaKey
 }
 
 /** Match the platform-specific close-all-tabs shortcut without reading browser globals. */
@@ -61,7 +61,7 @@ export function isCloseAllTabsShortcut(
   }
   return macPlatform
     ? event.metaKey && !event.altKey && !event.ctrlKey
-    : event.altKey && !event.metaKey && !event.ctrlKey
+    : event.altKey !== event.ctrlKey && !event.metaKey
 }
 
 /** Whether a wheel event should move the open-file tab strip horizontally. */

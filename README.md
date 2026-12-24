@@ -77,9 +77,10 @@ You write the solution yourself; the app takes care of everything around it.
   cancels. Commit & Push fast-forwards from the upstream first and stops before
   committing when the branch cannot fast-forward.
 - **Workspace preferences:** autosave, tabs, external file change detection,
-  resizable panes, theme and font settings, and a keyboard shortcut list backed
-  by [the shared definitions](src/shortcuts.ts). Shortcuts use Alt on Linux and
-  ⌘ on macOS, such as Alt+F and ⌘F for find in file; F2 jumps to the next error.
+  resizable panes, theme and font settings, and a searchable keyboard shortcut
+  list backed by [the shared definitions](src/shortcuts.ts). Shortcuts use Alt on
+  Linux and ⌘ on macOS, such as Alt+F and ⌘F for find in file; F2 jumps to the next error.
+  Linux also accepts the familiar Ctrl forms, such as Ctrl+F and Ctrl+,.
   Workspace shortcuts show or hide Problems, Tests, and Git and start a commit,
   and holding the modifier shows their keytips.
 

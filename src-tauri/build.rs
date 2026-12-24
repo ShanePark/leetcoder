@@ -29,6 +29,12 @@ fn main() {
     );
     println!("cargo:rustc-env=LEETCODER_BUILD_COMMIT={build_commit}");
 
+    // The rebuild script describes the sources it builds, which may hold
+    // changes that are not committed yet. Other builds leave this empty.
+    let build_sources = env::var("LEETCODER_BUILD_SOURCES").unwrap_or_default();
+    println!("cargo:rerun-if-env-changed=LEETCODER_BUILD_SOURCES");
+    println!("cargo:rustc-env=LEETCODER_BUILD_SOURCES={build_sources}");
+
     // A branch ref changes when a commit is made even though source files do
     // not. Watching the common Git metadata makes `cargo build` refresh the
     // embedded commit after a local commit.

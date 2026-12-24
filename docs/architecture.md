@@ -68,7 +68,7 @@ claims. Choose exact files before assigning independent work.
 | Bootstrap and preview | `src/main.ts`, `src/window-chrome.ts`, `src/dev-mock.ts`, `src/dev-mock/` | Start the app through public app/backend surfaces; native window chrome (macOS title bar theme sync, Linux window controls and drag regions in the app header); preview leaves own backend behavior, fixtures, runtime callbacks, storage, and test simulation. |
 | App composition | `src/app.ts`, `src/app/types.ts` | Single-window state, controller composition, event/render wiring, compatibility exports, shared app types. Depends on controllers, views, backend, editor, domain, diagnostics, and updates. |
 | App controllers | `src/app/*-controller.ts`, `pane-layout.ts`, `test-split-layout.ts` | Document/tab/autosave/reload, file mutations, Git status/diff/commit/push guards, overlays/focus/theme, daily/manual selection/date retries, test progress/selection, toasts, pane persistence (the pane layout owns the Tests tab list/output split, whose events are delegated because the results view rebuilds it), repository lifecycle, explorer selection, live diagnostics, search, and library metadata. Use typed callbacks and app/backend contracts. |
-| App views and helpers | `src/app/*-view.ts`, `autosave.ts`, `navigation.ts`, `file-index.ts`, `file-helpers.ts`, `path-helpers.ts`, `git-helpers.ts`, `git-progress.ts`, `progress-overlay.ts`, `layout.ts`, `test-results.ts`, `test-run-summary.ts`, `project-search-location.ts` | Local rendering and pure state/presentation helpers. Daily descriptions retain a sanitized DOM cache; files own search/group rendering; Git owns rows/selection sets; dialogs own menu/dialog DOM; tabs own their strip's transient DOM; `progress-overlay.ts` owns the modal progress popup that a Git commit and push drives. |
+| App views and helpers | `src/app/*-view.ts`, `autosave.ts`, `navigation.ts`, `file-index.ts`, `file-helpers.ts`, `path-helpers.ts`, `git-helpers.ts`, `git-progress.ts`, `progress-overlay.ts`, `layout.ts`, `test-results.ts`, `test-run-summary.ts`, `project-search-location.ts`, `shortcut-search.ts` | Local rendering and pure state/presentation helpers. Daily descriptions retain a sanitized DOM cache; files own search/group rendering; Git owns rows/selection sets; dialogs own menu/dialog DOM; tabs own their strip's transient DOM; `progress-overlay.ts` owns the modal progress popup that a Git commit and push drives. |
 | Backend boundary | `src/backend.ts`, `src/backend/{contracts,client,transport,errors}.ts`, `src/backend/normalizers/` | Compatibility barrel; DTOs and `BackendClient`; command composition; invoke/events/progress; error classification; native/older-response adaptation. Normalizers share guards/coercions in `common.ts`. Depends on domain `ProblemFilePlan` and Tauri APIs. |
 | Problem domain | `src/domain/` | Naming, difficulty/package mapping, method extraction, scaffold planning/rendering. `index.ts` is the public entry; no DOM, Tauri, or CodeMirror dependencies. |
 | Editor | `src/editor.ts`, `src/editor/` | `JavaEditor`, keymap and platform matcher wiring; editing/refactoring, intentions, statement completion, navigation, imports, input behavior, theme, diagnostics/gutters, string-aware paste, syntax-based test markers. Depends on completions, Java transformations, clipboard, shortcuts, and CSS tokens. |
@@ -171,6 +171,8 @@ Focused implementation trees keep distinct responsibilities behind their facades
   being typed. `src/completions/imports.ts` owns the order of import statements.
 - Native `leetcode/` separates pooled clients/parsing/request log/tests;
   `update/` separates source validation, rebuild/environment setup, progress, and tests.
+  A new commit is an update only when it changes the app sources that the rebuild
+  script recorded in the build (`APP_SOURCE_PATHS`), uncommitted changes included.
   `project_search/` and `commands/` retain cohesive implementation with owned tests.
   Runner process leaves separate control/registry, capture/cancellation, and marker
   progress; native Git/runner test trees separate acceptance suites by behavior.
@@ -204,8 +206,10 @@ completion state remains in `src/completions/library.ts`.
 - Define every shortcut in `src/shortcuts.ts`; UI labels use
   `shortcutLabel(id, macPlatform)`. Keep keymap and `event.code` Alt matchers
   in `editor.ts` aligned with the policy in the `src/shortcuts.ts` header.
-  Mac Cmd pairs with Linux Alt; Ctrl twins remain bound, with the documented
-  platform-independent exceptions and modifier display ordering.
+  Mac Cmd pairs with Linux Alt. The Ctrl twin is bound on Linux too, unless the
+  entry is `linuxAltOnly` because Linux software uses that chord for something
+  else; platform-independent chords and modifier display ordering are documented
+  there.
 - Preserve ordered imports in `src/styles.css` and the DOM class contract.
   Coordinate `src/styles/theme.css` with `src/editor/theme.ts`.
 

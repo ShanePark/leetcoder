@@ -1,4 +1,4 @@
-import { SHORTCUT_SECTIONS, formatShortcut, platformBindings } from '../shortcuts'
+import { SHORTCUT_SECTIONS } from '../shortcuts'
 import { iconFor } from '../icons'
 import { updateActionPresentation } from '../update-progress'
 import type { UpdatePhase } from '../update-controller'
@@ -12,9 +12,10 @@ import {
   type ShortcutPlatform,
   type ThemeMode,
 } from './types'
-import { clampContextMenuPosition, macShortcutDialogLabel } from './layout'
+import { clampContextMenuPosition } from './layout'
 import { discardGitChangesWarningMessage } from './file-helpers'
 import { sameFilePath } from './path-helpers'
+import { matchesShortcutSearch, shortcutListLabels } from './shortcut-search'
 
 const FILE_CONTEXT_MENU_WIDTH = 156
 const FILE_CONTEXT_MENU_HEIGHT = 108
@@ -31,6 +32,7 @@ export interface SettingsDialogRenderOptions {
   open: boolean
   section: SettingsSection
   platform: ShortcutPlatform
+  shortcutQuery: string
   themeMode: ThemeMode
 }
 
@@ -150,7 +152,12 @@ export function renderSettingsDialog(root: HTMLElement, options: SettingsDialogR
   root.querySelectorAll<HTMLInputElement>('#settings-form input[name="theme-mode"]').forEach((input) => {
     input.checked = input.value === options.themeMode
   })
+  const search = requiredElement<HTMLInputElement>(root, '#shortcuts-search')
+  if (search.value !== options.shortcutQuery) search.value = options.shortcutQuery
   for (const section of SHORTCUT_SECTIONS) {
+    const entries = section.entries
+      .filter((entry) => matchesShortcutSearch(entry, section.title, options.shortcutQuery, mac))
+    if (entries.length === 0) continue
     const group = document.createElement('section')
     group.className = 'shortcuts-group'
     const heading = document.createElement('h3')
@@ -159,19 +166,17 @@ export function renderSettingsDialog(root: HTMLElement, options: SettingsDialogR
     group.append(heading)
     const list = document.createElement('dl')
     list.className = 'shortcuts-list'
-    for (const entry of section.entries) {
+    for (const entry of entries) {
       const keys = document.createElement('dt')
       keys.className = 'shortcuts-keys'
-      for (const [index, binding] of platformBindings(entry, mac).entries()) {
+      for (const [index, label] of shortcutListLabels(entry, mac).entries()) {
         if (index > 0) {
           keys.append(document.createTextNode(' / '))
         }
         const key = document.createElement('kbd')
-        const label = formatShortcut(binding, mac)
-        const displayLabel = mac ? macShortcutDialogLabel(binding, label) : label
-        key.textContent = displayLabel
-        key.setAttribute('aria-label', displayLabel)
-        key.title = displayLabel
+        key.textContent = label
+        key.setAttribute('aria-label', label)
+        key.title = label
         keys.append(key)
       }
       const description = document.createElement('dd')
@@ -181,6 +186,13 @@ export function renderSettingsDialog(root: HTMLElement, options: SettingsDialogR
     }
     group.append(list)
     body.append(group)
+  }
+  if (body.childElementCount === 0) {
+    const empty = document.createElement('p')
+    empty.className = 'shortcuts-empty'
+    empty.setAttribute('role', 'status')
+    empty.textContent = 'No matching shortcuts'
+    body.append(empty)
   }
 }
 

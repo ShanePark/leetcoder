@@ -189,7 +189,8 @@
   color: var(--text-faint);
 }
 
-#file-search-icon {
+#file-search-icon,
+#shortcuts-search-icon {
   display: inline-flex;
   flex: none;
 }

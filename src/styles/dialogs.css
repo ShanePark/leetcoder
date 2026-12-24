@@ -482,7 +482,7 @@
   letter-spacing: -0.01em;
 }
 
-.settings-keymap-panel .shortcuts-body {
+#settings-keymap-panel .shortcuts-body {
   flex: 1 1 auto;
 }
 
@@ -713,6 +713,25 @@
   background: var(--control-raised);
   color: var(--text);
   box-shadow: 0 0 0 1px var(--border);
+}
+
+.shortcuts-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.shortcuts-search-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.shortcuts-empty {
+  padding: 24px 0;
+  color: var(--text-dim);
+  font-size: 13px;
+  text-align: center;
 }
 
 /* Block flow with an always-present scrollbar: WebKit sizes column flex

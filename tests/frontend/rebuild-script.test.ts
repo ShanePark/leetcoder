@@ -1,13 +1,15 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import {
+  APP_SOURCE_PATHS,
   appBinaryPath,
   appImageCandidateNames,
+  appSources,
   createLineSplitter,
   isLeetcoderOwnedLegacyDesktopEntry,
   isLeetcoderOwnedLegacyLauncher,
@@ -103,6 +105,55 @@ describe('leetcoder rebuild dependency installation', () => {
     expect(result.commands).toEqual([])
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('No staged update build was found')
+  })
+})
+
+describe('leetcoder build sources', () => {
+  it('names paths that exist, so that none is left out after a rename', () => {
+    for (const path of APP_SOURCE_PATHS) {
+      expect(existsSync(new URL(`../../${path}`, import.meta.url)), path).toBe(true)
+    }
+  })
+
+  it('describes uncommitted sources as they are once committed and keeps the index', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'leetcoder-sources-test-'))
+    const git = (...args: string[]): string => {
+      const result = spawnSync('git', [
+        '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args,
+      ], { cwd: root, encoding: 'utf8' })
+      expect(result.status, result.stderr).toBe(0)
+      return result.stdout.trimEnd()
+    }
+    const committed = (): string => git('ls-tree', 'HEAD', '--', ...APP_SOURCE_PATHS).split('\n').join(';')
+    try {
+      git('init', '--quiet')
+      for (const path of APP_SOURCE_PATHS) {
+        if (path.startsWith('src')) mkdirSync(join(root, path))
+        writeFileSync(join(root, path.startsWith('src') ? `${path}/old` : path), path)
+      }
+      git('add', '--all')
+      git('commit', '--quiet', '--message', 'first')
+      const first = committed()
+      expect(await appSources(root)).toBe(first)
+
+      writeFileSync(join(root, 'notes.md'), 'not part of the app')
+      expect(await appSources(root)).toBe(first)
+
+      writeFileSync(join(root, 'package.json'), 'changed')
+      writeFileSync(join(root, 'src/new'), 'untracked')
+      rmSync(join(root, 'src-tauri/old'))
+      writeFileSync(join(root, 'src-tauri/moved'), 'src-tauri')
+      const status = git('status', '--porcelain')
+      const sources = await appSources(root)
+      expect(git('status', '--porcelain')).toBe(status)
+      expect(sources).not.toBe(first)
+
+      git('add', '--all')
+      git('commit', '--quiet', '--message', 'second')
+      expect(sources).toBe(committed())
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

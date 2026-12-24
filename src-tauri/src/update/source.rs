@@ -3,6 +3,8 @@ use std::{
     process::Command,
 };
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use super::EMBEDDED_BUILD_SOURCES;
 use super::{UpdateStatus, EMBEDDED_BUILD_COMMIT, EMBEDDED_SOURCE_ROOT};
 
 /// Whether this binary has the checkout metadata needed for a local update.
@@ -36,7 +38,12 @@ pub(crate) fn current_status() -> UpdateStatus {
         };
         UpdateStatus {
             supported,
-            available: commits_differ(&current_commit, &latest_commit),
+            available: is_update(
+                Path::new(EMBEDDED_SOURCE_ROOT),
+                &current_commit,
+                EMBEDDED_BUILD_SOURCES,
+                &latest_commit,
+            ),
             current_commit,
             latest_commit,
         }
@@ -67,11 +74,52 @@ pub(super) fn update_source_root() -> Result<PathBuf, String> {
 pub(super) fn validate_update_source() -> Result<(PathBuf, String), String> {
     let source_root = update_source_root()?;
     let expected_commit = git_head(&source_root)?;
-    if expected_commit == EMBEDDED_BUILD_COMMIT {
+    if !is_update(
+        &source_root,
+        EMBEDDED_BUILD_COMMIT,
+        EMBEDDED_BUILD_SOURCES,
+        &expected_commit,
+    ) {
         return Err("No committed source update is available.".into());
     }
     ensure_worktree_clean(&source_root)?;
     Ok((source_root, expected_commit))
+}
+
+/// Whether `latest_commit` holds other app sources than this build. The commit
+/// alone does not tell: a build may hold changes that were committed afterwards,
+/// and a commit may touch only documentation or tests. The sources alone do not
+/// either, since they differ from HEAD until the installed changes are committed.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn is_update(
+    source_root: &Path,
+    build_commit: &str,
+    build_sources: &str,
+    latest_commit: &str,
+) -> bool {
+    commits_differ(build_commit, latest_commit)
+        && !commit_has_sources(source_root, latest_commit, build_sources)
+}
+
+/// Unknown sources never match, which leaves the decision to the commits.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn commit_has_sources(source_root: &Path, commit: &str, sources: &str) -> bool {
+    let entries: Vec<&str> = sources.split(';').collect();
+    let paths: Vec<&str> = entries
+        .iter()
+        .filter_map(|entry| entry.split_once('\t').map(|(_, path)| path))
+        .collect();
+    if paths.is_empty() {
+        return false;
+    }
+    Command::new("git")
+        .args(["ls-tree", commit, "--"])
+        .args(paths)
+        .current_dir(source_root)
+        .output()
+        .is_ok_and(|output| {
+            output.status.success() && String::from_utf8_lossy(&output.stdout).lines().eq(entries)
+        })
 }
 
 fn git_head(source_root: &Path) -> Result<String, String> {

@@ -9,6 +9,7 @@ import {
   isProjectSearchShortcut,
   isProposalAcceptShortcut,
   isSettingsShortcut,
+  isShortcutHelpCtrlShortcut,
   platformBindings,
   platformShortcutBindings,
   primaryShortcut,
@@ -81,11 +82,29 @@ describe('platform primary binding', () => {
     expect(primaryShortcut(entryFor('Finish live template'), true)).toBe('Enter')
   })
 
-  it('shows only the app binding for the selected operating system', () => {
-    expect(platformBindings(entryFor('Save'), false)).toEqual(['Alt-s'])
+  it('binds Cmd on macOS, and Alt with its Ctrl twin elsewhere', () => {
+    expect(platformBindings(entryFor('Save'), false)).toEqual(['Alt-s', 'Mod-s'])
     expect(platformBindings(entryFor('Save'), true)).toEqual(['Mod-s'])
-    expect(platformShortcutBindings('duplicate-line', false)).toEqual(['Alt-d'])
+    expect(platformShortcutBindings('duplicate-line', false)).toEqual(['Alt-d', 'Mod-d'])
     expect(platformShortcutBindings('duplicate-line', true)).toEqual(['Mod-d'])
+  })
+
+  it('leaves out the Ctrl twins that mean something else to Linux users', () => {
+    const altOnly = SHORTCUT_SECTIONS.flatMap((section) => section.entries)
+      .filter((entry) => entry.bindings.some((binding) => /^(Shift-)?Mod-(?!Alt-)/.test(binding)))
+      .filter((entry) => platformBindings(entry, false).every((binding) => !binding.includes('Mod-')))
+    expect(altOnly.map((entry) => entry.id)).toEqual([
+      'delete-line',
+      'insert-javadoc',
+      'move-to-line-end',
+      'focus-file-search',
+      'show-problems-tab',
+      'show-description-tab',
+      'show-tests-panel',
+      'show-git-panel',
+    ])
+    expect(platformShortcutBindings('delete-line', false)).toEqual(['Alt-Backspace'])
+    expect(platformShortcutBindings('delete-line', true)).toEqual(['Mod-Backspace'])
   })
 
   it('keeps platform exceptions and run chords unchanged', () => {
@@ -110,10 +129,10 @@ describe('platform primary binding', () => {
     expect(navigation?.entries.map((entry) => entry.id)).toContain('next-error')
   })
 
-  it('binds find in file to Cmd+F on macOS and its Alt+F twin elsewhere', () => {
+  it('binds find in file to Cmd+F on macOS and to Alt+F or Ctrl+F elsewhere', () => {
     expect(shortcutBindings('find')).toEqual(['Mod-f', 'Alt-f'])
     expect(platformShortcutBindings('find', true)).toEqual(['Mod-f'])
-    expect(platformShortcutBindings('find', false)).toEqual(['Alt-f'])
+    expect(platformShortcutBindings('find', false)).toEqual(['Alt-f', 'Mod-f'])
     expect(shortcutLabel('find', true)).toBe('⌘F')
     expect(shortcutLabel('find', false)).toBe('Alt+F')
     expect(entryFor('Find in file').id).toBe('find')
@@ -125,7 +144,7 @@ describe('platform primary binding', () => {
 
 describe('shortcut table', () => {
   it('offers go to definition by click and by key, and the way back', () => {
-    expect(platformShortcutBindings('goto-definition', false)).toEqual(['Alt-Click', 'Alt-b'])
+    expect(platformShortcutBindings('goto-definition', false)).toEqual(['Alt-Click', 'Alt-b', 'Mod-Click', 'Mod-b'])
     expect(platformShortcutBindings('goto-definition', true)).toEqual(['Mod-Click', 'Mod-b'])
     expect(shortcutLabel('goto-definition', false)).toBe('Alt+Click')
     expect(shortcutLabel('go-back', false)).toBe('Ctrl+Alt+ArrowLeft')
@@ -222,11 +241,27 @@ describe('settings shortcut matching', () => {
     expect(isSettingsShortcut({ ...base, metaKey: true }, true)).toBe(true)
   })
 
+  it('also matches Ctrl+comma off macOS only', () => {
+    expect(isSettingsShortcut({ ...base, ctrlKey: true }, false)).toBe(true)
+    expect(isSettingsShortcut({ ...base, ctrlKey: true }, true)).toBe(false)
+    expect(isSettingsShortcut({ ...base, ctrlKey: true, shiftKey: true }, false)).toBe(false)
+  })
+
   it('rejects settings chords with the wrong platform or extra modifiers', () => {
     expect(isSettingsShortcut({ ...base, altKey: true }, true)).toBe(false)
     expect(isSettingsShortcut({ ...base, metaKey: true }, false)).toBe(false)
     expect(isSettingsShortcut({ ...base, altKey: true, shiftKey: true }, false)).toBe(false)
     expect(isSettingsShortcut({ ...base, altKey: true, ctrlKey: true }, false)).toBe(false)
+  })
+})
+
+describe('shortcut list matching', () => {
+  it('matches Ctrl+Shift+/ off macOS by its physical key', () => {
+    const chord = { key: '?', code: 'Slash', shiftKey: true, altKey: false, metaKey: false, ctrlKey: true }
+    expect(isShortcutHelpCtrlShortcut(chord, false)).toBe(true)
+    expect(isShortcutHelpCtrlShortcut(chord, true)).toBe(false)
+    expect(isShortcutHelpCtrlShortcut({ ...chord, shiftKey: false }, false)).toBe(false)
+    expect(isShortcutHelpCtrlShortcut({ ...chord, altKey: true }, false)).toBe(false)
   })
 })
 
@@ -249,6 +284,7 @@ describe('file search shortcut matching', () => {
   it('rejects the wrong platform and extra modifiers', () => {
     expect(isFileSearchShortcut({ ...base, altKey: true }, true)).toBe(false)
     expect(isFileSearchShortcut({ ...base, metaKey: true }, false)).toBe(false)
+    expect(isFileSearchShortcut({ ...base, ctrlKey: true }, false)).toBe(false)
     expect(isFileSearchShortcut({ ...base, altKey: true, ctrlKey: true }, false)).toBe(false)
     expect(isFileSearchShortcut({ ...base, altKey: true, shiftKey: false }, false)).toBe(false)
   })
@@ -426,6 +462,12 @@ describe('workspace shortcut matching', () => {
       .toBe('git-commit-push')
   })
 
+  it('commits with Ctrl+K off macOS but leaves Ctrl digits alone', () => {
+    expect(workspaceShortcutAction({ ...none, key: 'k', code: 'KeyK', ctrlKey: true }, false)).toBe('git-commit')
+    expect(workspaceShortcutAction({ ...none, key: 'k', code: 'KeyK', ctrlKey: true }, true)).toBeNull()
+    expect(workspaceShortcutAction({ ...none, key: '1', code: 'Digit1', ctrlKey: true }, false)).toBeNull()
+  })
+
   it('matches Cmd digits and K on macOS, and Cmd+Option+K when Option composes a glyph', () => {
     expect(workspaceShortcutAction({ ...none, key: '1', code: 'Digit1', metaKey: true }, true)).toBe('show-problems-tab')
     expect(workspaceShortcutAction({ ...none, key: '2', code: 'Digit2', metaKey: true }, true)).toBe('show-description-tab')
@@ -440,9 +482,7 @@ describe('workspace shortcut matching', () => {
     expect(workspaceShortcutAction({ ...none, key: '1', code: 'Digit1', altKey: true }, true)).toBeNull()
     expect(workspaceShortcutAction({ ...none, key: '¡', code: 'Digit1', altKey: true }, true)).toBeNull()
     expect(workspaceShortcutAction({ ...none, key: '1', code: 'Digit1', metaKey: true }, false)).toBeNull()
-    expect(workspaceShortcutAction({ ...none, key: '1', code: 'Digit1', ctrlKey: true }, false)).toBeNull()
     expect(workspaceShortcutAction({ ...none, key: '1', code: 'Digit1', altKey: true, shiftKey: true }, false)).toBeNull()
-    expect(workspaceShortcutAction({ ...none, key: 'k', code: 'KeyK', ctrlKey: true }, false)).toBeNull()
     expect(workspaceShortcutAction({ ...none, key: 'k', code: 'KeyK', metaKey: true, altKey: true }, false)).toBeNull()
     expect(workspaceShortcutAction({ ...none, key: 'k', code: 'KeyK', ctrlKey: true, altKey: true }, true)).toBeNull()
     expect(workspaceShortcutAction({ ...none, key: 'k', code: 'KeyK', ctrlKey: true, altKey: true, shiftKey: true }, false))

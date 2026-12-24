@@ -571,13 +571,18 @@ export class JavaEditor {
       return callbacks.onRunTestAtCursor?.(methodName) !== false
     }
     const bindings = (id: string): readonly string[] => platformShortcutBindings(id, macPlatform)
+    // Off macOS the webview turns Ctrl+X/C/V into clipboard events, which edit in
+    // the same key press; the commands below reach the clipboard asynchronously.
+    const clipboardBindings = (id: string): readonly string[] => (
+      bindings(id).filter((binding) => macPlatform || !binding.includes('Mod-'))
+    )
     const runTestAtCursorShortcuts = bindings('run-test-at-cursor')
     const runAllTestsShortcuts = bindings('run-test')
     const duplicateLineShortcuts = bindings('duplicate-line')
     const deleteLineShortcuts = bindings('delete-line')
-    const cutLineShortcuts = bindings('cut-line')
-    const copyShortcuts = bindings('copy')
-    const pasteShortcuts = bindings('paste')
+    const cutLineShortcuts = clipboardBindings('cut-line')
+    const copyShortcuts = clipboardBindings('copy')
+    const pasteShortcuts = clipboardBindings('paste')
     const selectAllShortcuts = bindings('select-all')
     const javaDocShortcuts = bindings('insert-javadoc')
     const completeStatementShortcuts = bindings('complete-statement')
@@ -729,8 +734,8 @@ export class JavaEditor {
       [isIntroduceVariableShortcut, introduceVariable],
       [isExtractMethodShortcut, extractMethod],
       [isInlineFieldShortcut, inlineField],
-      // The other workspace chords (Cmd+1/2/4/9/K on macOS) are not in the
-      // keymap: they reach the app's window handler, which would otherwise
+      // The other workspace chords (Cmd+1/2/4/9/K on macOS, Ctrl+K elsewhere)
+      // are not in the keymap: they reach the app's window handler, which would otherwise
       // run them a second time. This handler stops propagation.
       [isGitCommitPushShortcut, workspaceShortcut('git-commit-push')],
     ]
