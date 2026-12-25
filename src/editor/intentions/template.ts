@@ -10,6 +10,7 @@ import {
   type Transaction,
 } from '@codemirror/state'
 import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view'
+import { documentLoad } from '../document-load'
 
 interface TemplateRange {
   from: number
@@ -55,7 +56,7 @@ export const javaTemplateState = StateField.define<JavaTemplateSession | null>({
     for (const effect of transaction.effects) {
       if (effect.is(setJavaTemplate)) return effect.value
     }
-    if (!value) return null
+    if (!value || transaction.annotation(documentLoad)) return null
     const mapped = transaction.docChanged ? mapSession(value, transaction.changes) : value
     if ((transaction.docChanged || transaction.selection) && !selectionInsideActiveField(mapped, transaction)) {
       return null

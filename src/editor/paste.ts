@@ -1,8 +1,14 @@
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
-import type { EditorState } from '@codemirror/state'
+import { isolateHistory } from '@codemirror/commands'
+import { ensureSyntaxTree, indentString, syntaxTree } from '@codemirror/language'
+import { EditorSelection, type EditorState, type SelectionRange, type TransactionSpec } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import type { ClipboardBridge } from '../clipboard'
-import { formatJavaDocClipboard } from './editing'
+import { formatJavaDocClipboard, recallCopy } from './editing'
+import { indentationColumn, indentJavaLines, leadingSpace, properColumn, shiftJavaLines } from './editing/indentation'
+import { javaTokenAround, scanJava, type JavaScan, type JavaToken } from './java-structure'
+
+/** Text goes into a string unescaped when this runs out, so it is long. */
+const PARSE_BUDGET_MS = 1000
 
 interface StringContentRange {
   from: number
@@ -133,63 +139,185 @@ export function escapeJavaStringContent(text: string): string {
   return escaped.join('')
 }
 
+/** Whether every selection stays inside ordinary string content. */
+function pastesIntoStrings(state: EditorState): boolean {
+  const { ranges } = state.selection
+  const tree = ensureSyntaxTree(state, Math.max(...ranges.map((range) => range.to)), PARSE_BUDGET_MS)
+  const source = state.doc.toString()
+  return tree !== null && ranges.every((range) => stringContentForRange(source, tree, range))
+}
+
 /** Escape a paste only when every selection stays inside ordinary string content. */
 export function escapeJavaStringPaste(text: string, state: EditorState): string | null {
-  const parseThrough = state.selection.ranges.reduce((end, range) => Math.max(end, range.to), 0)
-  const tree = ensureSyntaxTree(state, parseThrough, 50)
-  if (!tree) return null
+  return pastesIntoStrings(state) ? escapeJavaStringContent(text) : null
+}
 
-  const source = state.doc.toString()
-  const ranges = state.selection.ranges
-  if (ranges.length === 0 || !ranges.every((range) => stringContentForRange(source, tree, range))) {
-    return null
+interface PastedText {
+  from: number
+  insert: string
+}
+
+/** Paste into a string: every pasted line gets a string of its own. */
+function pasteIntoString(state: EditorState, range: SelectionRange, text: string): PastedText {
+  const lines = text.replace(/\r\n?/g, '\n').split(/(?<=\n)(?!$)/)
+  const probe = state.update({ changes: { from: range.from, insert: '" +\n"' }, filter: false }).state
+  const line = state.doc.lineAt(range.from)
+  const indent = lines.length === 1 ? ''
+    : indentString(state, properColumn(probe, range.from + 4) ?? indentationColumn(state, line.text))
+  return { from: range.from, insert: lines.map(escapeJavaStringContent).join(`" +\n${indent}"`) }
+}
+
+function withoutSharedIndentation(lines: readonly string[]): string[] {
+  const shared = Math.min(...lines.filter((line) => line.trim()).map((line) => leadingSpace(line).length))
+  return lines.map((line) => line.slice(Math.min(shared, line.length)))
+}
+
+/** Paste into a line comment: every pasted line stays one. */
+function pasteIntoLineComment(state: EditorState, comment: JavaToken, range: SelectionRange, text: string): PastedText {
+  const indent = leadingSpace(state.doc.lineAt(range.from).text)
+  const prefix = /^\/\/+[ \t]?/.exec(state.doc.sliceString(comment.from, comment.to))![0]
+  const [first, ...rest] = text.replace(/\n+$/, '').split('\n')
+  const insert = [first, ...withoutSharedIndentation(rest).map((content) => (
+    indent + (content.startsWith('//') ? content : `${prefix}${content}`)
+  ))].join('\n')
+  return { from: range.from, insert }
+}
+
+/** Paste into a block comment that is no JavaDoc: the pasted lines stand where the line of the cursor does. */
+function pasteIntoBlockComment(state: EditorState, comment: JavaToken, range: SelectionRange, text: string): PastedText {
+  if (!text.includes('\n')) return { from: range.from, insert: text }
+  const line = state.doc.lineAt(range.from)
+  const prefix = line.from <= comment.from
+    ? line.text.slice(0, comment.from - line.from).replace(/[^\t]/g, ' ')
+    : /^[ \t]*(?:\*(?!\/)[ \t]?)?/.exec(line.text.slice(0, range.from - line.from))![0]
+  const lines = text.split('\n')
+  const [first, ...rest] = leadingSpace(text) ? withoutSharedIndentation(lines) : [lines[0], ...withoutSharedIndentation(lines.slice(1))]
+  const insert = [first, ...rest.map((content, index) => (
+    content.trim() || index === rest.length - 1 ? prefix + content : prefix.trimEnd()
+  ))].join('\n')
+  return { from: range.from, insert }
+}
+
+/**
+ * Paste code: move its lines, as one block, to the indentation their new place
+ * asks for. Code that was indented in another way gets the usual one.
+ */
+function pasteIntoCode(state: EditorState, range: SelectionRange, text: string): PastedText {
+  const { doc } = state
+  const line = doc.lineAt(range.from)
+  const before = doc.sliceString(line.from, range.from)
+  const after = doc.sliceString(range.to, doc.lineAt(range.to).to)
+  const lines = text.split('\n')
+  const startsLine = before.trim() === ''
+  if (!text.trim() || (lines.length === 1 && (!startsLine || after.trim() !== ''))) return { from: range.from, insert: text }
+
+  const from = startsLine ? line.from : range.from
+  /** The proper column of a pasted line, given the lines pasted above it. */
+  const columnOf = (index: number, pasted: string[]): number => {
+    const probe = state.update({ changes: { from, to: range.to, insert: pasted.join('\n') }, filter: false }).state
+    const position = from + pasted.slice(0, index).reduce((length, content) => length + content.length + 1, 0)
+    return properColumn(probe, position) ?? indentationColumn(state, line.text)
   }
-  return escapeJavaStringContent(text)
+  // Code commented out at the start of its line does not show how deep the block was.
+  const columns = lines.map((content) => (
+    content.trim() && !content.startsWith('//') ? indentationColumn(state, content) : Infinity
+  ))
+  const start = columns[0] === Infinity ? 0 : columns[0]
+  const base = Math.min(...columns.slice(1))
+  let shift = startsLine ? columnOf(0, lines) - start : 0
+  const [first] = shiftJavaLines(state, lines[0], shift)
+  if (startsLine) lines[0] = first
+  // Text copied from the first character of its first line says nothing about that line's old
+  // indentation, so one of the lines below it has to tell how far the block moves.
+  if (base !== Infinity && (!startsLine || (start === 0 && base > 0))) {
+    shift = columnOf(columns.indexOf(base, 1), lines) - base
+  }
+  const shifted = shiftJavaLines(state, text, shift)
+  shifted[0] = lines[0]
+  if (startsLine && lines.length > 1 && !lines.at(-1)!.trim()) shifted[shifted.length - 1] = before
+  const block = shifted.join('\n')
+  const probe = state.update({ changes: { from, to: range.to, insert: block }, filter: false }).state
+  const indented = probe.changes(indentJavaLines(probe, from, from + block.trimEnd().length))
+  return { from, insert: indented.apply(probe.doc).sliceString(from, indented.mapPos(from + block.length, 1)) }
 }
 
-/** Apply Java string escaping, retaining the existing JavaDoc paste behavior elsewhere. */
-export function formatJavaClipboardPaste(text: string, state: EditorState): string {
-  const escaped = escapeJavaStringPaste(text, state)
-  if (escaped !== null) return escaped
-  if (state.selection.ranges.length !== 1) return text
-  return formatJavaDocClipboard(text, state.doc.toString(), state.selection.main.head)
+function pasteAt(state: EditorState, scan: JavaScan, range: SelectionRange, text: string): PastedText {
+  const token = javaTokenAround(scan, range.from)
+  if (token !== (range.empty ? token : javaTokenAround(scan, range.to))) return { from: range.from, insert: text }
+  if (!token) return pasteIntoCode(state, range, text)
+  if (token.kind === 'lineComment' && range.from >= token.from + 2) return pasteIntoLineComment(state, token, range, text)
+  if (token.kind === 'blockComment') {
+    const documented = formatJavaDocClipboard(text, state.doc.toString(), range.from)
+    return documented === text ? pasteIntoBlockComment(state, token, range, text) : { from: range.from, insert: documented }
+  }
+  if (token.kind === 'character' && token.closed) {
+    return { from: range.from, insert: escapeJavaStringContent(text).replaceAll('\\"', '"').replaceAll("'", "\\'") }
+  }
+  return { from: range.from, insert: text }
 }
 
-/** Handle native paste only when string-literal escaping changes the clipboard text. */
-export function handleJavaStringPaste(event: ClipboardEvent, view: EditorView): boolean {
-  if (view.state.readOnly) return false
+/** Plan a paste so that the text stays what it was where it lands: code, a comment, or a string. */
+export function planJavaPaste(state: EditorState, clipboardText: string): TransactionSpec {
+  const text = clipboardText.replace(/\r\n?/g, '\n')
+  const { ranges } = state.selection
+  const copy = recallCopy(text)
+  const lines = text.split('\n')
+  const pieces = ranges.length === 1 ? null
+    : copy?.pieces.length === ranges.length ? copy.pieces
+      : lines.length === ranges.length ? lines : null
+  const isolated = { userEvent: 'input.paste', scrollIntoView: true, annotations: isolateHistory.of('full') }
+  let next = 0
+  if (copy?.wholeLines && ranges.every((range) => range.empty)) {
+    let lastLine = -1
+    return {
+      ...state.changeByRange((range) => {
+        const line = state.doc.lineAt(range.head)
+        if (line.from === lastLine) return { range }
+        lastLine = line.from
+        const block = (pieces ? pieces[next++] : text).replace(/\n$/, '')
+        const { insert } = pasteIntoCode(state, EditorSelection.cursor(line.from), `${block}\n`)
+        return { changes: { from: line.from, insert }, range: EditorSelection.cursor(range.head + insert.length) }
+      }),
+      ...isolated,
+    }
+  }
+  const scan = scanJava(state.doc.toString())
+  const inStrings = pastesIntoStrings(state)
+  return {
+    ...state.changeByRange((range) => {
+      const piece = pieces ? pieces[next++] : text
+      const { from, insert } = inStrings ? pasteIntoString(state, range, piece) : pasteAt(state, scan, range, piece)
+      return { changes: { from, to: range.to, insert }, range: EditorSelection.cursor(from + insert.length) }
+    }),
+    ...isolated,
+  }
+}
+
+/** Handle native paste only when its result differs from inserting the clipboard text. */
+export function handleJavaPaste(event: ClipboardEvent, view: EditorView): boolean {
+  const { state } = view
+  if (state.readOnly) return false
   const clipboard = event.clipboardData
   if (!clipboard) return false
 
   const text = clipboard.getData('text/plain') || clipboard.getData('text/uri-list')
   if (!text) return false
 
-  const escaped = escapeJavaStringPaste(text, view.state)
-  if (escaped === null || escaped === text) return false
+  const plan = planJavaPaste(state, text)
+  if (state.update(plan).newDoc.eq(state.update(state.replaceSelection(state.toText(text))).newDoc)) return false
 
   event.preventDefault()
-  view.dispatch({
-    ...view.state.replaceSelection(escaped),
-    userEvent: 'input.paste',
-    scrollIntoView: true,
-  })
+  view.dispatch(plan)
   return true
 }
 
-/** Read and paste clipboard text through the same formatting used by native paste. */
+/** Read and paste clipboard text as native paste does. */
 export function pasteJavaClipboard(
   view: EditorView,
   clipboard: Pick<ClipboardBridge, 'readText'>,
 ): boolean {
   void clipboard.readText().then((text) => {
-    if (!text) return
-    const state = view.state
-    const insert = formatJavaClipboardPaste(text, state)
-    view.dispatch({
-      ...state.replaceSelection(insert),
-      userEvent: 'input.paste',
-      scrollIntoView: true,
-    })
+    if (text && !view.state.readOnly) view.dispatch(planJavaPaste(view.state, text))
   })
   return true
 }

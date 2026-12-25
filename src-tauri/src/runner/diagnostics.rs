@@ -19,6 +19,10 @@ pub(crate) fn parse_compilation_diagnostics(output: &str) -> Vec<ProblemDiagnost
                 if column.is_none() {
                     column = caret_line.find('^').map(|position| position as u32 + 1);
                 }
+                for detail in compiler_details(&lines[index + 3..]) {
+                    message.push('\n');
+                    message.push_str(detail);
+                }
             }
         }
         if message.is_empty() {
@@ -35,6 +39,16 @@ pub(crate) fn parse_compilation_diagnostics(output: &str) -> Vec<ProblemDiagnost
         });
     }
     diagnostics
+}
+
+/// The indented lines javac prints below the caret, such as `symbol:` and
+/// `location:`. The declarations of type variables after `where` are left out.
+fn compiler_details<'a>(lines: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
+    lines.iter().map(|line| line.trim_end()).take_while(|line| {
+        line.starts_with(' ')
+            && !line.trim_start().starts_with("where ")
+            && parse_diagnostic_header(line).is_none()
+    })
 }
 
 pub(crate) fn parse_diagnostic_header(

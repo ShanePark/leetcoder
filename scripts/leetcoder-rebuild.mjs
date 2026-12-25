@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { chmod, cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,6 +15,17 @@ const logPath = path.join(tmpdir(), 'leetcoder-rebuild.log')
 const UPDATE_STAGE_PREFIX = 'LEETCODER_UPDATE_STAGE:'
 const UPDATE_OLD_PID_ENV = 'LEETCODER_UPDATE_OLD_PID'
 const EXPECTED_COMMIT_ENV = 'LEETCODER_EXPECTED_COMMIT'
+const BUILD_SOURCES_ENV = 'LEETCODER_BUILD_SOURCES'
+/** Everything the built app is made from. A commit that leaves these alone is no update. */
+export const APP_SOURCE_PATHS = [
+  'index.html',
+  'package-lock.json',
+  'package.json',
+  'src',
+  'src-tauri',
+  'tsconfig.json',
+  'vite.config.ts',
+]
 const PROCESS_STOP_TIMEOUT_MS = 10_000
 const PROCESS_STOP_POLL_MS = 50
 
@@ -199,9 +210,9 @@ async function pathExists(target) {
   }
 }
 
-async function commandOutput(command, args, { cwd = repositoryRoot } = {}) {
+async function commandOutput(command, args, { cwd = repositoryRoot, env = process.env } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (chunk) => { stdout += chunk })
@@ -215,6 +226,27 @@ async function commandOutput(command, args, { cwd = repositoryRoot } = {}) {
       }
     })
   })
+}
+
+/**
+ * The app sources in the worktree, uncommitted changes included, as the
+ * `git ls-tree` entries they have once committed. The app compares them with
+ * later commits, so committing what is already installed is not an update. A
+ * private index leaves the user's staged changes alone.
+ */
+export async function appSources(root = repositoryRoot) {
+  const directory = await mkdtemp(path.join(tmpdir(), 'leetcoder-index-'))
+  const options = { cwd: root, env: { ...process.env, GIT_INDEX_FILE: path.join(directory, 'index') } }
+  try {
+    await commandOutput('git', ['read-tree', 'HEAD'], options)
+    await commandOutput('git', ['add', '--all', '--', ...APP_SOURCE_PATHS], options)
+    const tree = await commandOutput('git', ['write-tree'], options)
+    const entries = await commandOutput('git', ['ls-tree', tree, '--', ...APP_SOURCE_PATHS], options)
+    // Cargo takes the value on one line.
+    return entries.split('\n').join(';')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 }
 
 async function verifyExpectedCommit() {
@@ -256,10 +288,10 @@ async function appendLog(message) {
   await writeFile(logPath, `${message}\n`, { flag: 'a' })
 }
 
-async function runCommand(command, args, { allowExitCodes = [0], cwd = repositoryRoot, onLine } = {}) {
+async function runCommand(command, args, { allowExitCodes = [0], cwd = repositoryRoot, env = process.env, onLine } = {}) {
   await appendLog(`$ ${command} ${args.join(' ')}`)
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
     const logStream = createWriteStream(logPath, { flags: 'a' })
     const stdoutLines = onLine ? createLineSplitter(onLine) : null
     const stderrLines = onLine ? createLineSplitter(onLine) : null
@@ -581,7 +613,10 @@ async function buildRelease(plan) {
   let buildStage = 'building'
   emitUpdateStage(buildStage)
   await runCommand('npm', ['ci', '--include=dev', '--no-audit', '--no-fund'])
+  // Read before the build: an edit made while it runs then counts as an update.
+  const sources = await appSources()
   await runCommand('npm', ['run', 'tauri', '--', 'build', '--bundles', plan.bundleKind], {
+    env: { ...process.env, [BUILD_SOURCES_ENV]: sources },
     onLine(line) {
       const next = nextBuildStage(line, buildStage)
       if (next === null) return

@@ -307,3 +307,101 @@ fn preserves_private_signatures_for_annotation_selected_method_sources() {
     assert!(result.contains("private int solve() {\n        return -1;\n    }"));
     assert!(result.contains("void test(int value) { assertEquals(value, solve()); }"));
 }
+
+#[test]
+fn removes_comments_on_reset_methods() {
+    let source = r#"class Q319 {
+    @Test
+    void test() { assertEquals(2, bulbSwitch(4)); }
+
+    /**
+     * Only squares have an odd number of divisors.
+     */
+    public int bulbSwitch(int n) { return (int) Math.sqrt(n); }
+
+    // Count the divisors
+    /* of each bulb. */
+    @Deprecated
+    public int count(int n) { return n; }
+
+    class Nested {
+        // Keep the 제곱수 only.
+        int root() { return 1; }
+    }
+}
+"#;
+    let expected = r#"class Q319 {
+    @Test
+    void test() { assertEquals(2, bulbSwitch(4)); }
+
+    public int bulbSwitch(int n) {
+        return -1;
+    }
+
+    @Deprecated
+    public int count(int n) {
+        return -1;
+    }
+
+    class Nested {
+        int root() {
+            return -1;
+        }
+    }
+}
+"#;
+    assert_eq!(reset_java_implementation(source), expected);
+    assert_eq!(
+        reset_java_implementation(&source.replace('\n', "\r\n")),
+        expected.replace('\n', "\r\n")
+    );
+}
+
+#[test]
+fn removes_inline_and_unindented_comments_on_reset_methods() {
+    let source = "class Q { /* square root */ int solve() { return 4; } }";
+    assert_eq!(
+        reset_java_implementation(source),
+        "class Q { int solve() {\n    return -1;\n} }"
+    );
+    let source = "class Q {\n//    int old() { return 1; }\n    int solve() { return 4; }\n}\n";
+    assert_eq!(
+        reset_java_implementation(source),
+        "class Q {\n    int solve() {\n        return -1;\n    }\n}\n"
+    );
+}
+
+#[test]
+fn keeps_comments_that_do_not_belong_to_a_reset_method() {
+    let source = r#"/** About the class. */
+class Q { // on the class line
+    /** Prepares the input. */
+    @BeforeEach
+    void setup() { fixture = 1; }
+
+    // Covers the examples.
+    @Test
+    void test() { assertEquals(1, solve(fixture)); } // on the test line
+    int solve(int n) { return n; }
+
+    // A section of its own.
+
+    int other() { return 1; }
+
+    /** Implemented elsewhere. */
+    abstract int declared();
+}
+"#;
+    let result = reset_java_implementation(source);
+    for comment in [
+        "/** About the class. */",
+        "class Q { // on the class line",
+        "/** Prepares the input. */",
+        "// Covers the examples.",
+        "} // on the test line\n    int solve(int n) {\n        return -1;\n    }",
+        "// A section of its own.\n\n    int other() {",
+        "/** Implemented elsewhere. */",
+    ] {
+        assert!(result.contains(comment), "missing {comment:?} in {result}");
+    }
+}

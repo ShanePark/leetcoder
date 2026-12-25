@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, vi } from 'vitest'
 
+import type { FileOperationsControllerHooks } from '../../../src/app/file-operations-controller'
 import type {
   ProblemFileEntry,
   ProjectSearchMatch,
@@ -15,6 +16,7 @@ const testMocks = vi.hoisted(() => ({
     triggerProjectSearch: () => void
     triggerWorkspaceShortcut: (id: WorkspaceShortcutId) => void
     moveCursor: (testMethod: string | null) => void
+    refuseRefactoring: (message: string) => void
     applyAiTests: (statements: readonly string[]) => unknown
     /** The waiting AI request's lock as last shown, or null when none is. */
     aiPending: { kind: string; status: { label: string; detail: string | null; step: number } } | null
@@ -48,6 +50,7 @@ const testMocks = vi.hoisted(() => ({
     setSidebarCollapsed: ReturnType<typeof vi.fn>
   }>,
   overlayOptions: [] as Array<{ llmSettings?: { activate: () => void } }>,
+  fileOperationsHooks: [] as FileOperationsControllerHooks[],
   settingsSections: [] as Array<string | undefined>,
   /** Every progress popup update, with null for removal. */
   progressOverlays: [] as Array<ProgressOverlayState | null>,
@@ -85,6 +88,7 @@ vi.mock('../../../src/editor', async () => {
       onSearchProject?: () => void
       onWorkspaceShortcut?: (id: WorkspaceShortcutId) => void
       onCursorChange?: () => void
+      onRefactorError?: (message: string) => void
     }
 
     constructor(_parent: HTMLElement, callbacks: {
@@ -92,6 +96,7 @@ vi.mock('../../../src/editor', async () => {
       onSearchProject?: () => void
       onWorkspaceShortcut?: (id: WorkspaceShortcutId) => void
       onCursorChange?: () => void
+      onRefactorError?: (message: string) => void
     }) {
       this.callbacks = callbacks
       testMocks.editorInstances.push(this)
@@ -173,6 +178,12 @@ vi.mock('../../../src/editor', async () => {
 
     setIssues(_issues: readonly unknown[], _options?: { reveal?: boolean }): void {}
 
+    isRenaming(): boolean {
+      return false
+    }
+
+    finishRename(): void {}
+
     setPsLibraryMetadata(metadata: PsLibraryMetadata | null): void {
       this.metadataUpdates.push(metadata)
     }
@@ -194,6 +205,10 @@ vi.mock('../../../src/editor', async () => {
 
     triggerWorkspaceShortcut(id: WorkspaceShortcutId): void {
       this.callbacks.onWorkspaceShortcut?.(id)
+    }
+
+    refuseRefactoring(message: string): void {
+      this.callbacks.onRefactorError?.(message)
     }
 
     moveCursor(testMethod: string | null): void {
@@ -385,7 +400,9 @@ vi.mock('../../../src/app/test-run-controller', () => ({
 
 vi.mock('../../../src/app/file-operations-controller', () => ({
   FileOperationsController: class {
-    constructor(_options: unknown) {}
+    constructor(hooks: FileOperationsControllerHooks) {
+      testMocks.fileOperationsHooks.push(hooks)
+    }
     createFileForToday(): Promise<void> { return Promise.resolve() }
     deleteFile(_file: ProblemFileEntry): Promise<void> { return Promise.resolve() }
     duplicateFile(_file: ProblemFileEntry): Promise<void> { return Promise.resolve() }
@@ -447,6 +464,7 @@ beforeEach(() => {
   testMocks.contentSearchControllers.length = 0
   testMocks.paneLayouts.length = 0
   testMocks.overlayOptions.length = 0
+  testMocks.fileOperationsHooks.length = 0
   testMocks.settingsSections.length = 0
   testMocks.progressOverlays.length = 0
   testMocks.aiPendingUpdates.length = 0

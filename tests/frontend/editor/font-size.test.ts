@@ -3,6 +3,7 @@ import { EditorState, type TransactionSpec } from '@codemirror/state'
 import { EditorView, keymap, runScopeHandlers, type PluginValue, type ViewUpdate } from '@codemirror/view'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createEditorFontSizeControls, EDITOR_FONT_SIZE_KEY } from '../../../src/editor/font-size'
+import { javaRenameRanges } from '../../../src/editor/rename-session'
 import { shortcutBindings } from '../../../src/shortcuts'
 import { JavaEditor } from '../../../src/editor'
 
@@ -307,7 +308,7 @@ describe('editor font size', () => {
       key: 'F6', keyCode: 117, shiftKey: true, altKey: false, ctrlKey: false, metaKey: false,
     } as KeyboardEvent, 'editor')).toBe(true)
     expect(editor.getValue()).toBe(source)
-    expect(editor.view.state.selection.ranges.map((range) => source.slice(range.from, range.to)))
+    expect(javaRenameRanges(editor.view.state)?.map((range) => source.slice(range.from, range.to)))
       .toEqual(['count', 'count'])
   })
   it('restores the saved size and applies it to the editor attributes', () => {

@@ -31,23 +31,23 @@ const method = (body: string, parameters = 'int[] a, int i, String s, int[] f, b
 describe('Inline common algorithm reads', () => {
   it.each([
     ['n', method('int n = a.length; int t = 0; for (int k = 0; k < n; k++) t += a[k] * n; return t + n;'),
-      'int t = 0; for (int k = 0; k < (a.length); k++) t += a[k] * (a.length); return t + (a.length);'],
+      'int t = 0; for (int k = 0; k < a.length; k++) t += a[k] * a.length; return t + a.length;'],
     ['m', method('int m = g.length, c = g[0].length; for (int r = 0; r < m; r++) c += r; return c;', 'int[][] g'),
-      'c = g[0].length; for (int r = 0; r < (g.length); r++) c += r; return c;'],
+      'c = g[0].length; for (int r = 0; r < g.length; r++) c += r; return c;'],
     ['n', method('int n = a.length; int[] dp = new int[n + 1]; return dp[n];'),
-      'int[] dp = new int[(a.length) + 1]; return dp[(a.length)];'],
+      'int[] dp = new int[a.length + 1]; return dp[a.length];'],
     ['n', method('int n = s.length(); int t = 0; while (t < n) t += n; return t;'),
-      'int t = 0; while (t < (s.length())) t += (s.length()); return t;'],
+      'int t = 0; while (t < s.length()) t += s.length(); return t;'],
     ['n', method('int t = 0; for (String w : words) { int n = w.length(); t += n * n; } return t;', 'String[] words'),
-      't += (w.length()) * (w.length());'],
+      't += w.length() * w.length();'],
     ['c', method('char c = s.charAt(i); if (c == 98) return c + 1; return c;'),
-      "if ((s.charAt(i)) == 98) return (s.charAt(i)) + 1; return (s.charAt(i));"],
+      "if (s.charAt(i) == 98) return s.charAt(i) + 1; return s.charAt(i);"],
     ['x', method('int t = 0; for (int k = 0; k < 3; k++) { int x = k + 1; t += x * x; } return t;'), 't += (k + 1) * (k + 1);'],
-    ['x', method('int t = 0; for (int v : a) { int x = v * 2; t += x + x; } return t;'), 't += (v * 2) + (v * 2);'],
+    ['x', method('int t = 0; for (int v : a) { int x = v * 2; t += x + x; } return t;'), 't += v * 2 + v * 2;'],
     ['bit', method('int bit = 1 << i; return (mask & bit) != 0 ? mask ^ bit : mask | bit;', 'int mask, int i'),
       'return (mask & (1 << i)) != 0 ? mask ^ (1 << i) : mask | (1 << i);'],
-    ['n', method('int n = v.length; return n + n;', 'int... v'), 'return (v.length) + (v.length);'],
-    ['n', method('int n = v.length; return n + n;', 'int v[]'), 'return (v.length) + (v.length);'],
+    ['n', method('int n = v.length; return n + n;', 'int... v'), 'return v.length + v.length;'],
+    ['n', method('int n = v.length; return n + n;', 'int v[]'), 'return v.length + v.length;'],
   ])('repeats the immutable read %s', (name, source, expected) => {
     expect(inline(source, name)).toContain(expected)
   })
@@ -55,39 +55,39 @@ describe('Inline common algorithm reads', () => {
   it.each([
     ['int cost = f[i] + 1; int next = a[i] + cost; return next;', 'cost', 'int next = a[i] + (f[i] + 1); return next;'],
     ['int cost = f[i] + 1; if (a[i] + cost > 2) return 1; return 0;', 'cost', 'if (a[i] + (f[i] + 1) > 2) return 1; return 0;'],
-    ['int cost = a[i]; if (cost > 0 && flag) return 1; return 0;', 'cost', 'if ((a[i]) > 0 && flag) return 1; return 0;'],
-    ['int c = a[i]; return c > 0 ? 1 : 2;', 'c', 'return (a[i]) > 0 ? 1 : 2;'],
-    ['int x = a[i]; int[] r = new int[]{x, 1}; return r[0];', 'x', 'int[] r = new int[]{(a[i]), 1}; return r[0];'],
-    ['int x = a[i] + 60; return new StringBuilder(x).capacity();', 'x', 'return new StringBuilder((a[i] + 60)).capacity();'],
-    ['int idx = s.charAt(i) - 97; f[idx]++; return f[1];', 'idx', "f[(s.charAt(i) - 97)]++; return f[1];"],
-    ['int idx = s.charAt(i) - 97; --f[idx]; return f[1];', 'idx', '--f[(s.charAt(i) - 97)]; return f[1];'],
-    ['int mid = i + (a.length - i) / 2; return a[mid];', 'mid', 'return a[(i + (a.length - i) / 2)];'],
-    ['int r = i % 10; return r * 2;', 'r', 'return (i % 10) * 2;'],
-    ['int v = Math.max(a[0], a[1]); return v + 1;', 'v', 'return (Math.max(a[0], a[1])) + 1;'],
-    ['int v = Math.abs(a[0] - i); return v * 2;', 'v', 'return (Math.abs(a[0] - i)) * 2;'],
-    ['int n = s.length(); int c = a[n]; return c + 1;', 'c', 'return (a[n]) + 1;'],
+    ['int cost = a[i]; if (cost > 0 && flag) return 1; return 0;', 'cost', 'if (a[i] > 0 && flag) return 1; return 0;'],
+    ['int c = a[i]; return c > 0 ? 1 : 2;', 'c', 'return a[i] > 0 ? 1 : 2;'],
+    ['int x = a[i]; int[] r = new int[]{x, 1}; return r[0];', 'x', 'int[] r = new int[]{a[i], 1}; return r[0];'],
+    ['int x = a[i] + 60; return new StringBuilder(x).capacity();', 'x', 'return new StringBuilder(a[i] + 60).capacity();'],
+    ['int idx = s.charAt(i) - 97; f[idx]++; return f[1];', 'idx', "f[s.charAt(i) - 97]++; return f[1];"],
+    ['int idx = s.charAt(i) - 97; --f[idx]; return f[1];', 'idx', '--f[s.charAt(i) - 97]; return f[1];'],
+    ['int mid = i + (a.length - i) / 2; return a[mid];', 'mid', 'return a[i + (a.length - i) / 2];'],
+    ['int r = i % 10; return r * 2;', 'r', 'return i % 10 * 2;'],
+    ['int v = Math.max(a[0], a[1]); return v + 1;', 'v', 'return Math.max(a[0], a[1]) + 1;'],
+    ['int v = Math.abs(a[0] - i); return v * 2;', 'v', 'return Math.abs(a[0] - i) * 2;'],
+    ['int n = s.length(); int c = a[n]; return c + 1;', 'c', 'return a[n] + 1;'],
   ])('moves one read into the next statement: %s', (body, name, expected) => {
     expect(inline(method(body), name)).toContain(expected)
   })
 
-  it('resolves Math through a JDK wildcard import', () => {
-    const source = `import java.util.*; ${method('int v = a[i] + 1; a[0] = Math.max(v, a[0]); return a[0];')}`
+  it.each(['java.util.*', 'custom.*'])('resolves Math beside a wildcard import of %s', (imported) => {
+    const source = `import ${imported}; ${method('int v = a[i] + 1; a[0] = Math.max(v, a[0]); return a[0];')}`
     expect(inline(source, 'v')).toContain('a[0] = Math.max(a[i] + 1, a[0]);')
   })
 
   it.each([
-    ['long n = a.length; return n * n;', 'n', 'return ((long) a.length) * ((long) a.length);'],
-    ['int c = s.charAt(0); return c + 1;', 'c', 'return ((int) s.charAt(0)) + 1;'],
-    ['double avg = (i + i) / 2; return (int) avg;', 'avg', 'return (int) ((double) ((i + i) / 2));'],
-    ['long v = Math.abs(a[0]); return (int) v;', 'v', 'return (int) ((long) Math.abs(a[0]));'],
-  ])('keeps the declared numeric type: %s', (body, name, expected) => {
+    ['long n = a.length; return n * n;', 'n', 'return (long) a.length * (long) a.length;'],
+    ['int c = s.charAt(0); return c + 1;', 'c', 'return s.charAt(0) + 1;'],
+    ['double avg = (i + i) / 2; return (int) avg;', 'avg', 'return (int) ((i + i) / 2);'],
+    ['long v = Math.abs(a[0]); return (int) v;', 'v', 'return (int) Math.abs(a[0]);'],
+  ])('computes the same as with the declared numeric type: %s', (body, name, expected) => {
     expect(inline(method(body), name)).toContain(expected)
   })
 
   it.each([
-    ['int n = a.length; return n + 1;', 'n', 'return (a.length) + 1;'],
-    ['char c = s.charAt(i); return c + c;', 'c', 'return (s.charAt(i)) + (s.charAt(i));'],
-    ['int v = Math.abs(a[0]); return v;', 'v', 'return (Math.abs(a[0]));'],
+    ['int n = a.length; return n + 1;', 'n', 'return a.length + 1;'],
+    ['char c = s.charAt(i); return c + c;', 'c', 'return s.charAt(i) + s.charAt(i);'],
+    ['int v = Math.abs(a[0]); return v;', 'v', 'return Math.abs(a[0]);'],
   ])('adds no cast for an exactly typed read: %s', (body, name, expected) => {
     expect(inline(method(body), name)).toContain(expected)
   })
@@ -129,15 +129,22 @@ describe('Inline common algorithm reads', () => {
     expect(compileAndRun(output)).toBe(expected)
   }, 30_000)
 
-  // Only the moment a null or out-of-range read throws can move; the value is the same.
+  // Only the moment a null, zero, or out-of-range value throws can move; the value is the same.
   it.each([
-    ['a call before the first use', 'int n = a.length; int k = read(); return n + k;', 'n', 'return (a.length) + k;'],
-    ['a branch before the first use', 'int n = a.length; if (flag) return 0; return n;', 'n', 'return (a.length);'],
-    ['a first use in a branch', 'int n = a.length; if (flag) { return n; } return 0;', 'n', '{ return (a.length); }'],
-    ['a first use in a loop body', 'int n = a.length; int t = 0; for (int k = 0; k < 2; k++) t += n; return t;', 'n', 't += (a.length);'],
+    ['a call before the first use', 'int n = a.length; int k = read(); return n + k;', 'n', 'return a.length + k;'],
+    ['a branch before the first use', 'int n = a.length; if (flag) return 0; return n;', 'n', 'return a.length;'],
+    ['a first use in a branch', 'int n = a.length; if (flag) { return n; } return 0;', 'n', '{ return a.length; }'],
+    ['a first use in a loop body', 'int n = a.length; int t = 0; for (int k = 0; k < 2; k++) t += n; return t;', 'n', 't += a.length;'],
+    ['an array read in a while condition', 'int c = a[0], i = 0; while (c > i) i++; return i;', 'c', 'while (a[0] > i) i++;'],
+    ['an array read in a for header', 'int c = a[0]; int t = 0; for (int k = 0; k < c; k++) t++; return t;', 'c', 'k < a[0]; k++'],
+    ['an array read in a branch', 'int v = a[0]; if (flag) { return v; } return 0;', 'v', '{ return a[0]; }'],
+    ['a division', 'int v = 7 / a[0]; return v + 1;', 'v', 'return 7 / a[0] + 1;'],
+    ['an argument of a constructor of this file', 'int v = a[0]; return new B(v).hashCode();', 'v', 'return new B(a[0]).hashCode();'],
+    ['a value after a call that changes nothing', 'int v = a[0]; return read() + v;', 'v', 'return read() + a[0];'],
+    ['a value after another declarator', 'int v = a[0]; int p = read(), q = v; return p + q;', 'v', 'int p = read(), q = a[0];'],
     ['a String read past calls and map writes', 'for (int i = 0; i < s.length(); i++) { char c = s.charAt(i); f[i] = read(); m.put(f[i], i); q.offer(c); } return 0;', 'c', 'q.offer(s.charAt(i));'],
   ])('inlines %s', (_label, body, name, expected) => {
-    const source = method(body, 'int[] a, String s, int[] f, boolean flag, java.util.Map<Integer, Integer> m, java.util.Queue<Character> q', 'int read() { return 1; }')
+    const source = method(body, 'int[] a, String s, int[] f, boolean flag, java.util.Map<Integer, Integer> m, java.util.Queue<Character> q', 'static class B { B(int v) {} } int read() { return 1; }')
     const output = inline(source, name)
     expect(output).toContain(expected)
     expect(output).not.toMatch(new RegExp(`\\b${name}\\s*=`))
@@ -158,12 +165,6 @@ describe('Inline common algorithm reads', () => {
     ['a dependency written later', 'int x = i + 1; i = 9; return x + i;', 'x'],
     ['an array element read used twice', 'int v = a[i]; a[i] = 9; return v + a[i];', 'v'],
     ['a replaceable row length', 'int n = g[0].length; g[0] = new int[5]; return n;', 'n'],
-    ['an array read moved into a while condition', 'int c = a[0]; while (c > i) i++; return i;', 'c'],
-    ['an array read moved into a for header', 'int c = a[0]; int t = 0; for (int k = 0; k < c; k++) t++; return t;', 'c'],
-    ['an array read moved into a branch', 'int v = a[0]; if (flag) { return v; } return 0;', 'v'],
-    ['a zero literal divisor', 'int v = i / 0; return v + 1;', 'v'],
-    ['a zero hexadecimal divisor', 'int v = i / 0x0; return v + 1;', 'v'],
-    ['a variable divisor', 'int v = 7 / i; return v + 1;', 'v'],
   ])('refuses %s', (_label, body, name) => {
     const source = method(body, 'int[] a, int i, String s, int[][] g, boolean flag', 'int read() { return 1; }')
     expect(planJavaFieldInlining(source, source.search(new RegExp(`\\b${name}\\s*=`)))).toHaveProperty('reason')
@@ -171,10 +172,6 @@ describe('Inline common algorithm reads', () => {
 
   it.each([
     ['a loop counter captured by a lambda', 'class Solution { int f() { int t = 0; for (int i = 0; i < 3; i++) { int x = i + 1; java.util.function.IntSupplier g = () -> x; t += g.getAsInt(); } return t; } }', 'x'],
-    ['a source class whose initializer may run first', 'class Solution { static class B { B(int v) {} } Object f(int[] a) { int v = a[0]; return new B(v); } }', 'v'],
-    ['a foreign wildcard that may define Math', 'import custom.*; class Solution { int f(int[] a) { int v = a[0]; return Math.max(v, 1); } }', 'v'],
-    ['a parameter call on the left', 'class Solution { int g() { return 1; } int f(int[] a) { int v = a[0]; return g() + v; } }', 'v'],
-    ['an earlier declarator with an effect', 'class Solution { int g() { return 1; } int f(int[] a) { int v = a[0]; int p = g(), q = v; return p + q; } }', 'v'],
   ])('refuses %s', (_label, source, name) => {
     expect(planJavaFieldInlining(source, source.search(new RegExp(`\\b${name}\\s*=`)))).toHaveProperty('reason')
   })

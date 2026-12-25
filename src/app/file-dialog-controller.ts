@@ -1,4 +1,5 @@
 import type { ProblemFileEntry } from '../backend'
+import { javaTypeNameProblem } from '../editor/rename-names'
 import type { AppState, GitChangedFile, GitContextMenuState } from './types'
 import type { FileOperationsController } from './file-operations-controller'
 import { joinFilePath, normalizeJavaFileName } from './file-helpers'
@@ -33,6 +34,7 @@ export class FileDialogController {
   private deleteDialogFile: ProblemFileEntry | null = null
   private deleteDialogFocusTarget: HTMLElement | null = null
   private renameTargetFile: ProblemFileEntry | null = null
+  private renameDialogFocusTarget: HTMLElement | null = null
 
   constructor(private readonly options: FileDialogControllerOptions) {
     this.root = options.root
@@ -361,14 +363,22 @@ export class FileDialogController {
 
   private openRenameDialog(): void {
     const context = this.state.contextMenu
-    if (!context || this.state.busy) {
+    if (context) {
+      this.openRenameFileDialog(context.file, null)
+    }
+  }
+
+  /** Ask for a new name for `file`; closing the dialog returns focus to `focusTarget`. */
+  openRenameFileDialog(file: ProblemFileEntry, focusTarget: HTMLElement | null): void {
+    if (this.state.busy) {
       return
     }
-    this.renameTargetFile = context.file
+    this.renameTargetFile = file
+    this.renameDialogFocusTarget = focusTarget
     this.closeFileContextMenu()
     const dialog = this.element<HTMLElement>('#rename-file-dialog')
     const input = this.element<HTMLInputElement>('#rename-file-input')
-    input.value = context.file.name.replace(/\.java$/i, '')
+    input.value = file.name.replace(/\.java$/i, '')
     dialog.hidden = false
     queueMicrotask(() => {
       input.focus()
@@ -380,8 +390,13 @@ export class FileDialogController {
     if (!this.renameTargetFile) {
       return
     }
+    const focusTarget = this.renameDialogFocusTarget
     this.renameTargetFile = null
+    this.renameDialogFocusTarget = null
     this.element<HTMLElement>('#rename-file-dialog').hidden = true
+    if (focusTarget?.isConnected) {
+      focusTarget.focus()
+    }
   }
 
   private async renameDialogFile(): Promise<void> {
@@ -399,6 +414,13 @@ export class FileDialogController {
     }
     if (newName === file.name) {
       this.closeRenameDialog()
+      return
+    }
+    // The class in the file gets the same name.
+    const problem = javaTypeNameProblem(newName.replace(/\.java$/i, ''))
+    if (problem) {
+      this.options.setMessage(problem, 'error')
+      this.element<HTMLInputElement>('#rename-file-input').focus()
       return
     }
     const existingPaths = new Set(this.state.files.map((entry) => entry.path))

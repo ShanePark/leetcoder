@@ -24,19 +24,45 @@ export function selectedLineBlocks(state: EditorState): Array<{ from: number; to
   return blocks
 }
 
+/** What the clipboard text does not tell about the last copy in the editor. */
+export interface CopiedCode {
+  /** The text of each selection, or of each line copied without one. */
+  pieces: string[]
+  wholeLines: boolean
+}
+
+let lastCopy: (CopiedCode & { text: string }) | null = null
+
+const comparable = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/\n$/, '')
+
+/** Return how the clipboard text was copied, when it still is the last text copied here. */
+export function recallCopy(text: string): CopiedCode | null {
+  return lastCopy && comparable(lastCopy.text) === comparable(text) ? lastCopy : null
+}
+
+/** Read what copying takes, and remember it for the paste. */
+function takeCopy(state: EditorState): string {
+  const selected = state.selection.ranges.filter((range) => !range.empty)
+  const wholeLines = selected.length === 0
+  const pieces = (wholeLines ? selectedLineBlocks(state) : selected)
+    .map((range) => state.sliceDoc(range.from, range.to))
+  const text = pieces.join(wholeLines ? '' : state.lineBreak)
+  if (text) lastCopy = { text, pieces, wholeLines }
+  return text
+}
+
+/** Remember a copy that the browser makes itself. */
+export function rememberNativeCopy(_event: Event, view: EditorView): boolean {
+  takeCopy(view.state)
+  return false
+}
+
 /** Copy the selected text, or the current line when there is no selection. */
 export function copySelectedText(
   state: EditorState,
   clipboard: Pick<ClipboardBridge, 'writeText'>,
 ): boolean {
-  const selected = state.selection.ranges.filter((range) => !range.empty)
-  const text = selected.length > 0
-    ? selected
-      .map((range) => state.sliceDoc(range.from, range.to))
-      .join(state.lineBreak)
-    : selectedLineBlocks(state)
-      .map((block) => state.sliceDoc(block.from, block.to))
-      .join('')
+  const text = takeCopy(state)
   if (!text) {
     return false
   }
@@ -49,22 +75,15 @@ export function cutSelectionOrLine(
   view: EditorView,
   clipboard: Pick<ClipboardBridge, 'writeText'>,
 ): boolean {
-  const state = view.state
-  const selected = state.selection.ranges.filter((range) => !range.empty)
-  if (selected.length > 0) {
-    const text = selected
-      .map((range) => state.sliceDoc(range.from, range.to))
-      .join(state.lineBreak)
-    void clipboard.writeText(text)
-    view.dispatch({ ...state.replaceSelection(''), userEvent: 'delete.cut' })
-    return true
-  }
-  const text = selectedLineBlocks(state)
-    .map((block) => state.sliceDoc(block.from, block.to))
-    .join('')
+  const { state } = view
+  const text = takeCopy(state)
   if (!text) {
     return false
   }
   void clipboard.writeText(text)
-  return deleteLine(view)
+  if (state.selection.ranges.every((range) => range.empty)) {
+    return deleteLine(view)
+  }
+  view.dispatch({ ...state.replaceSelection(''), userEvent: 'delete.cut' })
+  return true
 }

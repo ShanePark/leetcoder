@@ -1,9 +1,17 @@
 import { deleteLine, undo } from '@codemirror/commands'
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
-import { EditorState, type TransactionSpec } from '@codemirror/state'
+import { EditorState, type Transaction, type TransactionSpec } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { expect } from 'vitest'
+
+/** The state after `dispatch(…)`, which takes specs or a list of transactions. */
+function dispatched(state: EditorState, input: Array<TransactionSpec | readonly Transaction[]>): EditorState {
+  const [first] = input
+  return Array.isArray(first)
+    ? (first as readonly Transaction[]).at(-1)?.state ?? state
+    : state.update(...input as TransactionSpec[]).state
+}
 
 export function runEditorCommand(
   state: EditorState,
@@ -16,8 +24,9 @@ export function runEditorCommand(
     },
     lineWrapping: false,
     moveVertically: (range: unknown) => range,
-    dispatch: (spec: TransactionSpec) => {
-      current = current.update(spec).state
+    focus: () => undefined,
+    dispatch: (...input: Array<TransactionSpec | readonly Transaction[]>) => {
+      current = dispatched(current, input)
     },
   } as unknown as EditorView
 
@@ -33,8 +42,9 @@ export function mutableEditorView(initial: EditorState): { view: EditorView, sta
     },
     lineWrapping: false,
     moveVertically: (range: unknown) => range,
-    dispatch: (spec: TransactionSpec) => {
-      current = current.update(spec).state
+    focus: () => undefined,
+    dispatch: (...input: Array<TransactionSpec | readonly Transaction[]>) => {
+      current = dispatched(current, input)
     },
   } as unknown as EditorView
   return { view, state: () => current }

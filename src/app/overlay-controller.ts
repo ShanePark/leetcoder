@@ -82,6 +82,7 @@ export class OverlayController {
   private aboutDialogOpen = false
   private aboutDialogFocusTarget: FocusableElement | null = null
   private shortcutsPlatform: ShortcutPlatform
+  private shortcutQuery = ''
   private themeMode: ThemeMode
   private updatePhase: UpdatePhase
 
@@ -193,6 +194,7 @@ export class OverlayController {
     this.settingsDialogOpen = false
     const target = this.settingsDialogFocusTarget
     this.settingsDialogFocusTarget = null
+    this.shortcutQuery = ''
     this.renderSettingsDialog()
     this.syncLlmSettingsVisibility()
     this.restoreFocus(target, '#app-menu-button')
@@ -246,6 +248,15 @@ export class OverlayController {
     this.renderSettingsDialog()
   }
 
+  /** Show only the shortcuts that match the text; an empty text shows all. */
+  setShortcutQuery(query: string): void {
+    if (this.disposed || this.shortcutQuery === query) {
+      return
+    }
+    this.shortcutQuery = query
+    this.renderSettingsDialog()
+  }
+
   setShortcutsPlatform(platform: ShortcutPlatform, focus = false): void {
     if (this.disposed || (this.shortcutsPlatform === platform && !focus)) {
       return
@@ -280,7 +291,9 @@ export class OverlayController {
     }
     if (this.settingsDialogOpen) {
       event.preventDefault()
-      if (!this.llmSettings?.handleEscape()) {
+      if (this.settingsSection === 'keymap' && this.shortcutQuery) {
+        this.setShortcutQuery('')
+      } else if (!this.llmSettings?.handleEscape()) {
         this.closeSettingsDialog()
       }
       return true
@@ -354,6 +367,10 @@ export class OverlayController {
         return
       }
       this.setThemeMode(target.value)
+    })
+    const shortcutSearch = this.element<HTMLInputElement>('#shortcuts-search')
+    this.listen(shortcutSearch, 'input', () => {
+      this.setShortcutQuery(shortcutSearch.value)
     })
     const shortcutPlatformTabs = [
       this.element<HTMLButtonElement>('#shortcuts-linux-tab'),
@@ -445,6 +462,7 @@ export class OverlayController {
       open: this.settingsDialogOpen,
       section: this.settingsSection,
       platform: this.shortcutsPlatform,
+      shortcutQuery: this.shortcutQuery,
       themeMode: this.themeMode,
     })
   }
@@ -458,7 +476,7 @@ export class OverlayController {
       case 'appearance':
         return '#settings-form input:checked'
       case 'keymap':
-        return this.shortcutsPlatform === 'macos' ? '#shortcuts-macos-tab' : '#shortcuts-linux-tab'
+        return '#shortcuts-search'
       case 'llm':
         return '#settings-llm-nav'
     }

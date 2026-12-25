@@ -122,7 +122,7 @@ describe('LiveDiagnosticsScheduler', () => {
 
 type ControllerOptions = ConstructorParameters<typeof LiveDiagnosticsController>[0]
 
-function controllerHarness(check: (...args: unknown[]) => Promise<readonly never[]>) {
+function controllerHarness(check: (...args: unknown[]) => Promise<readonly never[]>, isResultCurrent = false) {
   const state = {
     repoPath: firstSnapshot.repoPath,
     projectValid: true,
@@ -137,7 +137,7 @@ function controllerHarness(check: (...args: unknown[]) => Promise<readonly never
   const controller = new LiveDiagnosticsController({
     state,
     backend: { checkProblemDiagnostics: check },
-    testRun: () => ({ resultSource: null, isResultSourceCurrent: () => false }),
+    testRun: () => ({ resultSource: isResultCurrent ? {} : null, isResultSourceCurrent: () => isResultCurrent }),
     setEditorIssues,
     renderResult,
     isActive: () => true,
@@ -187,16 +187,41 @@ describe('LiveDiagnosticsController result rendering', () => {
       await h.settle()
       expect(h.state.liveDiagnosticsError).toBe('compiler offline')
       expect(h.renderResult).toHaveBeenCalledTimes(1)
-      expect(h.setEditorIssues).not.toHaveBeenCalled()
+      expect(h.setEditorIssues).toHaveBeenCalledTimes(1)
 
       h.edit('class Q1 { int x; }')
       expect(h.state.liveDiagnosticsError).toBeNull()
       expect(h.renderResult).toHaveBeenCalledTimes(2)
 
       await h.settle()
-      expect(h.setEditorIssues).toHaveBeenCalledTimes(1)
+      expect(h.setEditorIssues).toHaveBeenCalledTimes(2)
       expect(h.renderResult).toHaveBeenCalledTimes(2)
       h.controller.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves only the failures of current tests marked when a check fails or cannot run', async () => {
+    vi.useFakeTimers()
+    try {
+      for (const isResultCurrent of [false, true]) {
+        const h = controllerHarness(vi.fn().mockRejectedValue(new Error('compiler offline')), isResultCurrent)
+        h.state.testResult = {
+          tests: [{ name: 'a', status: 'failed', file: 'Q1.java', line: 3, message: 'expected: 1' }],
+          diagnostics: [],
+        } as unknown as AppState['testResult']
+        const marks = isResultCurrent ? [expect.objectContaining({ line: 3, message: 'expected: 1' })] : []
+
+        h.edit('class Q1 { }')
+        await h.settle()
+        expect(h.setEditorIssues.mock.calls).toEqual([[marks, { reveal: false }]])
+
+        h.state.projectValid = false
+        h.edit('class Q1 { int x; }')
+        expect(h.setEditorIssues.mock.calls).toEqual([[marks, { reveal: false }], [marks, { reveal: false }]])
+        h.controller.dispose()
+      }
     } finally {
       vi.useRealTimers()
     }

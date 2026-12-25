@@ -24,6 +24,22 @@ fn parses_compilation_diagnostics_with_source_and_caret() {
 }
 
 #[test]
+fn keeps_the_detail_lines_below_the_caret() {
+    let output = "/tmp/Q1.java:5: error: cannot find symbol\n        helper(1);\n        ^\n  symbol:   method helper(int)\n  location: class Q1\n/tmp/Q1.java:6: error: incompatible types: inference variable T has incompatible bounds\n        foo(1);\n           ^\n    equality constraints: Integer\n  where T is a type-variable:\n    T extends Object declared in method <T>foo(T)\n2 errors\n";
+    let messages: Vec<String> = parse_compilation_diagnostics(output)
+        .into_iter()
+        .map(|diagnostic| diagnostic.message)
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "cannot find symbol\n  symbol:   method helper(int)\n  location: class Q1",
+            "incompatible types: inference variable T has incompatible bounds\n    equality constraints: Integer",
+        ]
+    );
+}
+
+#[test]
 fn distinguishes_compilation_no_tests_and_runner_phases() {
     let compilation = build_problem_test_result(
         Path::new("/path/that/does/not/exist"),

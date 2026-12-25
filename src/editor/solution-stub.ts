@@ -1,4 +1,4 @@
-import { javaLanguage } from '@codemirror/lang-java'
+import { readJavaTree } from '../java-language'
 import type { SyntaxNode } from '@lezer/common'
 import { isJavaTestMethod } from './test-markers'
 
@@ -21,7 +21,7 @@ function hasBlankBody(declaration: SyntaxNode): boolean {
  */
 export function isJavaSolutionUnimplemented(source: string): boolean {
   let blank = true
-  javaLanguage.parser.parse(source).iterate({
+  readJavaTree(source).iterate({
     enter(node) {
       if (!blank) return false
       if (node.name === 'ConstructorDeclaration'

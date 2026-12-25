@@ -84,6 +84,8 @@ export interface FileOperationsControllerHooks {
   readonly refreshFiles: () => Promise<boolean>
   readonly repositoryGeneration: () => number
   readonly getGitFiles: () => readonly GitChangedFile[]
+  /** Remember where the cursor is; the result takes it back there after the file was loaded again. */
+  readonly keepCursor: () => () => void
   readonly setAppBusy: (busy: boolean) => void
   readonly render: () => void
   readonly setMessage: (message: string, tone: FileOperationsMessageTone) => void
@@ -345,7 +347,9 @@ export class FileOperationsController {
         targetTab.packageSegment = renamed.packageSegment
       }
       if (wasSelected && renamed) {
+        const restoreCursor = this.hooks.keepCursor()
         await this.hooks.document.openFile(renamed)
+        restoreCursor()
       }
       this.hooks.setMessage(`Renamed ${file.name} to ${renamed?.name ?? newName}.`, 'success')
     } catch (error) {

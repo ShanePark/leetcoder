@@ -45,7 +45,7 @@ describe('Java Inline Field planner', () => {
     expect(result.usageCount).toBe(3)
     expect(output).not.toContain('int MOD =')
     expect(output).toContain('// MOD\n String s="MOD"')
-    expect(output).toContain('n % (7) + (7) + (7)')
+    expect(output).toContain('n % 7 + 7 + 7')
   })
 
   it('accepts a caret or exact field reference selection and excludes shadowing locals and parameters', () => {
@@ -54,7 +54,7 @@ describe('Java Inline Field planner', () => {
     const result = planJavaFieldInlining(source, position)
     expect(result).not.toHaveProperty('reason')
     const output = apply(source, result as JavaFieldInliningPlan)
-    expect(output).toContain('return MOD + (7)')
+    expect(output).toContain('return MOD + 7')
     expect((result as JavaFieldInliningPlan).usageCount).toBe(2)
     expect(planJavaFieldInlining(source, source.indexOf('return MOD') + 7)).toHaveProperty('reason')
   })
@@ -79,7 +79,7 @@ describe('Java Inline Field planner', () => {
       const source = `class Solution {\r\n static final int ${declaration}; // retained\r\n int f(){return OTHER;}\r\n}`
       const result = plan(source)
       const output = apply(source, result)
-      expect(output).toContain('OTHER=(7)')
+      expect(output).toContain('OTHER=7')
       expect(output).not.toContain('MOD=7')
       expect(output).toContain('// retained\r\n')
       expect(output.replace(/\r\n/g, '')).not.toContain('\n')
@@ -118,9 +118,7 @@ describe('Java Inline Field planner', () => {
   it.each([
     'package p; import static p.Solution.MOD; class Solution { static final int MOD=7; } class Other {int f(){return MOD;}}',
     'package p; import static p.Solution.*; class Solution { static final int MOD=7; } class Other {int f(){return MOD;}}',
-    'class Solution { /* final */ int MOD=7; String f(){return \"\"+MOD;} }',
     'class Solution { final int MOD=1/0; }',
-    'class Solution { final int MOD=7; String f(){return \"\"+this.MOD;} }',
     'class Solution extends Base { int MOD=7; int f(){return MOD;} } class Base {}',
     'class Solution { final int MOD=7; int f(){return new Base(){int g(){return MOD;}}.g();} } class Base {int MOD=2;}',
     'class Solution { int MOD; int f(){return MOD;} }',
@@ -138,12 +136,19 @@ describe('Java Inline Field planner', () => {
     'class Solution { int x=MOD, MOD=7; }',
     'class Solution { volatile int MOD=7; int f(){return MOD;} }',
     'class Solution { boolean MOD=false; void f(){while(MOD){}} }',
-    'class Solution { int MOD=7; String f(){return ""+MOD;} }',
     'class Solution { int MOD=7; int f(boolean b, byte n){return b?MOD:n;} }',
-    'class Solution { static final int MOD=7; int f(Solution s){return s.MOD;} }',
     'class Solution { final int MOD=7; int f(Other o){return o.MOD;} }',
   ])('rejects an unsafe initializer, write, or unresolved usage atomically: %s', (source) => {
     expectFailure(source)
+  })
+
+  it.each([
+    ['int MOD=7; String f(){return ""+MOD;}', 'String f(){return ""+7;}'],
+    ['final int MOD=7; String f(){return ""+this.MOD;}', 'String f(){return ""+7;}'],
+    ['static final int MOD=7; int f(Solution s){return s.MOD;}', 'int f(Solution s){return 7;}'],
+  ])('inlines a constant into text and through another object: %s', (body, expected) => {
+    const source = `class Solution { ${body} }`
+    expect(apply(source, plan(source))).toBe(`class Solution { ${expected} }`)
   })
 
   it('rejects a parameter, partial selection, and syntax error', () => {
@@ -167,7 +172,7 @@ describe('Java Inline local variable planner', () => {
     expect(planJavaFieldInlining(source, usagePosition + 1)).toEqual(declarationPlan)
     const output = apply(source, declarationPlan)
     expect(output).not.toContain('final int MOD')
-    expect(output).toContain('int a = ((int) 1e9 + 7) + 1;')
+    expect(output).toContain('int a = (int) 1e9 + 7 + 1;')
     expect(declarationPlan.usageCount).toBe(1)
     const expected = compileAndRun(source)
     if (expected === null) context.skip()
@@ -215,7 +220,7 @@ describe('Java Inline local variable planner', () => {
       expect(output).not.toContain('return MOD')
       expect(output).toContain('// retained\r\n')
       expect(output.replace(/\r\n/g, '')).not.toContain('\n')
-      if (declaration.includes('other=MOD')) expect(output).toContain('other=(7)')
+      if (declaration.includes('other=MOD')) expect(output).toContain('other=7')
     }
   })
 
@@ -233,44 +238,50 @@ describe('Java Inline local variable planner', () => {
 
   it.each([
     'class Solution { int f(){int MOD; return MOD;} }',
-    'class Solution { int f(){int MOD=read(); int x=MOD; return MOD;} int read(){return 7;} }',
     'class Solution { int f(){int MOD=7; MOD=8; return MOD;} }',
     'class Solution { int f(){int MOD=7; MOD+=8; return MOD;} }',
     'class Solution { int f(){int MOD=7; return ++MOD;} }',
     'class Solution { int f(){int MOD=7; Runnable r=()->{MOD++;}; return MOD;} }',
     'class Solution { int f(){for(int MOD=7;MOD<10;MOD++){} return 1;} }',
-    'class Solution { int f(){for(final int MOD=7;;){return MOD;}} }',
     'class Solution { void f(){try(AutoCloseable MOD=null){MOD.close();}catch(Exception e){}} }',
     'class Solution { int f(){int MOD=7; byte n=1; return true?MOD:n;} }',
     'class Solution { void f(){boolean MOD=false; while(MOD){}} }',
-    'class Solution { String f(){int MOD=7; return ""+MOD;} }',
-    'class Solution { int f(){final int MOD=1/0; return MOD;} }',
     'class Solution { int f(){final int MOD=7; return new Base(){int g(){return MOD;}}.g();} } class Base {int MOD=2;}',
   ])('rejects unsafe writes, evaluation, or declaration positions atomically: %s', (source) => {
     expectFailure(source)
+  })
+
+  it.each([
+    ['int MOD=read(); int x=MOD; return MOD;', 'int x=read(); return read();'],
+    ['for(final int MOD=7;;){return MOD;}', 'for(;;){return 7;}'],
+    ['int MOD=7; return (""+MOD).length();', 'return (""+7).length();'],
+    ['final int MOD=1/n; return MOD;', 'return 1/n;'],
+  ])('inlines a value that is the same at every use: %s', (body, expected) => {
+    const wrap = (text: string): string => `class Solution { int f(int n){${text}} int read(){return 7;} }`
+    expect(apply(wrap(body), plan(wrap(body)))).toBe(wrap(expected))
   })
 })
 
 
 describe('Inline initializer type preservation', () => {
-  it('groups existing int casts and promoted expressions without adding another cast', () => {
+  it('keeps existing int casts and promoted expressions without adding another cast', () => {
     for (const declaration of ['static final int MOD=(int) 1e9 + 7;', '']) {
       const source = declaration
         ? `class Solution { ${declaration} int f(){return MOD;} }`
         : 'class Solution { int f(){final int MOD=(int) 1e9 + 7; return MOD;} }'
-      expect(apply(source, plan(source))).toContain('return ((int) 1e9 + 7);')
+      expect(apply(source, plan(source))).toContain('return (int) 1e9 + 7;')
     }
     const initializers = ['1 + 2', '(1 + 2)', '+\'a\'', '1 << 2L', '1 & 2']
     for (const initializer of initializers) {
       const source = `class Solution { int f(){final int MOD=${initializer}; return MOD;} }`
-      expect(apply(source, plan(source))).toContain(`return ${initializer === '(1 + 2)' ? initializer : `(${initializer})`};`)
+      expect(apply(source, plan(source))).toContain(`return ${initializer};`)
     }
   })
 
   it.each([
     ['long', '1', '(long) 1'],
-    ['byte', '2', '(byte) 2'],
-    ['short', '3', '(short) 3'],
+    ['byte', '2', '2'],
+    ['short', '3', '3'],
     ['char', '65', '(char) 65'],
     ['long', '1L', '1L'],
     ['float', '1.0f', '1.0f'],
@@ -303,7 +314,7 @@ describe('Inline resource shadowing', () => {
     expect(result.usageCount).toBe(3)
     expect(output).toContain('new java.io.BufferedReader(MOD)')
     expect(output).toContain('MOD.read(); next.read();')
-    expect(output).toContain('catch(Exception e){return (7);} finally {System.out.print(7);}')
+    expect(output).toContain('catch(Exception e){return 7;} finally {System.out.print(7);}')
     const expected = compileAndRun(source)
     if (expected === null) context.skip()
     expect(compileAndRun(output)).toBe(expected)
@@ -315,7 +326,7 @@ describe('Inline resource shadowing', () => {
     expect(result.usageCount).toBe(3)
     const output = apply(source, result)
     expect(output).toContain('try(java.io.Reader MOD=')
-    expect(output).toContain('catch(Exception e){return (7);} finally {System.out.println(7);}')
+    expect(output).toContain('catch(Exception e){return 7;} finally {System.out.println(7);}')
   })
 })
 
@@ -335,7 +346,7 @@ describe('Inline stable initializer dependencies', () => {
     const output = apply(source, result)
     expect(output).toContain('final int MOD = (int)1e9+7;')
     expect(output).not.toContain('int a =')
-    expect(output).toContain('int b = (MOD + 1) + MOD - 1; return (MOD + 1);')
+    expect(output).toContain('int b = MOD + 1 + MOD - 1; return MOD + 1;')
     const expected = compileAndRun(source)
     if (expected === null) context.skip()
     expect(compileAndRun(output)).toBe(expected)
@@ -356,8 +367,8 @@ describe('Inline stable initializer dependencies', () => {
       if ('reason' in result) throw new Error(result.reason)
       output = apply(output, result)
     }
-    expect(output).toContain('return (offset+1);')
-    expect(output).toContain('return (prefix+BASE);')
+    expect(output).toContain('return offset+1;')
+    expect(output).toContain('return prefix+BASE;')
     const expected = compileAndRun(source)
     if (expected === null) context.skip()
     expect(compileAndRun(output)).toBe(expected)
@@ -367,7 +378,7 @@ describe('Inline stable initializer dependencies', () => {
     const source = 'class Solution { final int BASE=1; long f(){long a=BASE; return a<<40;} }'
     const result = planJavaFieldInlining(source, source.indexOf('a=BASE'))
     if ('reason' in result) throw new Error(result.reason)
-    expect(apply(source, result)).toContain('return ((long) BASE)<<40;')
+    expect(apply(source, result)).toContain('return (long) BASE<<40;')
   })
 
   it('allows stable dependency references in captured lambda reads', (context) => {
@@ -375,7 +386,7 @@ describe('Inline stable initializer dependencies', () => {
     const position = source.indexOf('a=BASE')
     const result = planJavaFieldInlining(source, position)
     if ('reason' in result) throw new Error(result.reason)
-    expect(apply(source, result)).toContain('fn=()->(BASE+1)')
+    expect(apply(source, result)).toContain('fn=()->BASE+1')
     const expected = compileAndRun(source)
     if (expected === null) context.skip()
     expect(compileAndRun(apply(source, result))).toBe(expected)
@@ -383,18 +394,28 @@ describe('Inline stable initializer dependencies', () => {
 
   it.each([
     'class Solution { int MOD=7; int f(){int a=MOD+1; MOD=9; return a;} }',
-    'class Solution { final int MOD=read(); int read(){return 7;} int f(){int a=MOD+1; return a;} }',
     'class Solution { final int MOD=7; int f(){int a=MOD+1; {int MOD=99; return a;}} }',
     'class Solution { final int MOD=7; int f(){int a=MOD+1; class Inner{int MOD=99; int g(){return a;}} return new Inner().g();} }',
-    'class Solution { final int MOD=7; int f(){int a=this.MOD+1; return a;} }',
     'class Solution { final int MOD=7; int f(){int a=MOD+1; a=9; return a;} }',
-    'class Solution { final int MOD=7; int f(){MOD=9; int a=MOD+1; return a;} }',
-    'class Solution { final int FIRST=SECOND; final int SECOND=FIRST; int f(){int a=FIRST+1; return a;} }',
-    'class Solution { final int MOD=1/0; int f(){int a=MOD+1; return a;} }',
-    'class Solution { final String TEXT="v"; String f(){String a=TEXT; return a+"x";} }',
-  ])('refuses mutable, effectful, cyclic, shadowed, or reassigned dependencies atomically: %s', (source) => {
+  ])('refuses changing, shadowed, or reassigned dependencies atomically: %s', (source) => {
     const result = planJavaFieldInlining(source, source.indexOf('a='))
     expect(result).toHaveProperty('reason')
+  })
+
+  it.each([
+    'class Solution { final int MOD=read(); int read(){return 7;} int f(){int a=MOD+1; return a;} }',
+    'class Solution { final int MOD=7; int f(){int a=this.MOD+1; return a;} }',
+    'class Solution { int MOD=7; int f(){MOD=9; int a=MOD+1; return a;} }',
+    'class Solution { final int MOD=1/0; int f(){int a=MOD+1; return a;} }',
+    'class Solution { final int MOD=7+; int f(){int a=MOD+1; return a;} }',
+    'class Solution { final String TEXT="v"; String f(){String a=TEXT; return a+"x";} }',
+    'class Solution { int f(){int n=read(); int a=n+1; return a;} int read(){return 1;} }',
+    'class Solution { int f(){int n=1; class Inner{final int FIELD=n+1; int g(){int a=FIELD+1; return a;}} return new Inner().g();} }',
+  ])('reads a dependency later when nothing in between changes it: %s', (source) => {
+    const result = planJavaFieldInlining(source, source.indexOf('a='))
+    if ('reason' in result) throw new Error(result.reason)
+    const [, declaration, value] = /((?:int|String) a=([^;]+); )/.exec(source)!
+    expect(apply(source, result)).toBe(source.replace(declaration, '').replace('return a', `return ${value}`))
   })
 })
 
@@ -411,7 +432,7 @@ describe('Inline dependency proof reuse', () => {
     if ('reason' in result) throw new Error(result.reason)
     expect(result.usageCount).toBe(1)
     const output = apply(source, result)
-    expect(output).toContain('return (C64+1);')
+    expect(output).toContain('return C64+1;')
     const expected = compileAndRun(source)
     if (expected === null) context.skip()
     expect(compileAndRun(output)).toBe(expected)
@@ -433,21 +454,21 @@ describe('Inline with unrelated unfinished code', () => {
     if ('reason' in result) throw new Error(result.reason)
     expect(result.usageCount).toBe(2)
     const output = apply(source, result)
-    expect(output).toContain('int b=(7)+1;')
-    expect(output).toContain('return (7);')
+    expect(output).toContain('int b=7+1;')
+    expect(output).toContain('return 7;')
     expect(output).not.toContain('int a=7;')
-    expect(output.replace('int b=(7)+1;', 'int b=a+1;').replace('return (7);', 'return a;'))
-      .toBe(source.replace('int a=7;', ''))
+    expect(output.replace('int b=7+1;', 'int b=a+1;').replace('return 7;', 'return a;'))
+      .toBe(source.replace('int a=7; ', ''))
   })
 
   it('allows a field and constant-dependent local with an unrelated malformed method', () => {
     const source = 'class Solution { final int MOD=7; int f(){int a=MOD+1; return a;} void broken(){int x=;} }'
     const localResult = planJavaFieldInlining(source, source.indexOf('a=MOD'))
     if ('reason' in localResult) throw new Error(localResult.reason)
-    expect(apply(source, localResult)).toContain('return (MOD+1);')
+    expect(apply(source, localResult)).toContain('return MOD+1;')
     const fieldResult = plan(source)
     expect(fieldResult.usageCount).toBe(1)
-    expect(apply(source, fieldResult)).toContain('int a=(7)+1;')
+    expect(apply(source, fieldResult)).toContain('int a=7+1;')
   })
 
   it('allows known comments and strings containing the name while unrelated syntax remains unfinished', () => {
@@ -455,7 +476,7 @@ describe('Inline with unrelated unfinished code', () => {
     const result = planJavaFieldInlining(source, source.indexOf('a=7'))
     if ('reason' in result) throw new Error(result.reason)
     const output = apply(source, result)
-    expect(output).toContain('// a\n String text="a"; return (7);')
+    expect(output).toContain('// a\n String text="a"; return 7;')
   })
 
   it.each([
@@ -471,7 +492,6 @@ describe('Inline with unrelated unfinished code', () => {
     'class Solution { int a=7; String text="a',
     'class Solution { int a=7; /* a',
     'class Solution { int a=7; String text="""\n a',
-    'class Solution { final int MOD=7+; int f(){int a=MOD+1; return a;} }',
   ])('refuses relevant malformed declarations, ownership, references, or hidden occurrences atomically: %s', (source) => {
     const position = source.includes('a=MOD') ? source.indexOf('a=MOD') : source.indexOf('a=7')
     expect(planJavaFieldInlining(source, position)).toHaveProperty('reason')
@@ -481,21 +501,28 @@ describe('Inline with unrelated unfinished code', () => {
 
 describe('Inline recognized reads while surrounding expressions are incomplete', () => {
   it.each([
-    ['return a+;', 'return (7)+;'],
-    ['consume(a;', 'consume((7);'],
-    ['return a', 'return (7)'],
+    ['return a+;', 'return 7+;'],
+    ['consume(a;', 'consume(7;'],
+    ['return a', 'return 7'],
   ])('replaces a bound local reference in %s while preserving unfinished syntax', (statement, expected) => {
     const source = `class Solution { int f(){int a=7; ${statement}} }`
     const result = planJavaFieldInlining(source, source.indexOf('a=7'))
     if ('reason' in result) throw new Error(result.reason)
     expect(result.usageCount).toBe(1)
-    expect(apply(source, result)).toBe(`class Solution { int f(){ ${expected}} }`)
+    expect(apply(source, result)).toBe(`class Solution { int f(){${expected}} }`)
+  })
+
+  it('replaces the size of an array before a missing semicolon', () => {
+    const source = 'class Solution {\n    int f(int n) {\n        int m = n + 1;\n        int[] a = new int[m]\n        return m;\n    }\n}'
+    const result = planJavaFieldInlining(source, source.indexOf('m = n'))
+    if ('reason' in result) throw new Error(result.reason)
+    expect(apply(source, result)).toBe('class Solution {\n    int f(int n) {\n        int[] a = new int[n + 1]\n        return n + 1;\n    }\n}')
   })
 
   it('inlines a constant field in an incomplete return expression', () => {
     const source = 'class Solution { final int MOD=7; int f(){return MOD+;} }'
     const result = plan(source)
-    expect(apply(source, result)).toContain('return (7)+;')
+    expect(apply(source, result)).toContain('return 7+;')
   })
 })
 
@@ -511,7 +538,7 @@ describe('Inline syntax evidence follows local scope', () => {
     const result = planJavaFieldInlining(source, source.indexOf('a=7'))
     if ('reason' in result) throw new Error(result.reason)
     expect(result.usageCount).toBe(1)
-    expect(apply(source, result)).toBe(`class Solution { int f(){ return (7);} ${suffix} }`)
+    expect(apply(source, result)).toBe(`class Solution { int f(){return 7;} ${suffix} }`)
   })
 
   it.each([
@@ -523,7 +550,7 @@ describe('Inline syntax evidence follows local scope', () => {
     const source = `class Solution { final int MOD=7; int f(){int a=MOD+1; return a;} ${suffix} }`
     const result = planJavaFieldInlining(source, source.indexOf('a=MOD'))
     if ('reason' in result) throw new Error(result.reason)
-    expect(apply(source, result)).toBe(`class Solution { final int MOD=7; int f(){ return (MOD+1);} ${suffix} }`)
+    expect(apply(source, result)).toBe(`class Solution { final int MOD=7; int f(){return MOD+1;} ${suffix} }`)
   })
 
   it('retains conservative document coverage for a field target and an unclosed local scope', () => {
@@ -545,7 +572,7 @@ describe('Inline syntax evidence distinguishes numeric literal text', () => {
     const result = planJavaFieldInlining(source, source.indexOf(`${name}=7`))
     if ('reason' in result) throw new Error(result.reason)
     expect(result.usageCount).toBe(2)
-    expect(apply(source, result)).toBe(`class Solution { int f(){ ${type} number=${literal}; int answer=(7)+1; return (7);} void broken(){int unfinished=;} }`)
+    expect(apply(source, result)).toBe(`class Solution { int f(){${type} number=${literal}; int answer=7+1; return 7;} void broken(){int unfinished=;} }`)
   })
 
   it.each([
@@ -564,7 +591,7 @@ it('keeps complete string and comment text containing a digit-prefixed target na
   const result = planJavaFieldInlining(source, source.indexOf('x=7'))
   if ('reason' in result) throw new Error(result.reason)
   expect(result.usageCount).toBe(1)
-  expect(apply(source, result)).toContain('String text="1x"; /* 0x */ return (7);')
+  expect(apply(source, result)).toContain('String text="1x"; /* 0x */ return 7;')
 })
 
 
@@ -574,7 +601,7 @@ describe('Inline never-written primitive local dependencies', () => {
     const a = planJavaFieldInlining(source, source.indexOf('a=MOD'))
     if ('reason' in a) throw new Error(a.reason)
     expect(a.usageCount).toBe(1)
-    expect(apply(source, a)).toBe('class Solution { long f(){long MOD=1;  long b=(MOD<<40)<<40; return -1;} void test(){assertThat()} }')
+    expect(apply(source, a)).toBe('class Solution { long f(){long MOD=1; long b=MOD<<40<<40; return -1;} void test(){assertThat()} }')
     const b = planJavaFieldInlining(source, source.indexOf('b=a'))
     expect(b).toEqual({ reason: 'Variable b is never used.' })
   })
@@ -592,9 +619,9 @@ describe('Inline never-written primitive local dependencies', () => {
       if ('reason' in result) throw new Error(result.reason)
       output = apply(output, result)
     }
-    expect(output).toContain('long b=(MOD<<40)<<40; return (MOD<<40)+b;')
+    expect(output).toContain('long b=MOD<<40<<40; return (MOD<<40)+b;')
     expect(output).toContain('String left=""+(n+1);')
-    expect(output).toContain('var value=true?small:(n+1);')
+    expect(output).toContain('var value=true?small:n+1;')
     const expected = compileAndRun(source)
     if (expected === null) context.skip()
     expect(compileAndRun(output)).toBe(expected)
@@ -613,15 +640,16 @@ describe('Inline never-written primitive local dependencies', () => {
   it.each([
     'class Solution { int f(){int n=1; int a=n+1; n=2; return a;} }',
     'class Solution { int f(){int n=1; int a=n+1; n++; return a;} }',
-    'class Solution { int f(){int n=1; {int a=n+1; System.out.println(a);} n=2; return 1;} }',
-    'class Solution { int f(){int n=1; {int a=n+1; System.out.println(a);} n=; return 1;} }',
-    'class Solution { int f(){int n=1; {int a=n+1; System.out.println(a);} int ??? n; return 1;} }',
     'class Solution { boolean f(){int n=1; final String a=""+n; return a==a;} }',
-    'class Solution { int n=1; int f(){int a=n+1; return a;} }',
-    'class Solution { int f(){int n=read(); int a=n+1; return a;} int read(){return 1;} }',
-    'class Solution { int f(){int n=1; class Inner{final int FIELD=n+1; int g(){int a=FIELD+1; return a;}} return new Inner().g();} }',
-  ])('refuses writes, recovered write uncertainty, runtime String identity, mutable fields, or effectful dependency initializers: %s', (source) => {
+  ])('refuses writes before the use and runtime String identity: %s', (source) => {
     expect(planJavaFieldInlining(source, source.indexOf('a='))).toHaveProperty('reason')
+  })
+
+  it.each(['n=2;', 'n=;', 'int ??? n;'])('ignores what happens to a dependency after the last use: %s', (later) => {
+    const source = `class Solution { int f(){int n=1; {int a=n+1; System.out.println(a);} ${later} return 1;} }`
+    const result = planJavaFieldInlining(source, source.indexOf('a='))
+    if ('reason' in result) throw new Error(result.reason)
+    expect(apply(source, result)).toBe(source.replace('int a=n+1; ', '').replace('(a)', '(n+1)'))
   })
 })
 
@@ -651,7 +679,7 @@ describe('Inline unused target refusal', () => {
     const result = planJavaFieldInlining(source, source.indexOf('b=a'))
     if ('reason' in result) throw new Error(result.reason)
     expect(result.usageCount).toBe(1)
-    expect(apply(source, result)).toContain('return (a<<40);')
+    expect(apply(source, result)).toContain('return a<<40;')
   })
 })
 
@@ -711,17 +739,26 @@ describe('Inline an adjacent method argument', () => {
     'int max=read(); update(); sb.append(max);',
     'int max=read(); sb.append(max); sb.append(max);',
     'int max=read(); builder().append(max);',
-    'int max=read(); this.sb.append(max);',
     'int max=read(); sb.append(before(), max);',
-    'int max=read(); sb.append(1+max);',
     'int max=read(), other=read(); sb.append(max);',
     'int max=(sb=new StringBuilder()).length(); sb.append(max);',
-    'int max=read(); return max;',
     'int max=read(); sb.append(max++);',
     'int max=read(); sb.append(max); max=2;',
   ])('refuses delayed, duplicated, or reordered evaluation: %s', (body) => {
     const source = `class Solution { StringBuilder sb; int f(boolean flag){StringBuilder sb=new StringBuilder(); ${body} return 0;} }`
     expect(planJavaFieldInlining(source, source.indexOf('max='))).toHaveProperty('reason')
+  })
+
+  it.each([
+    ['this.sb.append(max);', 'this.sb.append((int) read());'],
+    ['sb.append(1+max);', 'sb.append(1+read());'],
+    ['return max;', 'return read();'],
+  ])('moves a call past reads that it cannot change: %s', (use, expected) => {
+    const wrap = (body: string): string => `class Solution { final StringBuilder sb=null; int f(){${body}} }`
+    const source = wrap(`int max=read(); ${use}`)
+    const result = planJavaFieldInlining(source, source.indexOf('max='))
+    if ('reason' in result) throw new Error(result.reason)
+    expect(apply(source, result)).toBe(wrap(expected))
   })
 
   it('keeps method-call field initializers unsupported even with an adjacent argument use', () => {

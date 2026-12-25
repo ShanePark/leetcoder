@@ -1,13 +1,16 @@
 import {
   autocompletion,
+  clearSnippet,
   closeBrackets,
   closeBracketsKeymap,
   closeCompletion,
   completionKeymap,
   completionStatus,
+  prevSnippetField,
+  snippetKeymap,
   startCompletion,
 } from '@codemirror/autocomplete'
-import { java } from '@codemirror/lang-java'
+import { java, keepJavaTree } from './java-language'
 import {
   foldEffect,
   foldGutter,
@@ -16,18 +19,13 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language'
 import {
-  copyLineDown,
   defaultKeymap,
   deleteLine,
-  history,
   historyKeymap,
   indentWithTab,
   isolateHistory,
-  moveLineDown,
-  moveLineUp,
   redo,
   selectAll,
-  toggleComment,
   undo,
 } from '@codemirror/commands'
 import {
@@ -47,21 +45,24 @@ import {
   tooltips,
 } from '@codemirror/view'
 import {
-  createJavaMemberCompletionSource,
-  javaCompletions,
+  javaCompletionSource,
   finishJavaTemplate,
   javaIterTemplateExtension,
   maskJavaCommentsAndLiterals,
 } from './completions'
+import { replacingRestOfWord } from './completions/accept'
+import { acceptedWordSpacing } from './completions/keywords'
 import type { JavaTypeMembersMetadata } from './backend'
 import { createEditorFontSizeControls } from './editor/font-size'
 import { createJavaParameterInfo } from './editor/parameter-info'
+import { javaTypeLookup } from './editor/type-model'
 import {
   psLibraryExtension,
   readPsLibraryMetadata,
   setPsLibraryMetadata,
   type PsLibraryMetadata,
 } from './completions/library'
+import { introduceVariableForTemplate } from './completions/templates'
 import type { ClipboardBridge } from './clipboard'
 import { createClipboardBridge } from './clipboard'
 import {
@@ -70,20 +71,15 @@ import {
   shortcutLabel,
   type WorkspaceShortcutId,
 } from './shortcuts'
-import { importBlockRange } from './java-format'
-import {
-  javaAutoImports,
-  javaFolding,
-  javaImportFolding,
-  javaImportPruning,
-} from './editor/auto-import'
-import {
-  handleJavaIdentifierCallInput,
-  handleJavaIdentifierCallKey,
-} from './editor/method-call-input'
+import { javaAutoImports, javaImportPruning } from './editor/auto-import'
+import { foldableImportBlock, javaFolding, javaImportFolding } from './editor/import-folding'
+import { handleJavaIdentifierCallInput } from './editor/method-call-input'
 import { leetcoderHighlight, leetcoderTheme } from './editor/theme'
 import { javaBracketMatching } from './editor/bracket-matching'
-import { insertSingleCompletion, startCompletionOrInsertSingle } from './editor/single-completion'
+import { deleteJavaBracketPair, handleJavaCloserInput } from './editor/closer-input'
+import { inputMethodComposition } from './editor/composition'
+import { javaIndentation } from './editor/java-indent'
+import { completionHistory, insertSingleCompletion, startCompletionOrInsertSingle } from './editor/single-completion'
 import {
   findBareJavaTest,
   findJavaTestMethodAt,
@@ -123,56 +119,65 @@ import { debugOutputHighlighting } from './editor/debug-output'
 import {
   cutSelectionOrLine,
   copySelectedText,
+  duplicateLineOrSelection,
   expandJavaTemplateOnTab,
   extractJavaMethod,
   inlineJavaField,
-  formatJavaDocClipboard,
   insertClassJavaDoc,
+  insertJavaNewline,
+  insertJavaTab,
   introduceJavaVariable,
+  introduceJavaVariableForTemplate,
+  javaReindentOnInput,
   lineDocumentChanges,
+  moveJavaStatementDown,
+  moveJavaStatementUp,
   reformatJavaDocument,
-  smartBackspaceOnBlankLine,
+  rememberNativeCopy,
+  smartBackspaceInIndentation,
+  startNewJavaLine,
+  startNewJavaLineAbove,
+  toggleJavaComment,
 } from './editor/editing'
 import {
   completeJavaStatement,
   moveToJavaLineEnd,
 } from './editor/statement-completion'
 import {
-  handleJavaStringPaste,
+  handleJavaPaste,
   pasteJavaClipboard,
 } from './editor/paste'
 import {
   canRenameJavaSymbol,
   isJavaRenameActive,
   javaRenameExtension,
+  leaveJavaRename,
   renameJavaSymbol,
 } from './editor/rename'
+import { fieldEnds, moveToFieldEnd } from './editor/field-ends'
 import { javaSymbolHighlights } from './editor/symbol-highlighting'
 import { findInFile, openFind } from './editor/find'
 import {
   definitionHover,
-  javaDefinitionAt,
+  definitionJumps,
+  goBack,
+  goForward,
+  goToDefinition,
+  isDefinitionTarget,
   javaDefinitionHoverRange,
   setDefinitionHover,
 } from './editor/definition-navigation'
+import { documentLoad, resettableHistory, resetUndoHistory } from './editor/document-load'
 import {
-  applySelectedJavaIntention,
-  applyJavaMethodCreation,
-  dismissJavaIntentions,
   javaIntentionsExtension,
   javaIntentionsAt,
-  javaIntentionsState,
   planJavaMethodCreation,
   hasJavaIntentions,
   showJavaIntentions,
 } from './editor/intentions'
 
 export { javaAutoImports } from './editor/auto-import'
-export {
-  handleJavaIdentifierCallInput,
-  handleJavaIdentifierCallKey,
-  prepareSelectedJavaIdentifierCall,
-} from './editor/method-call-input'
+export { handleJavaIdentifierCallInput } from './editor/method-call-input'
 export {
   expandJavaTemplateOnTab,
   extractJavaMethod,
@@ -180,35 +185,19 @@ export {
   formatJavaDocClipboard,
   introduceJavaVariable,
   planJavaDocInsertion,
-  planJavaVariableInsertion,
   reformatJavaDocument,
   selectedLineBlocks,
   copySelectedText,
 } from './editor/editing'
+export type { JavaDocInsertion } from './editor/editing'
 export {
-  planJavaMethodRename,
-  renameJavaMethod,
-} from './editor/rename'
-export type {
-  JavaMethodRenameFailure,
-  JavaMethodRenamePlan,
-  JavaMethodRenameRange,
-  JavaMethodRenameResult,
-} from './editor/rename'
-export type { JavaDocInsertion, JavaVariableInsertion } from './editor/editing'
-export {
-  applySelectedJavaIntention,
-  applyJavaMethodCreation,
-  dismissJavaIntentions,
   javaIntentionsExtension,
   javaIntentionsAt,
-  javaIntentionsState,
   planJavaMethodCreation,
   showJavaIntentions,
 } from './editor/intentions'
 export type {
   JavaIntention,
-  JavaIntentionsMenuState,
   JavaIntentionChange,
   JavaMethodCreationPlan,
   JavaMethodParameter,
@@ -267,6 +256,10 @@ export interface EditorCallbacks {
   /** Tool-window and Git shortcuts, handled by the app wherever focus is. */
   onWorkspaceShortcut?: (id: WorkspaceShortcutId) => void
   onRefactorError?: (message: string) => void
+  /** Rename symbol was used on the file's public type, whose name the file shares. */
+  onRenameFile?: () => void
+  /** A name typed in place was accepted or restored, which need not change the text any more. */
+  onRenameEnd?: () => void
   /** Replaces the webview's own context menu over the code. */
   onContextMenu?: (request: EditorContextMenuRequest) => void
   /** Overridable so tests can drive clipboard shortcuts without a system clipboard. */
@@ -295,6 +288,13 @@ export interface JavaDocAltShortcutEvent {
   altKey: boolean
   metaKey: boolean
   ctrlKey: boolean
+}
+
+/** A click that goes to the definition. With Shift it changes the selection instead. */
+export function isDefinitionClick(
+  event: Pick<MouseEvent, 'metaKey' | 'altKey' | 'ctrlKey' | 'shiftKey'>,
+): boolean {
+  return (event.metaKey || event.altKey || event.ctrlKey) && !event.shiftKey
 }
 
 /** Match the macOS Option form without consuming unrelated modified keystrokes. */
@@ -482,6 +482,11 @@ export function isFindAltShortcut(event: JavaDocAltShortcutEvent): boolean {
   return isPlainAltShortcut(event, 'KeyF')
 }
 
+/** Match the physical Linux Alt+B form of Go to Definition. */
+export function isGoToDefinitionAltShortcut(event: JavaDocAltShortcutEvent): boolean {
+  return isPlainAltShortcut(event, 'KeyB')
+}
+
 /** Match the physical Linux Alt+Shift+F form of the project-search shortcut. */
 export function isProjectSearchAltShortcut(event: JavaDocAltShortcutEvent): boolean {
   return event.code === 'KeyF'
@@ -490,16 +495,6 @@ export function isProjectSearchAltShortcut(event: JavaDocAltShortcutEvent): bool
     && !event.metaKey
     && !event.ctrlKey
 }
-
-/** Key names for both an unshifted layout and browsers reporting Shift+9 as `9`. */
-const javaIdentifierCallKeyBindings = [
-  { key: '(', run: handleJavaIdentifierCallKey },
-  { key: 'Shift-(', run: handleJavaIdentifierCallKey },
-  { key: 'Shift-9', run: handleJavaIdentifierCallKey },
-]
-
-/** High-precedence keymap used by the editor and its keyboard regression tests. */
-export const javaIdentifierCallKeymap = Prec.highest(keymap.of(javaIdentifierCallKeyBindings))
 
 /** Match the cross-platform Ctrl/Command+Option+V chord by physical key. */
 export function isIntroduceVariableShortcut(event: JavaDocAltShortcutEvent): boolean {
@@ -565,23 +560,29 @@ export class JavaEditor {
   constructor(parent: HTMLElement, callbacks: EditorCallbacks = {}) {
     const macPlatform = isMacPlatform()
     const fontSize = createEditorFontSizeControls(macPlatform, callbacks.storage)
-    const parameterInfo = createJavaParameterInfo(callbacks.requestJavaTypeMembers)
+    const parameterInfo = createJavaParameterInfo()
     const save = () => callbacks.onSave?.() !== false
     const run = () => callbacks.onRun?.() !== false
     const runTestAtCursor = (view: EditorView): boolean => {
+      leaveJavaRename(view)
       const methodName = findJavaTestMethodAt(view.state)
       // Returning true even when no callback is installed keeps the browser's
       // Ctrl+R refresh shortcut from escaping the editor.
       return callbacks.onRunTestAtCursor?.(methodName) !== false
     }
     const bindings = (id: string): readonly string[] => platformShortcutBindings(id, macPlatform)
+    // Off macOS the webview turns Ctrl+X/C/V into clipboard events, which edit in
+    // the same key press; the commands below reach the clipboard asynchronously.
+    const clipboardBindings = (id: string): readonly string[] => (
+      bindings(id).filter((binding) => macPlatform || !binding.includes('Mod-'))
+    )
     const runTestAtCursorShortcuts = bindings('run-test-at-cursor')
     const runAllTestsShortcuts = bindings('run-test')
     const duplicateLineShortcuts = bindings('duplicate-line')
     const deleteLineShortcuts = bindings('delete-line')
-    const cutLineShortcuts = bindings('cut-line')
-    const copyShortcuts = bindings('copy')
-    const pasteShortcuts = bindings('paste')
+    const cutLineShortcuts = clipboardBindings('cut-line')
+    const copyShortcuts = clipboardBindings('copy')
+    const pasteShortcuts = clipboardBindings('paste')
     const selectAllShortcuts = bindings('select-all')
     const javaDocShortcuts = bindings('insert-javadoc')
     const completeStatementShortcuts = bindings('complete-statement')
@@ -608,15 +609,17 @@ export class JavaEditor {
     const showIntentionsShortcuts = shortcutBindings('show-intentions')
     const parameterInfoShortcuts = shortcutBindings('show-parameter-info')
     const shortcutLabel = testRunShortcutLabel(macPlatform ? 'mac' : 'other')
+    const moveToLineEnd = (view: EditorView): boolean => moveToFieldEnd(view) || moveToJavaLineEnd(view)
     const clipboard = callbacks.clipboard ?? createClipboardBridge()
     const cut = (view: EditorView): boolean => cutSelectionOrLine(view, clipboard)
+    const introduceVariable = (view: EditorView): boolean => introduceJavaVariable(view, callbacks.onRefactorError)
     const extractMethod = (view: EditorView): boolean => extractJavaMethod(view, callbacks.onRefactorError)
     const inlineField = (view: EditorView): boolean => inlineJavaField(view, callbacks.onRefactorError)
-    const renameSymbol = (view: EditorView): boolean => renameJavaSymbol(view, callbacks.onRefactorError)
-    const javaCompletionSource = callbacks.requestJavaTypeMembers
-      ? createJavaMemberCompletionSource(callbacks.requestJavaTypeMembers)
-      : javaCompletions
-    const showIntentions = (view: EditorView): boolean => showJavaIntentions(view)
+    const reformat = (view: EditorView): boolean => reformatJavaDocument(view, callbacks.onRefactorError)
+    const renameSymbol = (view: EditorView): boolean => (
+      renameJavaSymbol(view, callbacks.onRefactorError, callbacks.onRenameFile)
+    )
+    const showIntentions = (view: EditorView): boolean => showJavaIntentions(view, callbacks.onRefactorError)
     const showShortcuts = (): boolean => {
       callbacks.onShowShortcuts?.()
       return true
@@ -654,15 +657,19 @@ export class JavaEditor {
       return target.closest<HTMLElement>('.cm-test-run-button')?.dataset.testMethod ?? null
     }
     const insertJavaDoc = (view: EditorView): boolean => insertClassJavaDoc(view, clipboard)
+    const goToDefinitionAtCursor = (view: EditorView): boolean => {
+      goToDefinition(view, view.state.selection.main.head, callbacks.onRefactorError)
+      return true
+    }
     let hoveredDefinition = ''
 
     const updateDefinitionHover = (view: EditorView, event: MouseEvent): void => {
-      const modifierHeld = event.metaKey || event.altKey || event.ctrlKey
+      const modifierHeld = isDefinitionClick(event)
       const position = modifierHeld
         ? view.posAtCoords({ x: event.clientX, y: event.clientY })
         : null
       const highlight = modifierHeld && position !== null
-        ? javaDefinitionHoverRange(view.state.doc.toString(), position)
+        ? javaDefinitionHoverRange(view.state, position)
         : null
       const range = highlight ? `${highlight.from}:${highlight.to}` : ''
       if (range === hoveredDefinition) {
@@ -695,25 +702,26 @@ export class JavaEditor {
       [(event) => !event.altKey && isFontSizeShortcut(event, 'Minus', macPlatform), fontSize.decrease],
       ...(!macPlatform ? [
         [isJavaDocAltShortcut, insertJavaDoc],
-        [isLineDuplicateAltShortcut, copyLineDown],
+        [isLineDuplicateAltShortcut, duplicateLineOrSelection],
         [isLineDeleteAltShortcut, deleteLine],
         [isLineCutAltShortcut, cut],
         [isCopyAltShortcut, copySelection],
         [isPasteAltShortcut, pasteFromClipboard],
         [isSelectAllAltShortcut, selectAll],
-        [isToggleCommentAltShortcut, toggleComment],
+        [isToggleCommentAltShortcut, toggleJavaComment],
         [isShortcutHelpAltShortcut, showShortcuts],
         [isSaveAltShortcut, save],
         [isRedoAltShortcut, redo],
         [isUndoAltShortcut, undo],
         [isCompleteStatementAltShortcut, completeJavaStatement],
         [isShowIntentionsAltShortcut, showIntentions],
-        [isLineEndAltShortcut, moveToJavaLineEnd],
-        [isMoveLineUpAltShortcut, moveLineUp],
-        [isMoveLineDownAltShortcut, moveLineDown],
+        [isLineEndAltShortcut, moveToLineEnd],
+        [isMoveLineUpAltShortcut, moveJavaStatementUp],
+        [isMoveLineDownAltShortcut, moveJavaStatementDown],
         [isSettingsAltShortcut, showSettings],
         [isFileSearchAltShortcut, focusFileSearch],
         [isFindAltShortcut, openFind],
+        [isGoToDefinitionAltShortcut, goToDefinitionAtCursor],
         [isShowProblemsTabAltShortcut, workspaceShortcut('show-problems-tab')],
         [isShowDescriptionTabAltShortcut, workspaceShortcut('show-description-tab')],
         [isShowTestsPanelAltShortcut, workspaceShortcut('show-tests-panel')],
@@ -722,12 +730,12 @@ export class JavaEditor {
       ] as Array<[(event: JavaDocAltShortcutEvent) => boolean, (view: EditorView) => boolean]> : []),
       [isProjectSearchAltShortcut, searchProject],
       [isParameterInfoAltShortcut, parameterInfo.show],
-      [isReformatShortcut, reformatJavaDocument],
-      [isIntroduceVariableShortcut, introduceJavaVariable],
+      [isReformatShortcut, reformat],
+      [isIntroduceVariableShortcut, introduceVariable],
       [isExtractMethodShortcut, extractMethod],
       [isInlineFieldShortcut, inlineField],
-      // The other workspace chords (Cmd+1/2/4/9/K on macOS) are not in the
-      // keymap: they reach the app's window handler, which would otherwise
+      // The other workspace chords (Cmd+1/2/4/9/K on macOS, Ctrl+K elsewhere)
+      // are not in the keymap: they reach the app's window handler, which would otherwise
       // run them a second time. This handler stops propagation.
       [isGitCommitPushShortcut, workspaceShortcut('git-commit-push')],
     ]
@@ -746,6 +754,9 @@ export class JavaEditor {
         syntaxHighlighting(leetcoderHighlight),
         java(),
         javaIterTemplateExtension,
+        introduceVariableForTemplate.of((view, expression, keyTo) => (
+          introduceJavaVariableForTemplate(view, expression, keyTo, callbacks.onRefactorError)
+        )),
         psLibraryExtension,
         javaAutoImports,
         javaImportPruning,
@@ -756,11 +767,12 @@ export class JavaEditor {
         highlightActiveLineGutter(),
         testMethodMarkers,
         failureMarkers,
-        debugOutputHighlighting,
+        debugOutputHighlighting(callbacks.onRefactorError),
         failureDecorations,
         aiPendingExtension,
         diagnosticHoverTooltips,
         definitionHover,
+        definitionJumps,
         javaSymbolHighlights,
         findInFile,
         gutter({
@@ -807,38 +819,51 @@ export class JavaEditor {
             },
           },
         }),
-        history(),
+        resettableHistory,
         drawSelection(),
         highlightActiveLine(),
         highlightSpecialChars(),
-        // Handle the actual text insertion before closeBrackets. This is the
-        // reliable path for keyboard layouts whose keydown event doesn't
-        // report the printable `(` key.
+        inputMethodComposition(macPlatform),
+        // Correct a stale native range before closeBrackets uses it.
         Prec.high(EditorView.inputHandler.of(handleJavaIdentifierCallInput)),
+        EditorView.inputHandler.of(handleJavaCloserInput),
         closeBrackets(),
         javaBracketMatching(),
         indentUnit.of('    '),
+        javaIndentation,
         EditorState.tabSize.of(4),
         EditorState.allowMultipleSelections.of(true),
+        // The platform default adds a cursor on Ctrl/Cmd+click, which is the
+        // go-to-definition click here and would leave the next key typing in
+        // two places.
+        EditorView.clickAddsSelectionRange.of((event) => event.altKey && event.shiftKey),
         indentOnInput(),
+        javaReindentOnInput,
         javaIntentionsExtension,
         parameterInfo.extension,
-        // Consume the printable opening parenthesis before the browser can
-        // emit a second input event with the stale selection range.
-        javaIdentifierCallKeymap,
+        javaTypeLookup(callbacks.requestJavaTypeMembers),
         // Run before autocompletion's own Prec.highest Enter binding so an
         // accepted completion can also finish an already active live
         // template in the same key press.
         Prec.highest(keymap.of(commandBindings(showIntentionsShortcuts, showIntentions))),
         javaRenameExtension,
+        fieldEnds,
         Prec.highest(keymap.of(commandBindings(finishTemplateShortcuts, finishJavaTemplate, false))),
+        // An active template takes these keys before all others, so Tab has to be left to `expand-template`.
+        snippetKeymap.of([
+          { key: 'Shift-Tab', run: prevSnippetField },
+          { key: 'Escape', run: (target) => closeCompletion(target) || clearSnippet(target) },
+        ]),
         // Autocompletion's own Prec.highest keymap also binds Ctrl-Space to a
         // plain popup start; this command must run first.
         Prec.highest(keymap.of(commandBindings(completeShortcuts, startCompletionOrInsertSingle, false))),
         keymap.of([
+          { key: 'Backspace', run: deleteJavaBracketPair },
           ...closeBracketsKeymap,
-          { key: 'Backspace', run: smartBackspaceOnBlankLine },
+          { key: 'Backspace', run: smartBackspaceInIndentation },
           ...completionKeymap,
+          { key: 'Enter', run: insertJavaNewline },
+          { key: 'Tab', run: insertJavaTab },
           ...defaultKeymap,
           ...historyKeymap,
           indentWithTab,
@@ -847,25 +872,30 @@ export class JavaEditor {
           ...commandBindings(shortcutBindings('increase-editor-font-size'), fontSize.increase),
           ...commandBindings(shortcutBindings('decrease-editor-font-size'), fontSize.decrease),
           ...commandBindings(parameterInfoShortcuts, parameterInfo.show),
-          ...commandBindings(bindings('expand-template'), expandJavaTemplateOnTab, false),
+          ...commandBindings(bindings('expand-template'), replacingRestOfWord(expandJavaTemplateOnTab), false),
           // Run chords intentionally use Ctrl on both macOS and Linux.
           ...commandBindings(saveShortcuts, save),
           ...commandBindings(runTestAtCursorShortcuts, runTestAtCursor),
           ...commandBindings(runAllTestsShortcuts, run),
           ...commandBindings(javaDocShortcuts, insertJavaDoc, false),
           ...commandBindings(completeStatementShortcuts, completeJavaStatement),
-          ...commandBindings(lineEndShortcuts, moveToJavaLineEnd),
-          ...commandBindings(moveLineUpShortcuts, moveLineUp),
-          ...commandBindings(moveLineDownShortcuts, moveLineDown),
-          ...commandBindings(introduceVariableShortcuts, introduceJavaVariable),
+          ...commandBindings(bindings('new-line-below'), startNewJavaLine),
+          ...commandBindings(bindings('new-line-above'), startNewJavaLineAbove),
+          ...commandBindings(lineEndShortcuts, moveToLineEnd),
+          ...commandBindings(moveLineUpShortcuts, moveJavaStatementUp),
+          ...commandBindings(moveLineDownShortcuts, moveJavaStatementDown),
+          ...commandBindings(introduceVariableShortcuts, introduceVariable),
           ...commandBindings(extractMethodShortcuts, extractMethod),
           ...commandBindings(inlineFieldShortcuts, inlineField),
           ...commandBindings(renameMethodShortcuts, renameSymbol),
           ...commandBindings(nextErrorShortcuts, goToNextDiagnostic),
+          ...commandBindings(bindings('goto-definition'), goToDefinitionAtCursor),
+          ...commandBindings(bindings('go-back'), goBack),
+          ...commandBindings(bindings('go-forward'), goForward),
           // Familiar line-editing shortcuts. CodeMirror's built-in
           // commands handle selected line blocks and multiple cursors while
           // preserving the document's configured line separator.
-          ...commandBindings(duplicateLineShortcuts, copyLineDown),
+          ...commandBindings(duplicateLineShortcuts, duplicateLineOrSelection),
           ...commandBindings(deleteLineShortcuts, deleteLine),
           ...commandBindings(cutLineShortcuts, cut),
           ...commandBindings(copyShortcuts, copySelection),
@@ -873,19 +903,16 @@ export class JavaEditor {
           ...commandBindings(selectAllShortcuts, selectAll),
           ...commandBindings(undoShortcuts, undo),
           ...commandBindings(redoShortcuts, redo),
-          ...commandBindings(toggleCommentShortcuts, toggleComment),
+          ...commandBindings(toggleCommentShortcuts, toggleJavaComment),
           ...commandBindings(showShortcutsBindings, showShortcuts),
           ...commandBindings(settingsShortcuts, showSettings),
           // The find bar's input runs this scope, so the shortcut refocuses it.
           ...commandBindings(findShortcuts, openFind).map((binding) => ({ ...binding, scope: 'editor search-panel' })),
           ...commandBindings(projectSearchShortcuts, searchProject),
           ...commandBindings(fileSearchShortcuts, focusFileSearch),
-          ...commandBindings(reformatShortcuts, reformatJavaDocument),
+          ...commandBindings(reformatShortcuts, reformat),
         ])),
-        EditorView.domEventHandlers({ paste: handleJavaStringPaste }),
-        EditorView.clipboardInputFilter.of((text, state) => state.selection.ranges.length === 1
-          ? formatJavaDocClipboard(text, state.doc.toString(), state.selection.main.head)
-          : text),
+        EditorView.domEventHandlers({ paste: handleJavaPaste, copy: rememberNativeCopy, cut: rememberNativeCopy }),
         autocompletion({
           // A name being renamed is new text, so symbol suggestions would only
           // capture the Enter that accepts it.
@@ -893,13 +920,25 @@ export class JavaEditor {
             ? null
             : javaCompletionSource(context))],
           activateOnTyping: true,
+          // As after the space that is typed behind it.
+          activateOnCompletion: ({ label, type }) => type === 'keyword' && label === 'new',
           maxRenderedOptions: 24,
+          // Enter and Tab right behind a fast word take the suggestion instead of ending the line.
+          activateOnTypingDelay: 25,
+          interactionDelay: 0,
         }),
+        completionHistory,
+        acceptedWordSpacing,
         // Keep tooltips outside the panes that clip the editor's contents.
         tooltips({ parent: parent.ownerDocument.body }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
-            callbacks.onChange?.(update.state.doc.toString())
+            const source = update.state.doc.toString()
+            keepJavaTree(source, update.state)
+            callbacks.onChange?.(source)
+          }
+          if (isJavaRenameActive(update.startState) && !isJavaRenameActive(update.state)) {
+            callbacks.onRenameEnd?.()
           }
           if (update.docChanged || update.selectionSet) {
             callbacks.onCursorChange?.()
@@ -925,23 +964,27 @@ export class JavaEditor {
           },
         })),
         EditorView.domEventHandlers({
+          mousedown: (event, view) => {
+            if (event.button !== 0 || !isDefinitionClick(event)) {
+              return false
+            }
+            // Moving the cursor now would highlight the name, which replaces
+            // the pressed element, and the browser would not report a click.
+            const position = view.posAtCoords({ x: event.clientX, y: event.clientY })
+            return position !== null && isDefinitionTarget(view.state, position)
+          },
           click: (event, view) => {
-            if (event.button !== 0 || !(event.metaKey || event.altKey || event.ctrlKey)) {
+            if (event.button !== 0 || !isDefinitionClick(event)) {
               return false
             }
             const position = view.posAtCoords({ x: event.clientX, y: event.clientY })
             if (position === null) {
               return false
             }
-            const definition = javaDefinitionAt(view.state.doc.toString(), position)
-            if (!definition) {
+            if (!goToDefinition(view, position, callbacks.onRefactorError)) {
               return false
             }
             event.preventDefault()
-            view.dispatch({
-              selection: { anchor: definition.from },
-              effects: EditorView.scrollIntoView(definition.from, { y: 'center' }),
-            })
             view.focus()
             return true
           },
@@ -992,46 +1035,54 @@ export class JavaEditor {
     return this.view.state.doc.toString()
   }
 
+  /** Whether a name is being typed in place, so that the text is not finished. */
+  isRenaming(): boolean {
+    return isJavaRenameActive(this.view.state)
+  }
+
+  /** End a running rename as moving the cursor away does. */
+  finishRename(): void {
+    leaveJavaRename(this.view)
+  }
+
   /** Load a document. A waiting AI request's lock belongs to the one before. */
   setValue(source: string): void {
     const current = this.getValue()
     if (source === current) {
-      this.clearAiPending()
+      this.view.dispatch({ effects: clearAiPendingEffect, annotations: documentLoad.of(true) })
+      resetUndoHistory(this.view)
       return
     }
     this.view.dispatch({
       changes: { from: 0, to: current.length, insert: source },
       selection: { anchor: 0 },
       effects: clearAiPendingEffect,
-      // Loading a file is an external state replacement, not an edit the
-      // user should be able to undo back to the empty bootstrap document.
-      annotations: Transaction.addToHistory.of(false),
+      annotations: [Transaction.addToHistory.of(false), documentLoad.of(true)],
     })
+    resetUndoHistory(this.view)
     this.foldImports()
   }
 
   /**
    * Adopt a version of the same file that changed on disk.
    *
-   * Unlike `setValue` this keeps the cursor where it was, because the user did
-   * not navigate anywhere; another editor simply wrote the file they are
-   * already looking at.
+   * Unlike `setValue` this keeps the cursor, the scroll, and the undo history,
+   * because the user did not navigate anywhere; another editor simply wrote the
+   * file they are already looking at. Only the differing lines change, so all
+   * three stay with the code they belong to.
    */
-  reloadExternalValue(source: string): void {
+  reloadExternalValue(text: string): void {
     const current = this.getValue()
+    // A line change that carried only the `\r` of a line break would add a line.
+    const source = text.replace(/\r\n?/g, '\n')
     if (source === current) {
       return
     }
-    const selection = this.view.state.selection.main
     this.view.dispatch({
-      changes: { from: 0, to: current.length, insert: source },
-      selection: {
-        anchor: Math.min(selection.anchor, source.length),
-        head: Math.min(selection.head, source.length),
-      },
+      changes: lineDocumentChanges(current, source),
       // The lock was placed on the old text; the caller places it again.
       effects: clearAiPendingEffect,
-      annotations: Transaction.addToHistory.of(false),
+      annotations: [Transaction.addToHistory.of(false), documentLoad.of(true)],
     })
     this.foldImports()
   }
@@ -1125,11 +1176,8 @@ export class JavaEditor {
 
   /** Collapse the leading import block, the way an IDE opens a file. */
   foldImports(): void {
-    const block = importBlockRange(this.getValue())
-    if (!block || block.count < 2 || block.to <= block.from) {
-      return
-    }
-    this.view.dispatch({ effects: foldEffect.of({ from: block.from, to: block.to }) })
+    const block = foldableImportBlock(this.getValue())
+    if (block) this.view.dispatch({ effects: foldEffect.of(block) })
   }
 
   focus(): void {

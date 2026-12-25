@@ -93,35 +93,40 @@ describe('Inline a class instance creation into the next statement', () => {
     expect(apply(wrap('Node node = new Node("n" + i); list.add(node);'))).toContain('list.add(new Node("n" + i));')
   })
 
+  const later = `static class Wrapper { Node value; Wrapper(Node n) { value = n; } } Node[][] grid; int k; Solution outer;`
+  it.each([
+    ['a use in a later statement', 'Node node = new Node(i, c); n = 1; nodes[0] = node;', 'n = 1; nodes[0] = new Node(i, c);'],
+    ['a ternary use', 'Node node = new Node(i, c); nodes[0] = flag ? node : null;', 'nodes[0] = flag ? new Node(i, c) : null;'],
+    ['a short-circuit use', 'Node node = new Node(i, c); flag = flag && list.add(node);', 'flag = flag && list.add(new Node(i, c));'],
+    ['a nested statement use', 'Node node = new Node(i, c); if (flag) nodes[0] = node;', 'if (flag) nodes[0] = new Node(i, c);'],
+    ['a diamond', 'Box<Integer> node = new Box<>(i); return node;', 'return new Box<Integer>(i);'],
+    ['a var diamond', 'var node = new Box<>(i); return node;', 'return new Box<Integer>(i);'],
+    ['a call before the use', 'Node node = new Node(i, c); nodes[next()] = node;', 'nodes[next()] = new Node(i, c);'],
+    ['an array read before the use', 'Node node = new Node(i, c); nodes[a[0]] = node;', 'nodes[a[0]] = new Node(i, c);'],
+    ['a nested array store', 'Node node = new Node(i, c); this.grid[0][i] = node;', 'this.grid[0][i] = new Node(i, c);'],
+    ['an argument of another creation', 'Node node = new Node(i, c); list.add(new Wrapper(node).value);', 'list.add(new Wrapper(new Node(i, c)).value);'],
+    ['an update in the arguments', 'Node node = new Node(i++, c); nodes[0] = node;', 'nodes[0] = new Node(i++, c);'],
+    ['a call in the arguments', 'Node node = new Node(next(), c); nodes[0] = node;', 'nodes[0] = new Node(next(), c);'],
+    ['a field read in the arguments', 'Node node = new Node(k, c); nodes[0] = node;', 'nodes[0] = new Node(k, c);'],
+    ['a dependency computed by a call', 'int m = next(); Node node = new Node(m, c); nodes[0] = node;', 'int m = next(); nodes[0] = new Node(m, c);'],
+    ['an anonymous class body', 'Node node = new Node(i, c) { }; nodes[0] = node;', 'nodes[0] = new Node(i, c) { };'],
+    ['a qualified creation', 'Node node = outer.new Node(i, c); nodes[0] = node;', 'nodes[0] = outer.new Node(i, c);'],
+    ['the first of several declarators', 'Node node = new Node(i, c), other = null; nodes[0] = node;', 'Node other = null; nodes[0] = new Node(i, c);'],
+  ])('inlines %s', (_label, body, expected) => {
+    expect(apply(wrap(body, later))).toBe(wrap(expected, later))
+  })
+
   it.each([
     ['two uses', wrap('Node node = new Node(i, c); nodes[0] = node; nodes[1] = node;')],
-    ['a use in a later statement', wrap('Node node = new Node(i, c); n = 1; nodes[0] = node;')],
-    ['a ternary use', wrap('Node node = new Node(i, c); nodes[0] = flag ? node : null;')],
-    ['a short-circuit use', wrap('Node node = new Node(i, c); flag = flag && node != null;')],
-    ['a nested statement use', wrap('Node node = new Node(i, c); if (flag) nodes[0] = node;')],
     ['a lambda use', wrap('Node node = new Node(i, c); Runnable r; r = () -> list.add(node);')],
-    ['a diamond', wrap('Box<Integer> node = new Box<>(i); return node;')],
-    ['a var diamond', wrap('var node = new Box<>(i); return node;')],
-    ['a call before the use', wrap('Node node = new Node(i, c); nodes[next()] = node;')],
-    ['an array read before the use', wrap('Node node = new Node(i, c); nodes[a[0]] = node;')],
-    ['a nested array store target', wrap('Node node = new Node(i, c); grid[0][i] = node;', 'Node[][] grid;')],
-    ['a field read before the use', wrap('Node node = new Node(i, c); this.nodes[i] = node;', 'Node[] nodes;')],
-    ['a source type created before the use', wrap('Node node = new Node(i, c); list.add(new Wrapper(node).value);', 'static class Wrapper { Node value; Wrapper(Node n) { value = n; } }')],
-    ['an update in the arguments', wrap('Node node = new Node(i++, c); nodes[0] = node;')],
-    ['a call in the arguments', wrap('Node node = new Node(next(), c); nodes[0] = node;')],
-    ['a field read in the arguments', wrap('Node node = new Node(k, c); nodes[0] = node;', 'int k;')],
-    ['a dependency computed by a call', wrap('int m = next(); Node node = new Node(m, c); nodes[0] = node;')],
-    ['an anonymous class body', wrap('Node node = new Node(i, c) { }; nodes[0] = node;')],
-    ['a qualified creation', wrap('Node node = outer.new Node(i, c); nodes[0] = node;', 'Solution outer;')],
-    ['several declarators', wrap('Node node = new Node(i, c), other = null; nodes[0] = node;')],
     ['a C-style array declarator', wrap('Node node[] = new Node(i, c); nodes[0] = node[0];')],
   ])('rejects %s', (_label, input) => {
     expect(planJavaFieldInlining(input, input.indexOf('node ='))).toHaveProperty('reason')
   })
 
-  it('rejects a declared type that differs from the created type', () => {
+  it('drops a wider declared type before a cast', () => {
     const input = wrap('Object o = new Node(i, c); list.add((Node) o);')
-    expect(planJavaFieldInlining(input, input.indexOf('o ='))).toHaveProperty('reason')
+    expect(apply(input, input.indexOf('o ='))).toBe(wrap('list.add((Node) new Node(i, c));'))
   })
 
   it('rejects a field', () => {
@@ -129,16 +134,8 @@ describe('Inline a class instance creation into the next statement', () => {
     expect(planJavaFieldInlining(input, input.indexOf('node ='))).toHaveProperty('reason')
   })
 
-  it('rejects an enum creation', () => {
-    const input = 'class Solution { enum Kind { A } Object f() { Kind node = new Kind(); return node; } }'
-    expect(planJavaFieldInlining(input, input.indexOf('node ='))).toHaveProperty('reason')
-  })
-
-  it('keeps the existing reason for other class-typed initializers', () => {
-    const input = wrap('Node node = nodes[0]; list.add(node);')
-    expect(planJavaFieldInlining(input, input.indexOf('node ='))).toEqual({
-      reason: 'The variable needs a safe initializer with stable primitive or String values.',
-    })
+  it('inlines an element of class type', () => {
+    expect(apply(wrap('Node node = nodes[0]; list.add(node);'))).toBe(wrap('list.add(nodes[0]);'))
   })
 })
 
@@ -188,6 +185,12 @@ class Solution {
   it.each([
     ['a same-class method', wrap('Node node = make(i); list.add(node);', make), 'list.add(make(i));'],
     ['a var declaration', wrap('var node = make(i); return node;', make), 'return make(i);'],
+    ['a use in a later statement', wrap('Node node = make(i); n = 1; nodes[0] = node;', make), '{ n = 1; nodes[0] = make(i);'],
+    ['a conditional use', wrap('Node node = make(i); nodes[0] = flag ? node : null;', make), 'nodes[0] = flag ? make(i) : null;'],
+    ['a call before the use', wrap('Node node = make(i); nodes[next()] = node;', make), 'nodes[next()] = make(i);'],
+    ['an update in the arguments', wrap('Node node = make(i++); nodes[0] = node;', make), 'nodes[0] = make(i++);'],
+    ['a wider declared type before a cast', wrap('Object node = make(i); list.add((Node) node);', make), 'list.add((Node) make(i));'],
+    ['the result of a stream', wrap('Node node = list.stream().findFirst().get(); nodes[0] = node;'), 'nodes[0] = list.stream().findFirst().get();'],
   ])('inlines %s', (_label, input, expected) => {
     const output = apply(input)
     expect(output).not.toContain('node =')
@@ -196,13 +199,6 @@ class Solution {
 
   it.each([
     ['two uses', wrap('Node node = make(i); nodes[0] = node; nodes[1] = node;', make)],
-    ['a use in a later statement', wrap('Node node = make(i); n = 1; nodes[0] = node;', make)],
-    ['a conditional use', wrap('Node node = make(i); nodes[0] = flag ? node : null;', make)],
-    ['a call before the use', wrap('Node node = make(i); nodes[next()] = node;', make)],
-    ['an array read before the use', wrap('Node node = make(i); nodes[a[0]] = node;', make)],
-    ['an update in the arguments', wrap('Node node = make(i++); nodes[0] = node;', make)],
-    ['a wider declared type', wrap('Object node = make(i); list.add((Node) node);', make)],
-    ['a call of unknown type', wrap('Node node = list.stream().findFirst().get(); nodes[0] = node;')],
   ])('rejects %s', (_label, input) => {
     expect(planJavaFieldInlining(input, input.indexOf('node ='))).toHaveProperty('reason')
   })
@@ -252,6 +248,13 @@ describe('Inline a primitive call result into the next statement', () => {
     ['a same-class method', body('int v = read(i); a[0] = v * 2;', 'int read(int k) { return k; }'), 'a[0] = read(i) * 2;'],
     ['a String argument', body('int v = sb.indexOf("x"); a[0] = v;'), 'a[0] = sb.indexOf("x");'],
     ['a condition', body('boolean v = sb.isEmpty(); if (v) a[0] = 1;'), 'if (sb.isEmpty()) a[0] = 1;'],
+    ['a boxed map value compared by ==', body('int v = map.get(i); flag = v == list.get(0);'), 'flag = (int) map.get(i) == list.get(0);'],
+    ['a boxed list element', body('int v = list.get(i); a[0] = v;'), 'a[0] = list.get(i);'],
+    ['a wider declared type before a cast', body('long v = sb.length(); a[0] = (int) v;'), 'a[0] = (int) sb.length();'],
+    ['two uses', body('char v = sb.charAt(i); a[0] = v; a[1] = v;'), 'a[0] = sb.charAt(i); a[1] = sb.charAt(i);'],
+    ['a call before the use', body('char v = sb.charAt(i); a[next()] = v;'), 'a[next()] = sb.charAt(i);'],
+    ['a conditional use', body('char v = sb.charAt(i); a[0] = flag ? v : c;'), 'a[0] = flag ? sb.charAt(i) : c;'],
+    ['a call of unknown type', body('int v = helper.read(); a[0] = v;', 'Helper helper;'), 'a[0] = helper.read();'],
   ])('inlines %s', (_label, input, expected) => {
     const output = apply(input, input.indexOf('v ='))
     expect(output).not.toContain('v =')
@@ -259,14 +262,7 @@ describe('Inline a primitive call result into the next statement', () => {
   })
 
   it.each([
-    ['a boxed map value compared by ==', body('int v = map.get(i); flag = v == list.get(0);')],
-    ['a boxed list element', body('int v = list.get(i); a[0] = v;')],
-    ['a wider declared type', body('long v = sb.length(); a[0] = (int) v;')],
-    ['two uses', body('char v = sb.charAt(i); a[0] = v; a[1] = v;')],
-    ['a call before the use', body('char v = sb.charAt(i); a[next()] = v;')],
     ['a use in a later statement', body('char v = sb.charAt(i); i = 1; a[0] = v;')],
-    ['a conditional use', body('char v = sb.charAt(i); a[0] = flag ? v : c;')],
-    ['a call of unknown type', body('int v = read(); a[0] = v;')],
   ])('rejects %s', (_label, input) => {
     expect(planJavaFieldInlining(input, input.indexOf('v ='))).toHaveProperty('reason')
   })

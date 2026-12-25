@@ -1,6 +1,7 @@
 import { history } from '@codemirror/commands'
-import { java } from '@codemirror/lang-java'
-import { EditorSelection, EditorState } from '@codemirror/state'
+import { java } from '../../../src/java-language'
+import { EditorSelection, EditorState, type Extension } from '@codemirror/state'
+import { runScopeHandlers } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
 import {
   extractJavaMethod,
@@ -8,8 +9,12 @@ import {
   introduceJavaVariable,
   isIntroduceVariableShortcut,
   javaAutoImports,
-  planJavaVariableInsertion,
 } from '../../../src/editor'
+import { introduceJavaVariableForTemplate } from '../../../src/editor/editing'
+import { editorChoicesExtension, editorChoicesState } from '../../../src/editor/intentions/choices'
+import { cancelJavaRename, finishJavaRename, javaRenameExtension, javaRenameRanges } from '../../../src/editor/rename-session'
+import { createJavaTypeModel } from '../../../src/java-types'
+import { planJavaVariableIntroduction } from '../../../src/java-refactor'
 import { runEditorCommand, mutableEditorView, javaState, applyUndo } from './helpers'
 
 describe('Introduce Variable', () => {
@@ -17,10 +22,7 @@ describe('Introduce Variable', () => {
     const source = 'class S {\n    void f() {\n        return compute();\n    }\n}'
     const from = source.indexOf('compute()')
     const to = from + 'compute()'.length
-    const plan = planJavaVariableInsertion(source, from, to)
-
-    expect(plan?.name).toBe('compute')
-    expect(plan?.insert).toBe('        var compute = compute();\n')
+    expect(planJavaVariableIntroduction(createJavaTypeModel(source), from, to)).toMatchObject({ name: 'compute', type: 'var' })
 
     const state = runEditorCommand(
       javaState(source).update({ selection: { anchor: from, head: to } }).state,
@@ -54,7 +56,7 @@ describe('Introduce Variable', () => {
   it('introduces one variable for an array expression selected with or without its semicolon', () => {
     const expression = 'nums[nums.length - 1]'
     const source = `class S {\n    void f(int[] nums) {\n        ${expression};\n    }\n}`
-    const expected = `class S {\n    void f(int[] nums) {\n        int value = ${expression};\n    }\n}`
+    const expected = `class S {\n    void f(int[] nums) {\n        int num = ${expression};\n    }\n}`
 
     for (const suffix of ['', ';']) {
       const from = source.indexOf(expression)
@@ -65,27 +67,24 @@ describe('Introduce Variable', () => {
       )
 
       expect(state.doc.toString()).toBe(expected)
-      expect(state.doc.toString().match(/int value =/g)).toHaveLength(1)
-      expect(state.doc.toString()).not.toContain('\n        value;')
+      expect(state.doc.toString().match(/int num =/g)).toHaveLength(1)
+      expect(state.doc.toString()).not.toContain('\n        num;')
     }
   })
 
-  it('keeps declaration and replacement linked for multiple-selection renaming', () => {
+  it('keeps declaration and replacement linked while the name is typed', () => {
     const source = 'class S {\n    void f() {\n        return compute();\n    }\n}'
     const from = source.indexOf('compute()')
     const to = from + 'compute()'.length
     const state = runEditorCommand(
-      javaState(source, true).update({ selection: { anchor: from, head: to } }).state,
+      EditorState.create({ doc: source, selection: { anchor: from, head: to }, extensions: [java(), javaRenameExtension] }),
       introduceJavaVariable,
     )
 
-    expect(state.selection.ranges).toHaveLength(2)
-    expect(state.selection.ranges.map((range) => state.sliceDoc(range.from, range.to)))
-      .toEqual(['compute', 'compute'])
+    expect(javaRenameRanges(state).map((range) => state.sliceDoc(range.from, range.to))).toEqual(['compute', 'compute'])
+    expect(state.selection.ranges).toHaveLength(1)
 
-    const renamed = state.update({
-      changes: state.selection.ranges.map((range) => ({ from: range.from, to: range.to, insert: 'result' })),
-    }).state
+    const renamed = state.update(state.replaceSelection('result')).state
     expect(renamed.doc.toString()).toBe(
       'class S {\n    void f() {\n        var result = compute();\n        return result;\n    }\n}',
     )
@@ -95,7 +94,7 @@ describe('Introduce Variable', () => {
     const source = 'class S {\n    void f() {\n        int value = 0;\n        return left + right;\n    }\n}'
     const from = source.indexOf('left + right')
     const to = from + 'left + right'.length
-    expect(planJavaVariableInsertion(source, from, to)?.name).toBe('value2')
+    expect(planJavaVariableIntroduction(createJavaTypeModel(source), from, to)).toMatchObject({ name: 'value2' })
   })
 
   it('introduces a variable for nested arguments and array initializers', () => {
@@ -132,15 +131,13 @@ describe('Introduce Variable', () => {
 
   it('rejects empty, multiline, and non-expression selections', () => {
     const source = 'class S {\n    void f() {\n        return compute();\n    }\n}'
+    const types = createJavaTypeModel(source)
+    const refusal = { reason: 'Select an expression to introduce a variable.' }
     const expression = source.indexOf('compute()')
-    expect(planJavaVariableInsertion(source, expression, expression)).toBeNull()
-    expect(planJavaVariableInsertion(source, expression, source.indexOf('}', expression))).toBeNull()
+    expect(planJavaVariableIntroduction(types, expression, expression)).toEqual(refusal)
+    expect(planJavaVariableIntroduction(types, expression, source.indexOf('}', expression) + 1)).toEqual(refusal)
     const declarationName = source.indexOf('f()')
-    expect(planJavaVariableInsertion(source, declarationName, declarationName + 1)).toBeNull()
-
-    const bareIdentifier = 'class S {\n    void f() {\n        return foo;\n    }\n}'
-    const bareFrom = bareIdentifier.indexOf('foo')
-    expect(planJavaVariableInsertion(bareIdentifier, bareFrom, bareFrom + 'foo'.length)).toBeNull()
+    expect(planJavaVariableIntroduction(types, declarationName, declarationName + 1)).toEqual(refusal)
   })
 
   it('matches only Ctrl/Command+Option+V', () => {
@@ -161,7 +158,7 @@ describe('Introduce Variable', () => {
 }`
     const cases: Array<[string, string]> = [
       ['s.charAt(0)', 'char c = s.charAt(0);'],
-      ['list.get(0)', 'int i = list.get(0);'],
+      ['list.get(0)', 'Integer i = list.get(0);'],
       ['map.get(1)', 'PriorityQueue<Character> priorityQueue = map.get(1);'],
       ['s.length()', 'int length = s.length();'],
       ['map.size()', 'int size = map.size();'],
@@ -201,7 +198,7 @@ describe('Introduce Variable', () => {
       )
       expect(state.doc.toString()).toBe(`class S {
     void f() {
-        int max = ${expression};
+        int max = ${expression};${' '.repeat(3)}
     }
 }`)
     }
@@ -252,7 +249,7 @@ class S {
     const from = source.indexOf(expression)
     const initial = EditorState.create({
       doc: source,
-      extensions: [java(), history(), javaAutoImports, EditorState.allowMultipleSelections.of(true)],
+      extensions: [java(), history(), javaAutoImports, javaRenameExtension],
     })
     const state = runEditorCommand(
       initial.update({ selection: { anchor: from, head: from + expression.length } }).state,
@@ -262,8 +259,7 @@ class S {
 
     expect(transformed).toContain(`import java.util.${imported};`)
     expect(transformed).toContain(`        ${type} values = ${expression};\n        consume(values);`)
-    expect(state.selection.ranges.map((range) => state.sliceDoc(range.from, range.to)))
-      .toEqual(['values', 'values'])
+    expect(javaRenameRanges(state).map((range) => state.sliceDoc(range.from, range.to))).toEqual(['values', 'values'])
     expect(applyUndo(state).state.doc.toString()).toBe(source)
   })
 
@@ -271,14 +267,14 @@ class S {
     ['Map<Integer, Integer>', 'map.values().stream().collect(Collectors.toSet())', 'Set<Integer>'],
     ['HashMap<String, List<Integer>>', 'map.values().stream().collect(Collectors.toSet())', 'Set<List<Integer>>'],
     ['java.util.Map<String, Integer>', 'map.values().parallelStream().collect(java.util.stream.Collectors.toSet())', 'Set<Integer>'],
-    ['Map<String, ? extends Number>', 'map.values().stream().collect(Collectors.toSet())', 'var'],
-    ['Map<String, ? super Integer>', 'map.values().stream().collect(Collectors.toSet())', 'var'],
-    ['Map', 'map.values().stream().collect(Collectors.toSet())', 'var'],
+    ['Map<String, ? extends Number>', 'map.values().stream().collect(Collectors.toSet())', 'Set<? extends Number>'],
+    ['Map<String, ? super Integer>', 'map.values().stream().collect(Collectors.toSet())', 'Set<? super Integer>'],
+    ['Map', 'map.values().stream().collect(Collectors.toSet())', 'Object'],
     ['CustomMap<String, Integer>', 'map.values().stream().collect(Collectors.toSet())', 'var'],
     ['Map<String, Integer>', 'map.values().stream().collect(customCollector())', 'var'],
     ['Map<String, Integer>', 'map.values().stream().collect(CustomCollectors.toSet())', 'var'],
     ['Map<String, Integer>', 'map.values().stream().collect(Collectors.toSet(1))', 'var'],
-    ['Map<String, Integer>', 'map.values().stream().map(v -> v.toString()).collect(Collectors.toSet())', 'var'],
+    ['Map<String, Integer>', 'map.values().stream().map(v -> v.toString()).collect(Collectors.toSet())', 'Set<String>'],
   ])('infers %s collected with %s as %s', (mapType, expression, expectedType) => {
     const source = `class S {
     void f(${mapType} map) {
@@ -295,10 +291,10 @@ class S {
   })
 
   it.each([
-    ['import other.Collectors;\n', ''],
-    ['', '    static class Collectors { static Object toSet() { return null; } }\n'],
-    ['', '    Object Collectors;\n'],
-  ])('keeps collector type inference conservative for shadowed names', (imports, member) => {
+    ['import other.Collectors;\n', '', 'var'],
+    ['', '    static class Collectors { static Object toSet() { return null; } }\n', 'Object'],
+    ['', '    Object Collectors;\n', 'var'],
+  ])('keeps collector type inference conservative for shadowed names', (imports, member, type) => {
     const expression = 'map.values().stream().collect(Collectors.toSet())'
     const source = `${imports}class S {
 ${member}    void f(Map<Integer, Integer> map) {
@@ -306,8 +302,7 @@ ${member}    void f(Map<Integer, Integer> map) {
     }
 }`
     const from = source.indexOf(expression)
-    const plan = planJavaVariableInsertion(source, from, from + expression.length)
-    expect(plan?.type).toBe('var')
+    expect(planJavaVariableIntroduction(createJavaTypeModel(source), from, from + expression.length)).toMatchObject({ type })
   })
 
   it('keeps an enclosing call together when the caret follows it', () => {
@@ -330,155 +325,250 @@ ${member}    void f(Map<Integer, Integer> map) {
 }`)
   })
 
-  it('does nothing for a caret inside a comment or unsupported bare expression', () => {
-    const commented = 'class S { void f() { // Math.max(0, 1);\n } }'
-    const commentPosition = commented.indexOf('Math.max') + 3
-    const commentHarness = mutableEditorView(
-      javaState(commented).update({ selection: { anchor: commentPosition } }).state,
-    )
-    expect(introduceJavaVariable(commentHarness.view)).toBe(false)
-    expect(commentHarness.state().doc.toString()).toBe(commented)
+  it.each([
+    ['a comment', 'class S { void f() { // Math.m|ax(0, 1);\n } }'],
+    ['a name that is no value yet', 'class S { void f() { value|; } }'],
+    ['an empty statement', 'class S { void f() { ;| } }'],
+  ])('reports that %s holds no expression and changes nothing', (_, marked) => {
+    const position = marked.indexOf('|')
+    const source = marked.replace('|', '')
+    const harness = mutableEditorView(javaState(source).update({ selection: { anchor: position } }).state)
+    const errors: string[] = []
 
-    const stringSource = 'class S { void f() { String text = "Math.max(0, 1);"; } }'
-    const stringPosition = stringSource.indexOf('Math.max') + 3
-    const stringHarness = mutableEditorView(
-      javaState(stringSource).update({ selection: { anchor: stringPosition } }).state,
-    )
-    expect(introduceJavaVariable(stringHarness.view)).toBe(false)
-    expect(stringHarness.state().doc.toString()).toBe(stringSource)
+    expect(introduceJavaVariable(harness.view, (message) => errors.push(message))).toBe(true)
+    expect(errors).toEqual(['Select an expression to introduce a variable.'])
+    expect(harness.state().doc.toString()).toBe(source)
+  })
+})
 
-    const bare = 'class S { void f() { value; } }'
-    const barePosition = bare.indexOf('value') + 'value'.length
-    const bareHarness = mutableEditorView(
-      javaState(bare).update({ selection: { anchor: barePosition } }).state,
-    )
-    expect(introduceJavaVariable(bareHarness.view)).toBe(false)
-    expect(bareHarness.state().doc.toString()).toBe(bare)
+describe('Introduce Variable at a caret', () => {
+  const before = 'class S {\n    void use(int value) { }\n    int f(int n) {\n'
 
-    const empty = 'class S { void f() { ; } }'
-    const emptyHarness = mutableEditorView(
-      javaState(empty).update({ selection: { anchor: empty.indexOf(';') + 1 } }).state,
+  function editorAt(body: string, extensions: Extension = []) {
+    const marked = `${before}${body}    }\n}`
+    const { view, state } = mutableEditorView(EditorState.create({
+      doc: marked.replace('|', ''),
+      selection: { anchor: marked.indexOf('|') },
+      extensions: [java(), history(), javaRenameExtension, editorChoicesExtension, extensions],
+    }))
+    const errors: string[] = []
+    expect(introduceJavaVariable(view, (message) => errors.push(message))).toBe(true)
+    return {
+      state,
+      errors,
+      body: () => state().sliceDoc(before.length, state().doc.length - '    }\n}'.length),
+      labels: () => state().field(editorChoicesState)?.choices.map(({ label }) => label),
+      press: (key: string) => runScopeHandlers(view, {
+        key, shiftKey: false, altKey: false, metaKey: false, ctrlKey: false,
+      } as KeyboardEvent, 'editor'),
+      type: (text: string) => view.dispatch({ ...state().replaceSelection(text), userEvent: 'input.type' }),
+    }
+  }
+
+  it('asks for the expression and its occurrences, then renames all of them as one undo step', () => {
+    const editor = editorAt('        use(n + |1);\n        return n + 1;\n')
+    expect(editor.labels()).toEqual(['1', 'n + 1'])
+    editor.press('ArrowDown')
+    editor.press('Enter')
+    expect(editor.labels()).toEqual(['Replace this occurrence only', 'Replace all 2 occurrences'])
+    editor.press('ArrowDown')
+    editor.press('Enter')
+    expect(editor.labels()).toBeUndefined()
+    editor.type('next')
+    editor.press('Enter')
+
+    expect(editor.body()).toBe('        int next = n + 1;\n        use(next);\n        return next;\n')
+    const undone = applyUndo(editor.state()).state
+    expect(undone.sliceDoc(before.length)).toBe('        use(n + 1);\n        return n + 1;\n    }\n}')
+  })
+
+  it('opens no popup for one expression that occurs once', () => {
+    const editor = editorAt('        return n + 1;|\n')
+    expect(editor.labels()).toBeUndefined()
+    expect(editor.body()).toBe('        int i = n + 1;\n        return i;\n')
+  })
+
+  it('leaves a read-only document alone', () => {
+    const editor = editorAt('        return n + 1;|\n', EditorState.readOnly.of(true))
+    expect(editor.labels()).toBeUndefined()
+    expect(editor.body()).toBe('        return n + 1;\n')
+  })
+})
+
+describe('Introduce Variable for a template key', () => {
+  function expand(marked: string) {
+    const doc = marked.replace(/[«»]/g, '')
+    const from = marked.indexOf('«')
+    const { view, state } = mutableEditorView(EditorState.create({
+      doc,
+      selection: { anchor: doc.indexOf('.var') + 4 },
+      extensions: [java(), history(), javaAutoImports, javaRenameExtension, editorChoicesExtension],
+    }))
+    const errors: string[] = []
+    const handled = introduceJavaVariableForTemplate(
+      view, { from, to: marked.indexOf('»') - 1 }, doc.indexOf('.var') + 4, (message) => errors.push(message),
     )
-    expect(extractJavaMethod(emptyHarness.view)).toBe(true)
-    expect(emptyHarness.state().doc.toString()).toBe(empty)
+    return { view, state, errors, handled, doc }
+  }
+
+  it('removes the key, imports the type, and names the variable as one undo step', () => {
+    const { state, handled, doc } = expand('class S {\n    void f(Map<Integer, Integer> map) {\n        «map.values()».var\n    }\n}')
+    expect(handled).toBe(true)
+    expect(state().doc.toString()).toBe(
+      'import java.util.Collection;\nimport java.util.Map;\n\nclass S {\n    void f(Map<Integer, Integer> map) {\n        Collection<Integer> values = map.values();\n    }\n}',
+    )
+    expect(javaRenameRanges(state())?.map(({ from, to }) => state().sliceDoc(from, to))).toEqual(['values'])
+    expect(applyUndo(state()).state.doc.toString()).toBe(doc)
+  })
+
+  it('asks which occurrences to replace, marked where they are while the key is still there', () => {
+    const { view, state } = expand('class S {\n    void f(int n) {\n        use(«n + 1».var, n + 1);\n    }\n}')
+    const all = state().field(editorChoicesState)!.choices[1]
+    expect(all.highlights!.map(({ from, to }) => state().sliceDoc(from, to))).toEqual(['n + 1', 'n + 1'])
+    all.run(view)
+    expect(state().doc.toString()).toBe('class S {\n    void f(int n) {\n        int i = n + 1;\n        use(i, i);\n    }\n}')
+  })
+
+  it.each([
+    ['«deque.poll()».var', 'int[] cur = deque.poll();|'],
+    ['«deque.poll()».var;', 'int[] cur = deque.poll();|'],
+    ['if (n > 0) «deque.poll()».var;', 'if (n > 0) {\n            int[] cur = deque.poll();|\n        }'],
+    ['use(«deque.poll()».var);', 'int[] cur| = deque.poll();\n        use(cur);'],
+  ])('leaves the cursor behind the declaration that a whole statement became in %s', (before, after) => {
+    const method = (body: string) => `class S {\n    void f(Deque<int[]> deque, int n) {\n        ${body}\n    }\n}`
+    const { view, state, handled } = expand(method(before))
+    expect(handled).toBe(true)
+    view.dispatch(state().replaceSelection('cur'))
+    expect(finishJavaRename(view)).toBe(true)
+    const { main } = state().selection
+    const text = state().doc.toString()
+    expect(main.empty).toBe(true)
+    expect(`${text.slice(0, main.head)}|${text.slice(main.head)}`).toBe(`import java.util.Deque;\n\n${method(after)}`)
+  })
+
+  it('leaves the cursor in the name after Escape', () => {
+    const { view, state } = expand('class S {\n    void f(int[] nums) {\n        «nums.clone()».var\n    }\n}')
+    expect(cancelJavaRename(view)).toBe(true)
+    expect(state().sliceDoc(0, state().selection.main.head)).toMatch(/\n {8}int\[\] \w+$/)
+  })
+
+  it('leaves the key when the expression is refused', () => {
+    const { state, handled, errors, doc } = expand('class S {\n    void f(int n) {\n        while («n > 0».var) n--;\n    }\n}')
+    expect(handled).toBe(false)
+    expect(errors).toEqual(['The loop can change the value of the expression, so it cannot be evaluated once before the loop.'])
+    expect(state().doc.toString()).toBe(doc)
   })
 })
 
 describe('Extract Method command', () => {
-  it('extracts a selected array expression and reports no error', () => {
-    const source = `class S {
-    int f(int[] nums) {
-        return nums[nums.length - 1];
-    }
-}`
-    const expression = 'nums[nums.length - 1]'
-    const from = source.indexOf(expression)
-    const to = from + expression.length
-    const harness = mutableEditorView(
-      javaState(source, true).update({ selection: { anchor: from, head: to } }).state,
-    )
+  function open(marked: string, ...extensions: Extension[]) {
+    const [anchor, head] = marked.includes('«') ? [marked.indexOf('«'), marked.indexOf('»') - 1] : [marked.indexOf('|'), marked.indexOf('|')]
+    const doc = marked.replace(/[«»|]/g, '')
+    const { view, state } = mutableEditorView(EditorState.create({
+      doc,
+      selection: { anchor, head },
+      extensions: [java(), history(), javaAutoImports, javaRenameExtension, editorChoicesExtension, ...extensions],
+    }))
     const errors: string[] = []
+    expect(extractJavaMethod(view, (message) => errors.push(message))).toBe(true)
+    return { view, state, errors, doc }
+  }
+  const names = (state: EditorState) => javaRenameRanges(state)?.map(({ from, to }) => state.sliceDoc(from, to))
 
-    expect(extractJavaMethod(harness.view, (message) => errors.push(message))).toBe(true)
-    expect(errors).toEqual([])
-    expect(harness.state().doc.toString()).toBe(`class S {
+  it('extracts a selected array expression and names the method in both places', () => {
+    const { state, errors, doc } = open(`class S {
     int f(int[] nums) {
-        return extractedMethod(nums);
+        return «nums[nums.length - 1]»;
+    }
+}`)
+    expect(errors).toEqual([])
+    expect(state().doc.toString()).toBe(`class S {
+    int f(int[] nums) {
+        return extracted(nums);
     }
 
-    private int extractedMethod(int[] nums) {
+    private int extracted(int[] nums) {
         return nums[nums.length - 1];
     }
 }`)
-    expect(harness.state().selection.ranges).toHaveLength(2)
+    expect(names(state())).toEqual(['extracted', 'extracted'])
+    const { main, ranges } = state().selection
+    expect(ranges).toHaveLength(1)
+    expect(state().sliceDoc(main.from, main.to + 6)).toBe('extracted(nums)')
+    expect(applyUndo(state()).state.doc.toString()).toBe(doc)
+  })
+
+  it('imports a type that only the method names', () => {
+    const { state, doc } = open('class S {\n    void f(Map<Integer, Integer> map) {\n        for (var entry : map.entrySet()) {\n            «int key = entry.getKey();\n            int value = entry.getValue();»\n        }\n    }\n}')
+    expect(state().doc.toString()).toBe(`import java.util.Map;
+
+class S {
+    void f(Map<Integer, Integer> map) {
+        for (var entry : map.entrySet()) {
+            extracted(entry);
+        }
+    }
+
+    private void extracted(Map.Entry<Integer, Integer> entry) {
+        int key = entry.getKey();
+        int value = entry.getValue();
+    }
+}`)
+    expect(names(state())).toEqual(['extracted', 'extracted'])
+    expect(applyUndo(state()).state.doc.toString()).toBe(doc)
   })
 
   it('reports an invalid no-cursor selection without changing the document', () => {
-    const source = 'class S {\n    void f() { }\n}'
-    const harness = mutableEditorView(
-      javaState(source, true).update({ selection: { anchor: source.indexOf('{', source.indexOf('f')) + 1 } }).state,
-    )
-    const errors: string[] = []
-
-    expect(extractJavaMethod(harness.view, (message) => errors.push(message))).toBe(true)
+    const { state, errors, doc } = open('class S {\n    void f() {| }\n}')
     expect(errors).toEqual(['Select an expression or complete statements to extract a method.'])
-    expect(harness.state().doc.toString()).toBe(source)
+    expect(state().doc.toString()).toBe(doc)
+  })
+
+  it('does nothing in a read-only document', () => {
+    const { state, errors, doc } = open('class S {\n    int f(int n) { return «n + 1»; }\n}', EditorState.readOnly.of(true))
+    expect(errors).toEqual([])
+    expect(state().doc.toString()).toBe(doc)
   })
 
   it('infers a complete expression statement at the caret after `)` or `;`', () => {
-    const expression = 'Math.max(0, 1)'
-    const source = `class S {
-    void f() {
-        ${expression};${' '.repeat(3)}
-    }
-}`
-    const expressionFrom = source.indexOf(expression)
-    const positions = [
-      expressionFrom + expression.length,
-      expressionFrom + expression.length + 1,
-      expressionFrom + expression.length + 4,
-    ]
-
-    for (const position of positions) {
-      const harness = mutableEditorView(
-        javaState(source).update({ selection: { anchor: position } }).state,
-      )
-      const errors: string[] = []
-
-      expect(extractJavaMethod(harness.view, (message) => errors.push(message))).toBe(true)
+    for (const statement of ['Math.max(0, 1)|;   ', 'Math.max(0, 1);|   ', 'Math.max(0, 1);   |']) {
+      const { state, errors } = open(`class S {\n    void f() {\n        ${statement}\n    }\n}`)
       expect(errors).toEqual([])
-      expect(harness.state().doc.toString()).toContain('extractedMethod();')
-      expect(harness.state().doc.toString()).toContain('private int extractedMethod()')
+      expect(state().doc.toString()).toContain('extracted();')
+      expect(state().doc.toString()).toContain('private void extracted() {\n        Math.max(0, 1);\n    }')
     }
   })
 
   it('uses the expression inside a return statement when the caret follows the call', () => {
-    const expression = 'compute(1)'
-    const source = `class S {
-    int compute(int value) { return value + 1; }
-    int f() {
-        return ${expression};
-    }
-}`
-    const position = source.indexOf(expression) + expression.length + 1
-    const harness = mutableEditorView(
-      javaState(source).update({ selection: { anchor: position } }).state,
-    )
-
-    expect(extractJavaMethod(harness.view)).toBe(true)
-    expect(harness.state().doc.toString()).toContain('return extractedMethod();')
-    expect(harness.state().doc.toString()).toContain('private int extractedMethod()')
+    const { state } = open('class S {\n    int compute(int value) { return value + 1; }\n    int f() {\n        return compute(1);|\n    }\n}')
+    expect(state().doc.toString()).toContain('return extracted();')
+    expect(state().doc.toString()).toContain('private int extracted()')
   })
 
   it('falls back to the complete statement when an enclosing call has no known return type', () => {
-    const expression = 'consume(Math.max(0, 1))'
-    const source = `class S {
-    void f() {
-        ${expression};
-    }
-}`
-    const position = source.indexOf(expression) + expression.length
-    const harness = mutableEditorView(
-      javaState(source).update({ selection: { anchor: position } }).state,
-    )
-
-    expect(extractJavaMethod(harness.view)).toBe(true)
-    expect(harness.state().doc.toString()).toContain('extractedMethod();')
-    expect(harness.state().doc.toString()).toContain('private void extractedMethod()')
-    expect(harness.state().doc.toString()).toContain(expression)
+    const { state } = open('class S {\n    void f() {\n        consume(Math.max(0, 1))|;\n    }\n}')
+    expect(state().doc.toString()).toContain('extracted();')
+    expect(state().doc.toString()).toContain('private void extracted() {\n        consume(Math.max(0, 1));\n    }')
   })
 
-  it('does nothing for a caret inside a string or comment', () => {
-    const source = 'class S { void f() { String text = "Math.max(0, 1);"; } }'
-    const position = source.indexOf('Math.max') + 3
-    const harness = mutableEditorView(
-      javaState(source).update({ selection: { anchor: position } }).state,
-    )
-    const errors: string[] = []
+  it('asks which expression around the caret to extract', () => {
+    const { view, state } = open('class S {\n    int f(int[] nums, int i) {\n        return nums[i |+ 1] * 2;\n    }\n}')
+    const { title, choices } = state().field(editorChoicesState)!
+    expect(title).toBe('Expressions')
+    expect(choices.map(({ label }) => label)).toEqual(['i + 1', 'nums[i + 1]', 'nums[i + 1] * 2'])
+    choices[1].run(view)
+    expect(state().doc.toString()).toContain('return extracted(nums, i) * 2;')
+  })
 
-    expect(extractJavaMethod(harness.view, (message) => errors.push(message))).toBe(true)
+  it('does nothing for a caret inside a comment', () => {
+    const { state, errors, doc } = open('class S { void f() { /* Math.m|ax(0, 1); */ } }')
     expect(errors).toEqual(['Select an expression or complete statements to extract a method.'])
-    expect(harness.state().doc.toString()).toBe(source)
+    expect(state().doc.toString()).toBe(doc)
+  })
+
+  it('offers the literal for a caret inside a string', () => {
+    const { state } = open('class S {\n    void f() {\n        String text = "Math.m|ax(0, 1);";\n    }\n}')
+    expect(state().doc.toString()).toContain('String text = getText();')
   })
 })
 
@@ -503,8 +593,8 @@ describe('Inline Field command', () => {
     const updated = harness.state()
     expect(updated.doc.toString()).not.toContain('MOD')
     expect(updated.doc.toString()).not.toContain('private static final')
-    expect(updated.doc.toString()).toContain('return value % (7) + (7);')
-    expect(updated.selection.main.head).toBe(updated.doc.toString().lastIndexOf('(7)'))
+    expect(updated.doc.toString()).toContain('return value % 7 + 7;')
+    expect(updated.selection.main.head).toBe(updated.doc.toString().lastIndexOf('7'))
     const undone = applyUndo(updated)
     expect(undone.handled).toBe(true)
     expect(undone.state.doc.toString()).toBe(source)
@@ -542,7 +632,7 @@ describe('Inline Field command', () => {
     }).state)
     const errors: string[] = []
     expect(inlineJavaField(multiple.view, (message) => errors.push(message))).toBe(true)
-    expect(errors).toEqual(['Select one field or local variable to inline.'])
+    expect(errors).toEqual(['Select one variable or method to inline.'])
     expect(multiple.state().doc.toString()).toBe(source)
 
     const readOnly = mutableEditorView(EditorState.create({
@@ -556,8 +646,68 @@ describe('Inline Field command', () => {
   })
 })
 
+describe('the cursor after inlining', () => {
+  it.each([
+    ['at the use it was on', 'int a = 7; use(a); use(|a);', 'use(7); use(|7);'],
+    ['at the first use when it was on the declaration', 'int |a = 7; use(a); use(a);', 'use(|7); use(7);'],
+  ])('is %s', (_, before, after) => {
+    const marked = `class S {\n    void f() {\n        ${before}\n    }\n}`
+    const harness = mutableEditorView(javaState(marked.replace('|', '')).update({ selection: { anchor: marked.indexOf('|') } }).state)
+    expect(inlineJavaField(harness.view)).toBe(true)
+    const text = harness.state().doc.toString()
+    const { head } = harness.state().selection.main
+    expect(`${text.slice(0, head)}|${text.slice(head)}`).toContain(after)
+  })
+})
+
+describe('Inline method command', () => {
+  const marked = (members: string): string => `class S {\n${members}\n}`
+  const open = (text: string) => mutableEditorView(EditorState.create({
+    doc: text.replace('|', ''), selection: { anchor: text.indexOf('|') }, extensions: [java(), history()],
+  }))
+  const show = ({ doc, selection: { main: { head } } }: EditorState): string => `${doc.sliceString(0, head)}|${doc.sliceString(head)}`
+
+  it.each([
+    ['the declaration', '    int f() {\n        return up(1) + up(2);\n    }\n\n    int |up(int k) {\n        return k + 1;\n    }',
+      '    int f() {\n        return |1 + 1 + (2 + 1);\n    }'],
+    ['a call', '    void f() {\n        log(1);\n        lo|g(2);\n    }\n\n    void log(int k) {\n        int n = k * k;\n        print(n, n);\n    }',
+      '    void f() {\n        int n = 1 * 1;\n        print(n, n);\n        |int n2 = 2 * 2;\n        print(n2, n2);\n    }'],
+  ])('replaces every call from %s in one undo step', (_label, before, after) => {
+    const { view, state } = open(marked(before))
+    const original = state()
+    const errors: string[] = []
+    expect(inlineJavaField(view, (message) => errors.push(message))).toBe(true)
+    expect(errors).toEqual([])
+    expect(show(state())).toBe(marked(after))
+    const undone = applyUndo(state())
+    expect(show(undone.state)).toBe(show(original))
+    expect(applyUndo(undone.state).handled).toBe(false)
+  })
+
+  it('keeps what is typed next out of the undo step', () => {
+    const { view, state } = open(marked('    int f() {\n        int |k = 1;\n        return k;\n    }'))
+    expect(inlineJavaField(view)).toBe(true)
+    const inlined = show(state())
+    view.dispatch(state().update(state().replaceSelection('2'), { userEvent: 'input.type' }))
+    expect(show(state())).not.toBe(inlined)
+    expect(show(applyUndo(state()).state)).toBe(inlined)
+  })
+
+  it('reports why a call cannot be replaced and changes nothing', () => {
+    const text = marked('    int f() {\n        return up(1);\n    }\n\n    int |up(int k) {\n        return k > 3 ? k : up(k + 1);\n    }')
+    const { view, state } = open(text)
+    const errors: string[] = []
+    expect(inlineJavaField(view, (message) => errors.push(message))).toBe(true)
+    expect(errors).toEqual(['up calls itself on line 7.'])
+    expect(show(state())).toBe(text)
+  })
+})
+
 describe('Inline local variable command', () => {
-  it.each(['1_000_000_007', '(int) 1e9 + 7'])('inlines local MOD = %s and all usages with one undo', (initializer) => {
+  it.each([
+    ['1_000_000_007', '1_000_000_007'],
+    ['(int) 1e9 + 7', '((int) 1e9 + 7)'],
+  ])('inlines local MOD = %s and all usages with one undo', (initializer, expected) => {
     const source = `class S {
     long maxSum(int[] nums) {
         final int MOD = ${initializer};
@@ -582,8 +732,8 @@ describe('Inline local variable command', () => {
       const updated = harness.state()
       expect(updated.doc.toString()).not.toContain('MOD')
       expect(updated.doc.toString()).not.toContain('final int')
-      expect(updated.doc.toString()).toContain(`res = (res + value) % (${initializer});`)
-      expect(updated.doc.toString()).toContain(`return res % (${initializer});`)
+      expect(updated.doc.toString()).toContain(`res = (res + value) % ${expected};`)
+      expect(updated.doc.toString()).toContain(`return res % ${expected};`)
       const undone = applyUndo(updated)
       expect(undone.handled).toBe(true)
       expect(undone.state.doc.toString()).toBe(source)
@@ -616,8 +766,8 @@ describe('Inline local variable with a stable field dependency', () => {
       const updated = harness.state()
       expect(updated.doc.toString()).not.toMatch(/\ba\b/)
       expect(updated.doc.toString()).toContain('final int MOD=(int)1e9+7;')
-      expect(updated.doc.toString()).toContain('int b=(MOD + 1)+MOD-1;')
-      expect(updated.doc.toString()).toContain('return (MOD + 1);')
+      expect(updated.doc.toString()).toContain('int b=MOD + 1+MOD-1;')
+      expect(updated.doc.toString()).toContain('return MOD + 1;')
       expect(updated.doc.toString()).not.toContain('((int) (MOD + 1))')
       const undone = applyUndo(updated)
       expect(undone.handled).toBe(true)
@@ -651,8 +801,8 @@ ${malformed}
     expect(errors).toEqual([])
     const updated = harness.state()
     expect(updated.doc.toString()).not.toMatch(/\ba\b/)
-    expect(updated.doc.toString()).toContain('int b = (7) + 1;')
-    expect(updated.doc.toString()).toContain('return (7);')
+    expect(updated.doc.toString()).toContain('int b = 7 + 1;')
+    expect(updated.doc.toString()).toContain('return 7;')
     expect(updated.doc.toString().slice(updated.doc.toString().indexOf(malformed))).toBe(`${malformed}\n}`)
     const undone = applyUndo(updated)
     expect(undone.handled).toBe(true)
@@ -673,7 +823,7 @@ ${malformed}
     expect(inlineJavaField(harness.view, (message) => errors.push(message))).toBe(true)
     expect(errors).toEqual([])
     expect(harness.state().doc.toString()).not.toMatch(/\ba\b/)
-    expect(harness.state().doc.toString()).toContain('int b = (7) + 1; return (7) + ;')
+    expect(harness.state().doc.toString()).toContain('int b = 7 + 1; return 7 + ;')
     expect(applyUndo(harness.state()).state.doc.toString()).toBe(source)
   })
 
@@ -731,10 +881,10 @@ ${malformed}
       expect(updated.doc.toString()).not.toMatch(new RegExp(`\\b${name}\\b`))
       expect(updated.doc.toString()).toContain('long MOD=1;')
       if (name === 'a') {
-        expect(updated.doc.toString()).toContain('long b=(MOD<<40)<<40;')
+        expect(updated.doc.toString()).toContain('long b=MOD<<40<<40;')
       } else {
         expect(updated.doc.toString()).toContain('long a=MOD<<40;')
-        expect(updated.doc.toString()).toContain('return (a<<40);')
+        expect(updated.doc.toString()).toContain('return a<<40;')
       }
       expect(updated.doc.toString()).not.toContain('((long)')
       expect(updated.doc.toString().slice(updated.doc.toString().indexOf(malformed))).toBe(`${malformed}\n}`)

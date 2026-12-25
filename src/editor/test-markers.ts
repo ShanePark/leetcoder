@@ -1,9 +1,10 @@
-import { javaLanguage } from '@codemirror/lang-java'
-import { syntaxTree } from '@codemirror/language'
+import { readJavaTree } from '../java-language'
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import type { EditorState } from '@codemirror/state'
 
 type JavaSyntaxNode = ReturnType<typeof syntaxTree>['topNode']
 
+const PARSE_BUDGET_MS = 200
 const JAVA_IDENTIFIER_START = /^(?:[$_]|\p{ID_Start})$/u
 const JAVA_IDENTIFIER_PART = /^(?:[$\p{ID_Continue}])$/u
 
@@ -58,23 +59,24 @@ function testMethodNameAndAnnotation(
  * MethodDeclaration nodes include their modifiers, declaration, parameters,
  * and body, so a single range check covers all of the places where a user
  * reasonably expects a test-only run shortcut to work. The Java syntax tree
- * also keeps comments and string contents out of the declaration nodes.
+ * also keeps comments and string contents out of the declaration nodes. The
+ * indentation before a method and the place right after its `}` count as well.
  */
 export function findJavaTestMethodAt(
   state: EditorState,
   position = state.selection.main.head,
 ): string | null {
-  const source = state.doc.toString()
-  const boundedPosition = Math.max(0, Math.min(position, source.length))
-  let node: JavaSyntaxNode | null = syntaxTree(state)
-    .resolveInner(boundedPosition, 1)
-  while (node && node.name !== 'MethodDeclaration') {
-    node = node.parent
-  }
-  if (!node || boundedPosition < node.from || boundedPosition >= node.to) {
-    return null
-  }
-  return testMethodNameAndAnnotation(source, node)?.methodName ?? null
+  const bounded = Math.max(0, Math.min(position, state.doc.length))
+  const line = state.doc.lineAt(bounded)
+  const code = Math.max(bounded, line.from + /^\s*/.exec(line.text)![0].length)
+  const tree = ensureSyntaxTree(state, line.to, PARSE_BUDGET_MS) ?? syntaxTree(state)
+  const method = methodAround(tree.resolveInner(code, 1)) ?? methodAround(tree.resolveInner(bounded, -1))
+  return method && testMethodNameAndAnnotation(state.doc.toString(), method)?.methodName || null
+}
+
+function methodAround(node: JavaSyntaxNode | null): JavaSyntaxNode | null {
+  while (node && node.name !== 'MethodDeclaration') node = node.parent
+  return node
 }
 
 /**
@@ -203,7 +205,7 @@ function isBareBlock(source: string, block: JavaSyntaxNode): boolean {
  * the editor's tree, which may still be unfinished for a long document.
  */
 export function findBareJavaTest(source: string): BareJavaTestLookup {
-  const root = javaLanguage.parser.parse(source).topNode
+  const root = readJavaTree(source).topNode
   const block = findJavaTestBlock(source, root)
   if (!block) {
     return { status: methodsNamedTest(source, root).length > 0 ? 'filled' : 'missing' }

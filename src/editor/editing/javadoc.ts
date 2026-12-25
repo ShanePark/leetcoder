@@ -1,6 +1,8 @@
+import { isolateHistory } from '@codemirror/commands'
 import type { EditorView } from '@codemirror/view'
 import type { ClipboardBridge } from '../../clipboard'
 import { aiInsertionEffect } from '../ai-pending'
+import { javaStatementStart, javaTokenAround, scanJava } from '../java-structure'
 import {
   isInsideCommentOrString,
   lineAt,
@@ -29,7 +31,17 @@ export interface JavaDocInsertion {
   cursor: number
 }
 
-const JAVA_CLASS_DECLARATION = /^[ \t]*(?:(?:public|protected|private|abstract|final|static|strictfp|sealed|non-sealed)[ \t]+)*class[ \t]+[A-Za-z_$][\w$]*/
+const JAVA_TYPE_DECLARATION = /^[ \t]*(?:(?:@(?!interface\b)[\w$.]+(?:[ \t]*\([^()]*\))?|public|protected|private|abstract|final|static|strictfp|sealed|non-sealed)[ \t]+)*(?:class|interface|@interface|enum|record)[ \t]+[A-Za-z_$][\w$]*/
+
+/** The line of the first annotation written above a type declaration, or the declaration's own line. */
+function firstDeclarationLine(source: string, declaration: SourceLine): SourceLine {
+  const { code } = scanJava(source)
+  const { from } = javaStatementStart(code, declaration.from)
+  const annotations = code.slice(from, declaration.from)
+  const line = lineAt(source, from + annotations.search(/\S|$/))
+  return /^\s*@[\w$.]+\s*(?:\([^;{}]*\)\s*|@[\w$.]+\s*)*$/.test(annotations) && /^[ \t]*@/.test(line.text)
+    ? line : declaration
+}
 
 function javaDocBodyCursor(line: SourceLine): number | null {
   const match = /^([ \t]*)\* (.*)$/.exec(line.text)
@@ -39,8 +51,8 @@ function javaDocBodyCursor(line: SourceLine): number | null {
   return line.from + match[1].length + 2
 }
 
-function existingJavaDocCursor(source: string, classLine: SourceLine): number | null {
-  let line = previousLine(source, classLine.from)
+function existingJavaDocCursor(source: string, declaration: SourceLine): number | null {
+  let line = previousLine(source, declaration.from)
   if (!line || (!/^[ \t]*\*\/[ \t]*$/.test(line.text)
     && !/^[ \t]*\/\*\*.*\*\/[ \t]*$/.test(line.text))) {
     return null
@@ -94,7 +106,7 @@ export function javaDocResultLines(text: string): string[] | null {
 }
 
 /**
- * Plan the JavaDoc edit for a cursor on a Java class declaration line. Body
+ * Plan the JavaDoc edit for a cursor on the line that declares a type. Body
  * lines fill a new JavaDoc and leave the cursor where it was; without them
  * the cursor goes to the empty body line.
  */
@@ -103,22 +115,23 @@ export function planJavaDocInsertion(
   position: number,
   body: readonly string[] = [],
 ): JavaDocInsertion | null {
-  const classLine = lineAt(source, position)
-  if (isInsideCommentOrString(source, classLine.from) || !JAVA_CLASS_DECLARATION.test(classLine.text)) {
+  const typeLine = lineAt(source, position)
+  if (isInsideCommentOrString(source, typeLine.from) || !JAVA_TYPE_DECLARATION.test(typeLine.text)) {
     return null
   }
 
-  const existingCursor = existingJavaDocCursor(source, classLine)
+  const declaration = firstDeclarationLine(source, typeLine)
+  const existingCursor = existingJavaDocCursor(source, declaration) ?? existingJavaDocCursor(source, typeLine)
   if (existingCursor !== null) {
     return { from: existingCursor, insert: '', cursor: existingCursor }
   }
 
-  const indent = /^[ \t]*/.exec(classLine.text)?.[0] ?? ''
-  const lineBreak = lineBreakFor(source, classLine)
+  const indent = /^[ \t]*/.exec(declaration.text)?.[0] ?? ''
+  const lineBreak = lineBreakFor(source, declaration)
   if (body.length) {
     const insert = [`${indent}/**`, ...body.map((line) => `${indent} * ${line}`), `${indent} */`, '']
       .join(lineBreak)
-    return { from: classLine.from, insert, cursor: position + insert.length }
+    return { from: declaration.from, insert, cursor: position + insert.length }
   }
   const lines = [
     `${indent}/**`,
@@ -126,12 +139,12 @@ export function planJavaDocInsertion(
     `${indent} */`,
   ]
   const insert = `${lines.join(lineBreak)}${lineBreak}`
-  const cursor = classLine.from + lines[0].length + lineBreak.length + lines[1].length
-  return { from: classLine.from, insert, cursor }
+  const cursor = declaration.from + lines[0].length + lineBreak.length + lines[1].length
+  return { from: declaration.from, insert, cursor }
 }
 
 /**
- * Insert or enter the JavaDoc of the class declared on the cursor line. A
+ * Insert or enter the JavaDoc of the type declared on the cursor line. A
  * copied submission result on the clipboard becomes the body of a new one,
  * briefly highlighted because it arrives without being typed.
  */
@@ -148,7 +161,13 @@ export function insertClassJavaDoc(view: EditorView, clipboard: Pick<ClipboardBr
   }
   const apply = (planned: JavaDocInsertion, highlight = false): void => {
     view.dispatch({
-      ...(planned.insert ? { changes: { from: planned.from, insert: planned.insert } } : {}),
+      ...(planned.insert
+        ? {
+            changes: { from: planned.from, insert: planned.insert },
+            userEvent: 'input',
+            annotations: isolateHistory.of('full'),
+          }
+        : {}),
       selection: { anchor: planned.cursor },
       ...(highlight ? { effects: aiInsertionEffect(planned.from, planned.from + planned.insert.length) } : {}),
     })
@@ -173,30 +192,37 @@ export function insertClassJavaDoc(view: EditorView, clipboard: Pick<ClipboardBr
   return true
 }
 
-function isJavaDocBodyAt(source: string, position: number): { prefix: string } | null {
+/** What a new line of the JavaDoc around a position starts with, or null outside its text. */
+function javaDocLinePrefix(source: string, position: number): string | null {
+  const comment = javaTokenAround(scanJava(source), position)
+  if (comment?.kind !== 'blockComment' || position < comment.from + 3
+    || !/^\/\*\*(?!\/)/.test(source.slice(comment.from, comment.to))) {
+    return null
+  }
   const line = lineAt(source, position)
-  const body = /^([ \t]*)\* /.exec(line.text)
-  if (!body || position < line.from + body[0].length) {
-    return null
+  if (line.from <= comment.from) {
+    return `${line.text.slice(0, comment.from - line.from).replace(/[^\t]/g, ' ')} * `
   }
-  const beforeLine = source.slice(0, line.from)
-  if (beforeLine.lastIndexOf('/**') <= beforeLine.lastIndexOf('*/')) {
-    return null
-  }
-  return { prefix: `${body[1]}* ` }
+  const star = /^[ \t]*\*(?!\/)/.exec(line.text)?.[0]
+  return star !== undefined && position >= line.from + star.length ? `${star} ` : null
 }
 
-/** Format a multiline clipboard payload when it is pasted into JavaDoc text. */
+/** Format a clipboard payload when it is pasted into JavaDoc text. */
 export function formatJavaDocClipboard(text: string, source: string, position: number): string {
-  const normalized = text.replace(/\r\n?/g, '\n')
-  if (!normalized.includes('\n')) {
+  const prefix = javaDocLinePrefix(source, position)
+  if (prefix === null) {
     return text
   }
-  const body = isJavaDocBodyAt(source, position)
-  if (!body) {
-    return text
+  let lines = text.split(/\r\n?|\n/)
+  if (lines.length > 1) {
+    while (lines.length > 1 && !lines[lines.length - 1]) lines.pop()
+    // Lines copied from another JavaDoc bring its stars along.
+    if (lines.every((line, index) => (index === 0 && !/^\s*\*/.test(line)) || /^\s*(?:\/\*\*|\*|$)/.test(line))) {
+      lines = lines
+        .filter((line) => !/^\s*(?:\/\*\*|\*+\/)\s*$/.test(line))
+        .map((line) => line.replace(/^\s*(?:\/\*\*|\*(?!\/)) ?/, ''))
+    }
   }
-  const withoutTrailingNewlines = normalized.replace(/\n+$/, '')
-  const lines = withoutTrailingNewlines.split('\n')
-  return [lines[0], ...lines.slice(1).map((line) => `${body.prefix}${line}`)].join('\n')
+  const spaced = /(?:^|\n)[ \t]*(?:\/\*)?\*$/.test(source.slice(0, position)) ? ' ' : ''
+  return spaced + lines.join(`\n${prefix}`).replaceAll('*/', '*&#47;')
 }

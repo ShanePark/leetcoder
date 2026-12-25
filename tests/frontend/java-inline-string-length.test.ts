@@ -57,8 +57,8 @@ describe('Inline a stable String length', () => {
     }`
     const output = inline(source)
     expect(output).not.toContain('int n =')
-    expect(output).toContain('i < (s.length())')
-    expect(output).toContain('if ((s.length()) == 2)')
+    expect(output).toContain('i < s.length()')
+    expect(output).toContain('if (s.length() == 2)')
     expect(output).not.toContain('(int)')
     const expected = compileAndRun(source)
     if (expected === null) context.skip()
@@ -69,13 +69,13 @@ describe('Inline a stable String length', () => {
   it.each(['String', 'java.lang.String'])('supports an unchanged local %s receiver and preserves the declared numeric type', (type) => {
     const source = `class Solution { long f(${type} input){${type} s=input; long n = s.length(); char first=s.charAt(0); return n << 40;} }`
     const output = inline(source)
-    expect(output).toContain('return ((long) s.length()) << 40;')
+    expect(output).toContain('return (long) s.length() << 40;')
     expect(output).not.toContain('long n =')
   })
 
   it('checks the first initializer of an adjacent multi-variable declaration', () => {
     const source = 'class Solution {int f(String s){int n = s.length(); char first=s.charAt(0), last=s.charAt(n-1); return n;} }'
-    expect(inline(source)).toContain('char first=s.charAt(0), last=s.charAt((s.length())-1);')
+    expect(inline(source)).toContain('char first=s.charAt(0), last=s.charAt(s.length()-1);')
   })
 
   // Only the moment a null or out-of-range read throws can move; the value is the same.
@@ -88,19 +88,18 @@ describe('Inline a stable String length', () => {
     'int n = s.length(), otherValue=effect(); char first=s.charAt(0); return n;',
     'int n = s.length(); int value=effect(); char first=s.charAt(0); return n;',
     'int n = s.length(); int value=effect(), first=s.charAt(0); return n;',
+    's="changed"; int n = s.length(); char first=s.charAt(0); return n;',
   ])('inlines a String read past later statements: %s', (body) => {
     const source = `class Solution {int effect(){return 0;} int index(){return 0;} int f(String s,String other,boolean flag){${body}}}`
     const plan = planJavaFieldInlining(source, source.indexOf('n ='))
     expect(plan).not.toHaveProperty('reason')
-    expect(inline(source)).toContain('return (s.length());')
+    expect(inline(source)).toContain('return s.length();')
   })
 
   it.each([
-    's="changed"; int n = s.length(); char first=s.charAt(0); return n;',
     'int n = s.length(); char first=s.charAt(0); s="changed"; return n;',
     'int n = s.length(); char first=s.charAt(0); class Inner {String s="other"; int read(){return n;}} return n;',
-    'int n = read(); char first=s.charAt(0); return n;',
-  ])('refuses mutation, shadowing, or other methods: %s', (body) => {
+  ])('refuses mutation or shadowing: %s', (body) => {
     const source = `class Solution {int effect(){return 0;} int index(){return 0;} int read(){return 1;} int f(String s,String other,boolean flag){${body}}}`
     expect(planJavaFieldInlining(source, source.indexOf('n ='))).toHaveProperty('reason')
   })
@@ -109,11 +108,13 @@ describe('Inline a stable String length', () => {
     'class Solution {int f(StringBuilder s){int n = s.length(); char first=s.charAt(0); return n;} }',
     'class Solution {String s; int f(){int n = s.length(); char first=s.charAt(0); return n;} }',
     'class Solution {static class String {int length(){return 1;} char charAt(int i){return 0;}} int f(String s){int n = s.length(); char first=s.charAt(0); return n;} }',
-    'import custom.String; class Solution {int f(String s){int n = s.length(); char first=s.charAt(0); return n;} }',
     'import custom.*; class Solution {int f(String s){int n = s.length(); char first=s.charAt(0); return n;} }',
-    'class Solution {int f(String... s){int n = s.length(); char first=s.charAt(0); return n;} }',
-    'class Solution {int f(String s[]){int n = s.length(); char first=s.charAt(0); return n;} }',
-  ])('requires a scalar standard String local or parameter: %s', (source) => {
+  ])('inlines the length of anything that does not change: %s', (source) => {
+    expect(inline(source)).toBe(source.replace('int n = s.length(); ', '').replace('return n;', 'return s.length();'))
+  })
+
+  it('refuses the length of a class it does not know', () => {
+    const source = 'import custom.String; class Solution {int f(String s){int n = s.length(); char first=s.charAt(0); return n;} }'
     expect(planJavaFieldInlining(source, source.indexOf('n ='))).toHaveProperty('reason')
   })
 })

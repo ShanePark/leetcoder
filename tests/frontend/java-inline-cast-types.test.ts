@@ -93,9 +93,9 @@ describe('Inline exact Math return types', () => {
     expect(inline(`import java.lang.Math; ${fixture('int', 'Math.min(i, 9)')}`).replacement).toBe('Math.min(i, 9)')
   })
 
-  it('refuses a qualified initializer dependency shadowed by an unrelated same-named field', () => {
+  it('tells a field of another class from an own one of the same name', () => {
     const source = 'class Solution {static final long BASE=7L; void f(){StringBuilder sink=new StringBuilder(); int value=Math.min(Other.BASE, 9); sink.append(value);}} class Other {static final int BASE=3;}'
-    expect(planJavaFieldInlining(source, source.indexOf('value='))).toHaveProperty('reason')
+    expect(inline(source).replacement).toBe('Math.min(Other.BASE, 9)')
   })
 })
 
@@ -143,45 +143,55 @@ describe('Inline exact source-method and expression types', () => {
   })
 
   it.each([
-    ['int', 'i > 0 ? b : 1'],
-    ['int', 'i > 0 ? c : 65'],
-    ['long', 'i > 0 ? i : l'],
-  ])('retains conservative target conversions for mixed conditional branches: %s %s', (type, expression) => {
-    expect(inline(fixture(type, expression)).replacement).toBe(`(${type}) (${expression})`)
+    ['int', 'i > 0 ? b : 1', 'i > 0 ? b : 1'],
+    ['int', 'i > 0 ? c : 65', '(int) (i > 0 ? c : 65)'],
+    ['long', 'i > 0 ? i : l', 'i > 0 ? i : l'],
+  ])('converts mixed conditional branches only where the target would differ: %s %s', (type, expression, replacement) => {
+    expect(inline(fixture(type, expression)).replacement).toBe(replacement)
   })
 
   it.each([
-    ['byte', '1', '(byte) 1'],
-    ['short', '2', '(short) 2'],
     ['char', '65', '(char) 65'],
     ['long', '1 + 2', '(long) (1 + 2)'],
     ['float', '1 + 2', '(float) (1 + 2)'],
     ['double', '1.0f + 2', '(double) (1.0f + 2)'],
-    ['long', '(int) 1.9', '(long) ((int) 1.9)'],
+    ['long', '(int) 1.9', '(long) (int) 1.9'],
   ])('keeps a necessary %s conversion for %s', (type, expression, replacement) => {
     expect(inline(fixture(type, expression)).replacement).toBe(replacement)
+  })
+
+  it.each(['byte', 'short'])('adds no %s cast where the call takes an int anyway', (type) => {
+    expect(inline(fixture(type, '1')).replacement).toBe('1')
   })
 })
 
 describe('Inline conservative return-type evidence', () => {
   it.each([
-    ['Math.min(i, 9)', 'static class Math {static short min(int a,int b){return (short)a;}}'],
-    ['Math.min(i, 9)', 'static class Custom {short min(int a,int b){return (short)a;}}', 'Custom Math=new Custom();'],
-    ['read(i)', 'int read(int n){return n;} long read(long n){return n;}'],
+    ['Math.min(i, 9)', 'static class Math {static char min(int a,int b){return (char)a;}}'],
+    ['Math.min(i, 9)', 'static class Custom {char min(int a,int b){return (char)a;}}', 'Custom Math=new Custom();'],
     ['read()', 'Integer read(){return 7;}'],
     ['external.read()', '', 'External external=new External();'],
-    ['this.read()', 'int read(){return 7;}', '', 'extends Base'],
-  ])('keeps the int conversion when %s lacks exact primitive type evidence', (expression, declarations, local = '', superclass = '') => {
-    const source = `class Solution ${superclass} { ${declarations} void f(int i){StringBuilder sink=new StringBuilder(); ${local} int value=${expression}; sink.append(value);} }`
+  ])('keeps the int conversion when %s has or may have another type', (expression, declarations, local = '') => {
+    const source = `class Solution { ${declarations} void f(int i){StringBuilder sink=new StringBuilder(); ${local} int value=${expression}; sink.append(value);} }`
     expect(inline(source).replacement).toBe(`(int) ${expression}`)
   })
 
   it.each([
+    ['read(i)', 'int read(int n){return n;} long read(long n){return n;}'],
+    ['this.read()', 'int read(){return 7;}', 'extends Base'],
+    ['Math.min(i, 9)', 'static class Math {static short min(int a,int b){return (short)a;}}'],
+  ])('adds no cast when the call selects the same overload: %s', (expression, declarations, superclass = '') => {
+    const source = `class Solution ${superclass} { ${declarations} void f(int i){StringBuilder sink=new StringBuilder(); int value=${expression}; sink.append(value);} }`
+    expect(inline(source).replacement).toBe(expression)
+  })
+
+  it.each(['import custom.*;', 'import static custom.Owner.*;'])('finds the standard Math beside a wildcard import: %s', (imports) => {
+    expect(inline(`${imports} ${fixture('int', 'Math.min(i, 9)')}`).replacement).toBe('Math.min(i, 9)')
+  })
+
+  it.each([
     'import custom.Math;',
-    'import custom.*;',
-    'import unrelated.*;',
     'import static custom.Owner.Math;',
-    'import static custom.Owner.*;',
   ])('keeps casts for ambiguous Math imports: %s', (imports) => {
     expect(inline(`${imports} ${fixture('int', 'Math.min(i, 9)')}`).replacement).toBe('(int) Math.min(i, 9)')
   })
@@ -225,7 +235,7 @@ describe('Inline conservative return-type evidence', () => {
   it.each([
     ['n', '(int) n'],
     ['true ? n : n', '(int) (true ? n : n)'],
-    ['true ? n : 1', '(int) (true ? n : 1)'],
+    ['true ? n : 1', 'true ? n : 1'],
   ])('preserves direct or conditional boxed-value conversion: %s', (expression, replacement) => {
     const source = `class Solution {void f(Integer n){StringBuilder sink=new StringBuilder(); int value=${expression}; sink.append(value);}}`
     expect(inline(source).replacement).toBe(replacement)
@@ -236,9 +246,9 @@ describe('Inline conservative return-type evidence', () => {
     expect(inline(source).replacement).toBe('(int) java.lang.Math.min(7,9)')
   })
 
-  it('continues refusing boxed inline targets', () => {
+  it('keeps a boxed type where a call could tell the difference', () => {
     const source = 'class Solution { void f(){StringBuilder sink=new StringBuilder(); Integer value=7; sink.append(value);} }'
-    expect(planJavaFieldInlining(source, source.indexOf('value='))).toHaveProperty('reason')
+    expect(inline(source).replacement).toBe('(Integer) 7')
   })
 
   it.each([
@@ -246,15 +256,15 @@ describe('Inline conservative return-type evidence', () => {
     ['', 'int numbers[]={7};'],
   ])('keeps conversion casts with post-name array dimensions: %s %s', (parameter, local) => {
     const source = `class Solution {
-      int choose(int n){return n;} short choose(int[] n){return (short)n[0];}
+      int choose(int n){return n;} char choose(int[] n){return (char)n[0];}
       void f(${parameter}){StringBuilder sink=new StringBuilder(); ${local} int value=choose(numbers); sink.append(value);}
     }`
     expect(inline(source).replacement).toBe('(int) choose(numbers)')
   })
 
-  it('does not prove a shared primitive return type from post-parameter array dimensions', () => {
+  it('reads array dimensions after the parameters as part of the return type', () => {
     const source = fixture('int', 'read(l)', 'int read(int n)[]{return new int[]{n};} int read(long n){return (int)n;}')
-    expect(inline(source).replacement).toBe('(int) read(l)')
+    expect(inline(source).replacement).toBe('read(l)')
   })
 
   it('retains the long conversion for an inherited Object method beside a source overload', () => {

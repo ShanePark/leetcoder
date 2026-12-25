@@ -60,6 +60,7 @@ export class LiveDiagnosticsController {
     if (!snapshot) {
       this.scheduler.cancel()
       this.state.liveDiagnosticsError = null
+      this.showIssues([])
       return
     }
     const hadError = Boolean(this.state.liveDiagnosticsError)
@@ -94,20 +95,26 @@ export class LiveDiagnosticsController {
     }
     const hadError = Boolean(this.state.liveDiagnosticsError)
     this.state.liveDiagnosticsError = null
-    const testResultSource = this.options.testRun().resultSource
-    const testIssues = testResultSource && this.state.testResult
-      && this.options.testRun().isResultSourceCurrent(testResultSource)
-      ? collectEditorIssues(this.state.testResult, snapshot.relativePath)
-      : []
-    this.options.setEditorIssues(
-      [...testIssues, ...collectDiagnosticEditorIssues(diagnostics, snapshot.relativePath)],
-      { reveal: false },
-    )
+    this.showIssues(diagnostics)
     // The result panel shows only the error status from here; rebuilding it
     // on every clean check would reset its scroll, focus, and open details.
     if (hadError) {
       this.options.renderResult()
     }
+  }
+
+  /** Mark what the compiler found and what the tests found, if they ran on the current source. */
+  private showIssues(diagnostics: readonly ProblemDiagnostic[]): void {
+    const { selectedPath, testResult } = this.state
+    const testResultSource = this.options.testRun().resultSource
+    const testIssues = testResultSource && testResult
+      && this.options.testRun().isResultSourceCurrent(testResultSource)
+      ? collectEditorIssues(testResult, selectedPath)
+      : []
+    this.options.setEditorIssues(
+      [...testIssues, ...collectDiagnosticEditorIssues(diagnostics, selectedPath)],
+      { reveal: false },
+    )
   }
 
   private handleLiveDiagnosticsError(snapshot: LiveDiagnosticsSnapshot, error: unknown): void {
@@ -117,6 +124,8 @@ export class LiveDiagnosticsController {
     // Keep this in the quiet status row rather than a toast: a compiler
     // service failure should be visible without interrupting typing.
     this.state.liveDiagnosticsError = errorMessage(error)
+    // The marks that were kept while typing describe an older source.
+    this.showIssues([])
     this.options.renderResult()
   }
 }

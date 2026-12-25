@@ -11,7 +11,8 @@ use super::source_names::{replace_source_identifiers, source_name_parts};
 
 /// Duplicate a source file next to the original using the first available
 /// numeric suffix (`Name2.java`, `Name3.java`, ...). Java implementations are
-/// cleared while test and helper signatures remain; Kotlin files are copied.
+/// cleared, along with the comments on them, while test and helper signatures
+/// remain; Kotlin files are copied.
 pub(crate) fn duplicate_problem_file(args: ProblemFileArgs) -> Result<ProblemFileContent, String> {
     let root = canonical_project_root(&args.project_root)?;
     let (source_path, canonical_source) = resolve_existing_source_file(&root, &args.relative_path)?;

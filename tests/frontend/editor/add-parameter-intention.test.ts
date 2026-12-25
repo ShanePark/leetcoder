@@ -1,17 +1,18 @@
 import { history, undo } from '@codemirror/commands'
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
 import {
-  applySelectedJavaIntention,
   javaIntentionsAt,
   javaIntentionsExtension,
-  javaIntentionsState,
   showJavaIntentions,
 } from '../../../src/editor/intentions'
+import { editorChoicesState, runSelectedEditorChoice } from '../../../src/editor/intentions/choices'
 
-const screenshot = `class Solution {
+const screenshot = `import java.util.*;
+
+class Solution {
     public List<String> generateParenthesis(int n) {
         StringBuilder sb = new StringBuilder();
         List<String> answer = new ArrayList<>();
@@ -66,7 +67,7 @@ describe('Add method parameter intention', () => {
       expect(action?.id).toBe('add-method-parameter')
       expect(action?.label).toBe("Add 'List<String>' as 1st parameter to method 'dfs()'")
       const plan = action!.plan
-      const updated = screenshot.slice(0, plan.change.from) + plan.change.insert + screenshot.slice(plan.change.to)
+      const updated = screenshot.slice(0, plan.changes[0].from) + plan.changes[0].insert + screenshot.slice(plan.changes[0].to)
       expect(updated).toBe(screenshot.replace('private void dfs(', 'private void dfs(List<String> answer, '))
       expect(updated.slice(plan.selection.from, plan.selection.to)).toBe('answer')
     }
@@ -75,8 +76,8 @@ describe('Add method parameter intention', () => {
   it('applies from the menu as one undoable edit while preserving the method body', () => {
     const editor = harness()
     expect(showJavaIntentions(editor.view)).toBe(true)
-    expect(editor.state().field(javaIntentionsState)?.intentions[0]?.id).toBe('add-method-parameter')
-    expect(applySelectedJavaIntention(editor.view)).toBe(true)
+    expect(editor.state().field(editorChoicesState)?.choices[0]?.label).toBe("Add 'List<String>' as 1st parameter to method 'dfs()'")
+    expect(runSelectedEditorChoice(editor.view)).toBe(true)
     expect(editor.state().doc.toString()).toBe(screenshot.replace('private void dfs(', 'private void dfs(List<String> answer, '))
     expect(undo(editor.view)).toBe(true)
     expect(editor.state().doc.toString()).toBe(screenshot)
@@ -88,10 +89,10 @@ describe('Add method parameter intention', () => {
       ['sb, n, answer', 'StringBuilder sb, int n', 'StringBuilder sb, int n, List<String> answer'],
       ['answer', '', 'List<String> answer'],
     ]) {
-      const source = `class Solution { void solve(StringBuilder sb, int n, List<String> answer) { dfs(${call}); } private void dfs(${signature}) {} }`
+      const source = `import java.util.*; class Solution { void solve(StringBuilder sb, int n, List<String> answer) { dfs(${call}); } private void dfs(${signature}) {} }`
       const [action] = actions(source)
       expect(action?.id).toBe('add-method-parameter')
-      const change = action!.plan.change
+      const change = action!.plan.changes[0]
       const updated = source.slice(0, change.from) + change.insert + source.slice(change.to)
       expect(updated).toContain(`private void dfs(${expected})`)
       expect(updated.slice(action!.plan.selection.from, action!.plan.selection.to)).toBe('answer')
@@ -101,35 +102,44 @@ describe('Add method parameter intention', () => {
   it('preserves multiline CRLF signatures', () => {
     const source = screenshot.replace('dfs(StringBuilder sb, int openCnt, int n)', 'dfs(\n        StringBuilder sb,\n        int openCnt,\n        int n\n    )').replace(/\n/g, '\r\n')
     const [action] = actions(source)
-    expect(action?.plan.change.insert).toBe('List<String> answer, ')
-    const change = action!.plan.change
+    expect(action?.plan.changes[0].insert).toBe('List<String> answer, ')
+    const change = action!.plan.changes[0]
     const updated = source.slice(0, change.from) + change.insert + source.slice(change.to)
     expect(updated).toContain('dfs(\r\n        List<String> answer, StringBuilder sb,\r\n')
   })
 
-  it('suppresses unknown, ambiguous, mismatched, conflicting, overloaded, and foreign calls', () => {
-    const sources = [
-      screenshot.replace('List<String> answer =', 'var answer ='),
+  it('offers only another method where the signature cannot take the call', () => {
+    const offers = (source: string) => actions(source).map(({ label }) => label)
+    for (const source of [
       screenshot.replace('dfs(answer, sb, 0, n)', 'dfs(missing, sb, 0, n)'),
-      'class Solution { void solve(int a, int b) { dfs(a, b); } void dfs(int x) {} }',
       screenshot.replace('dfs(answer, sb, 0, n)', 'dfs(answer, n, 0, n)'),
-      screenshot.replace('if (sb.length()', 'List<String> answer = null; if (sb.length()'),
       screenshot.replace('    private void dfs', '    void dfs(String text) {}\n    private void dfs'),
-      screenshot.replace('dfs(answer, sb, 0, n)', 'other.dfs(answer, sb, 0, n)'),
-      screenshot.replace('dfs(answer, sb, 0, n)', 'dfs(sb, 0, n)'),
-    ]
-    for (const source of sources) expect(actions(source)).toEqual([])
+      // Each parameter this call may have left out is used.
+      screenshot.replace('dfs(answer, sb, 0, n)', 'dfs(sb, 0, n)').replace('int openCnt, int n)', 'int openCnt, int n, int step)')
+        .replace('n * 2', 'openCnt * n * step'),
+      ...['dfs(sb, answer, 0, n);', 'dfs("wrong", sb, 0, n);'].map((extra) => (
+        screenshot.replace('            return;', `            ${extra}\n            return;`)
+      )),
+      ...['this', 'Solution'].map((receiver) => (
+        screenshot.replace('        return answer;', `        Object callback = ${receiver}::dfs;\n        return answer;`)
+      )),
+    ]) expect(offers(source)).toEqual(["Create method 'dfs'"])
+    expect(offers(screenshot.replace('dfs(answer, sb, 0, n)', 'other.dfs(answer, sb, 0, n)'))).toEqual([])
+    expect(offers(screenshot.replace('dfs(answer, sb, 0, n)', 'dfs(sb, 0, n)'))).toEqual([])
   })
 
-  it('suppresses edits that would invalidate incompatible recursive calls', () => {
-    for (const extra of ['dfs(sb, answer, 0, n);', 'dfs("wrong", sb, 0, n);', 'dfs(unknown, sb, 0, n);']) {
-      const source = screenshot.replace('            return;', `            ${extra}\n            return;`)
-      expect(actions(source)).toEqual([])
-    }
+  it('adds no parameter of a type variable that the method does not know', () => {
+    const labels = (type: string, method: string) => (
+      actions(`class ${type} {\n    ${method} {\n        dfs(1, value);\n    }\n\n    void dfs(int k) { }\n}`).map(({ label }) => label)
+    )
+    expect(labels('Tree', '<T> void visit(T value)')).toEqual(["Create method 'dfs'"])
+    expect(labels('Tree<T>', 'void visit(T value)')).toEqual(["Add 'T' as 2nd parameter to method 'dfs()'", "Create method 'dfs'"])
   })
 
   it('passes the new argument to calls that still use the old signature', () => {
-    const source = `class Solution {
+    const source = `import java.util.*;
+
+class Solution {
     public int[] findSubtreeSizes(int[] parent, String s) {
         Node[] nodes = new Node[parent.length];
         int[] answer = new int[parent.length];
@@ -164,7 +174,7 @@ describe('Add method parameter intention', () => {
       focus: () => undefined,
     } as unknown as EditorView
     expect(showJavaIntentions(view)).toBe(true)
-    expect(applySelectedJavaIntention(view)).toBe(true)
+    expect(runSelectedEditorChoice(view)).toBe(true)
     expect(state.doc.toString()).toBe(source
       .replace('private int dfs(Node node)', 'private int dfs(Node node, int[] answer)')
       .replace('sum += dfs(child);', 'sum += dfs(child, answer);'))
@@ -176,7 +186,9 @@ describe('Add method parameter intention', () => {
   })
 
   it('accepts a recursive call that already passes the new argument from a for-each variable', () => {
-    const source = `class Solution {
+    const source = `import java.util.*;
+
+class Solution {
     public int[] findSubtreeSizes(int[] parent, String s) {
         Node[] nodes = new Node[parent.length];
         int[] answer = new int[parent.length];
@@ -199,13 +211,13 @@ describe('Add method parameter intention', () => {
 }`
     const [action] = javaIntentionsAt(source, source.indexOf('dfs(nodes') + 1)
     expect(action?.label).toBe("Add 'int[]' as 2nd parameter to method 'dfs()'")
-    const change = action!.plan.change
-    expect(action!.plan.callChanges).toEqual([])
+    const change = action!.plan.changes[0]
+    expect(action!.plan.changes).toHaveLength(1)
     expect(source.slice(0, change.from) + change.insert + source.slice(change.to))
       .toBe(source.replace('private int dfs(Node node)', 'private int dfs(Node node, int[] answer)'))
 
     const wrongType = source.replace('for (Node child :', 'for (String child :')
-    expect(javaIntentionsAt(wrongType, wrongType.indexOf('dfs(nodes') + 1)).toEqual([])
+    expect(javaIntentionsAt(wrongType, wrongType.indexOf('dfs(nodes') + 1).map(({ id }) => id)).toEqual(['create-method'])
   })
 
   it('inserts the argument at its position in old-arity calls before and after the method', () => {
@@ -214,7 +226,7 @@ describe('Add method parameter intention', () => {
       .replace('            return;', '            dfs(sb, 0, n);\n            return;')
     const editor = harness(source)
     expect(showJavaIntentions(editor.view)).toBe(true)
-    expect(applySelectedJavaIntention(editor.view)).toBe(true)
+    expect(runSelectedEditorChoice(editor.view)).toBe(true)
     const updated = editor.state().doc.toString()
     expect(updated).toContain('        dfs(answer, sb, 1, n);\n        return answer;')
     expect(updated).toContain('            dfs(answer, sb, 0, n);\n            return;')
@@ -229,13 +241,13 @@ describe('Add method parameter intention', () => {
     for (const position of positions) {
       const [action] = javaIntentionsAt(recursiveScreenshot, position + 1)
       expect(action?.label).toBe("Add 'List<String>' as 1st parameter to method 'dfs()'")
-      const change = action!.plan.change
+      const change = action!.plan.changes[0]
       const updated = recursiveScreenshot.slice(0, change.from) + change.insert + recursiveScreenshot.slice(change.to)
       expect(updated).toBe(recursiveScreenshot.replace('private void dfs(', 'private void dfs(List<String> answer, '))
     }
     const editor = harness(recursiveScreenshot)
     expect(showJavaIntentions(editor.view)).toBe(true)
-    expect(applySelectedJavaIntention(editor.view)).toBe(true)
+    expect(runSelectedEditorChoice(editor.view)).toBe(true)
     expect(editor.state().doc.toString()).toContain('private void dfs(List<String> answer, StringBuilder sb, int openCnt, int n)')
     expect(undo(editor.view)).toBe(true)
     expect(editor.state().doc.toString()).toBe(recursiveScreenshot)
@@ -246,24 +258,17 @@ describe('Add method parameter intention', () => {
     expect(actions(source)[0]?.id).toBe('add-method-parameter')
   })
 
-  it('suppresses signature edits referenced by a method reference', () => {
-    for (const receiver of ['this', 'Solution']) {
-      const source = screenshot.replace('        return answer;', `        Object callback = ${receiver}::dfs;\n        return answer;`)
-      expect(actions(source)).toEqual([])
-    }
-  })
-
   it('preserves read-only documents and dismisses stale menu plans', () => {
     const readOnly = harness(screenshot, true)
     expect(showJavaIntentions(readOnly.view)).toBe(true)
-    expect(applySelectedJavaIntention(readOnly.view)).toBe(true)
+    expect(runSelectedEditorChoice(readOnly.view)).toBe(true)
     expect(readOnly.state().doc.toString()).toBe(screenshot)
-    expect(readOnly.state().field(javaIntentionsState)).toBeNull()
+    expect(readOnly.state().field(editorChoicesState)).toBeNull()
 
     const stale = harness()
     expect(showJavaIntentions(stale.view)).toBe(true)
     stale.view.dispatch({ changes: { from: 0, insert: '// changed\n' } })
-    expect(applySelectedJavaIntention(stale.view)).toBe(false)
+    expect(runSelectedEditorChoice(stale.view)).toBe(false)
     expect(stale.state().doc.toString()).not.toContain('dfs(List<String> answer')
   })
 })

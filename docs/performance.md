@@ -115,6 +115,10 @@ npm run dev -- --host 127.0.0.1
 # Open http://127.0.0.1:1420/tests/performance/app-views.html in a browser.
 ```
 
+The comparison covers only the masking of comments and literals. The output of the
+formatter has changed since the baseline, and the type engine has replaced the text
+analysis and definition lookup that it timed.
+
 For native benchmarks, use function-name filters so module extraction does not
 change invocation. Run sequentially with a disposable target:
 

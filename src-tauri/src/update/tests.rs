@@ -11,6 +11,7 @@ use super::{
         apply_staged_command, shell_path_or_fallback, stage_build_command, UPDATE_APPLY_COMMAND,
         UPDATE_BUILD_COMMAND,
     },
+    source::is_update,
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::{
@@ -33,6 +34,48 @@ fn compares_non_empty_commits() {
     assert!(commits_differ("abc", "def"));
     assert!(!commits_differ("", "def"));
     assert!(!commits_differ("abc", ""));
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn only_commits_that_change_the_built_sources_are_updates() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let commit = |path: &str, content: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+        git(&["add", "--all"]);
+        git(&["commit", "--quiet", "--message", "change"]);
+        git(&["rev-parse", "HEAD"])
+    };
+    git(&["init", "--quiet"]);
+    commit("package.json", "{}");
+    let base = commit("src/main.ts", "first");
+    // Built on top of `base` with a change that was committed afterwards.
+    let installed = commit("src/main.ts", "second");
+    let sources = git(&["ls-tree", "HEAD", "--", "package.json", "src"]).replace('\n', ";");
+    let is_update = |latest: &str| is_update(root, &base, &sources, latest);
+
+    assert!(!is_update(&base));
+    assert!(!is_update(&installed));
+    assert!(!is_update(&commit("docs/guide.md", "documentation")));
+    assert!(is_update(&commit("src/added.ts", "third")));
+
+    // Without readable sources only the commits are left to compare.
+    assert!(super::source::is_update(root, &base, "", &installed));
+    assert!(is_update("0000000000000000000000000000000000000000"));
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

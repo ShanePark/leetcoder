@@ -26,6 +26,10 @@ use std::sync::Mutex;
 
 const EMBEDDED_SOURCE_ROOT: &str = env!("LEETCODER_SOURCE_ROOT");
 const EMBEDDED_BUILD_COMMIT: &str = env!("LEETCODER_BUILD_COMMIT");
+/// `git ls-tree` entries of the sources this binary was built from, separated
+/// by semicolons, or empty when the rebuild script did not build it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const EMBEDDED_BUILD_SOURCES: &str = env!("LEETCODER_BUILD_SOURCES");
 static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 /// Commit of the staged build that `apply_update` installs. It is kept even
 /// when newer commits appear so the restart installs exactly what was built.

@@ -1,58 +1,35 @@
-import { type Completion, type CompletionContext, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete'
+import { CompletionContext, type Completion, type CompletionResult } from '@codemirror/autocomplete'
+import type { Text } from '@codemirror/state'
+import type { EditorView } from '@codemirror/view'
 
+import { applyWithSemicolon, insideWord } from './completions/accept'
+import { ASSERT_THAT, ASSERTION_SNIPPETS, VALUE_SNIPPETS } from './completions/catalog'
+import { asksForCollector, javaCollectorCompletions } from './completions/collectors'
+import { javaConstructorCompletions } from './completions/constructors'
+import { applyWithSpace, keywordCompletions } from './completions/keywords'
+import { psLibraryAvailable } from './completions/library'
 import {
-  JAVA_TYPE_IMPORTS,
-  importLines,
-} from './completions/imports'
+  expectedTypeBoost, memberCompletions, methodCompletions, referenceCompletions, variableCompletions,
+} from './completions/members'
+import { javaVariableNames } from './completions/names'
+import { overrideCompletions } from './completions/overrides'
+import { javaPlaceAt, type JavaPlace } from './completions/position'
+import { memberBoosts, type MemberWeight } from './completions/ranking'
+import { maskJavaCommentsAndLiterals } from './completions/source'
 import {
-  JAVA_TYPES,
-  TYPE_GROUPS,
-  type JavaMethod,
-  type JavaSymbol,
-} from './completions/model'
-import {
-  analyzeJavaSource,
-  baseType,
-  maskJavaCommentsAndLiterals,
-} from './completions/source'
-import { indexedArrayElementType, resolveJavaReceiverTypes } from './completions/type-resolution'
-import { expressionBeforeDot, resolveJavaExpressionReceiver } from './completions/expression-resolution'
-import { collectParameterName, isCollectorPrefix, javaCollectorCompletions } from './completions/collectors'
-import { constructorContextFrom, javaConstructorCompletions } from './completions/constructors'
-import {
-  JAVA_COMPLETIONS,
-  CATALOG,
-  STATIC_CATALOG,
-  STATIC_FIELDS,
-  OBJECT_METHODS,
-  ARRAY_METHODS,
-  PRIMITIVE_BASES,
-  ASSERTJ_METHODS,
-  methodCompletion,
-  type MethodSpec,
-  type StaticFieldSpec,
-} from './completions/catalog'
-import type { JavaTypeMembersMetadata } from './backend'
-import {
-  javaIterCompletions,
   isJavaIterVariableNameField,
   isJavaTestNameField,
-  linkedSnippet,
+  javaPostfixCompletions,
+  javaTemplateCompletions,
 } from './completions/templates'
-import {
-  psLibraryAvailable,
-  readPsLibraryMetadata,
-  type PsLibraryMetadata,
-  type PsMethod,
-} from './completions/library'
+import { addsOnlyImport, javaAnnotationCompletions, javaImportCompletions, javaTypeCompletions } from './completions/type-options'
+import { typeUseBoost } from './completions/type-use'
+import { javaTypeModel, lookUpJavaTypes } from './editor/type-model'
+import { simpleTypeName, unboxed, type JavaMethod, type JavaReceiver, type JavaType, type JavaTypeModel } from './java-types'
 
 export type {
-  JavaDefinition,
   JavaIdentifier,
-  JavaMethod,
-  JavaSymbol,
   ImportLine,
-  JavaIterableCandidate,
   JavaPrintTemplateKind,
 } from './completions/model'
 export type { PsLibraryMetadata, PsMethod, PsMethodParameter } from './completions/library'
@@ -68,432 +45,333 @@ export {
   importLines,
 } from './completions/imports'
 export {
-  collectJavaMethods,
-  collectJavaSymbols,
-  javaIterableCandidates,
   javaIdentifierAt,
   maskJavaCommentsAndLiterals,
-  resolveJavaDefinition,
 } from './completions/source'
 export {
-  expandJavaPrintTemplate,
-  expandJavaTestTemplate,
   finishJavaTemplate,
   finishJavaIterTemplate,
-  javaTestCompletion,
   javaIterTemplateExtension,
   isJavaIterVariableNameField,
 } from './completions/templates'
 
-interface DotContext {
-  receiver: string
-  from: number
-  assertJ: boolean
-}
-
-interface ReceiverResolution {
-  bases: string[]
-  static: boolean
-  unknown: boolean
-  primitive: boolean
-  array: boolean
-  thisReceiver: boolean
-  unavailable?: boolean
-}
-
-function psMethodCompletion(method: PsMethod, type: Completion['type'] = 'method'): Completion {
-  const usedNames = new Set<string>()
-  const parameters = method.parameters.map((parameter, index) => {
-    const declaredName = parameter.name?.trim()
-    const baseName = declaredName && /^[A-Za-z_$][\w$]*$/.test(declaredName)
-      ? declaredName
-      : psParameterName(parameter.typeName, index)
-    let name = baseName
-    let suffix = 2
-    while (usedNames.has(name)) name = `${baseName}${suffix++}`
-    usedNames.add(name)
-    return { name, typeName: parameter.typeName }
-  })
-  const label = `${method.name}(${parameters.map(({ name, typeName }) => `${typeName} ${name}`).join(', ')})`
-  const body = `${method.name}(${parameters.map(({ name }) => `\${${name}}`).join(', ')})`
-  return {
-    label,
-    type,
-    detail: method.returnType,
-    apply: parameters.length ? linkedSnippet(body) : `${method.name}()`,
-  }
-}
-
-function psParameterName(typeName: string, index: number): string {
-  const baseType = typeName.trim().replace(/<.*$/, '').replace(/\.\.\.$/, '[]')
-  const simpleType = baseType.slice(baseType.lastIndexOf('.') + 1)
-  if (/\[\]$/.test(baseType)) return 'array'
-  if (/^(?:boolean|Boolean)$/.test(simpleType)) return 'condition'
-  if (/^(?:char|Character)$/.test(simpleType)) return 'character'
-  if (/^(?:byte|short|int|long|float|double|Byte|Short|Integer|Long|Float|Double|Number|BigInteger|BigDecimal)$/.test(simpleType)) return 'number'
-  if (/^(?:String|CharSequence)$/.test(simpleType)) return 'value'
-  if (/^(?:Iterable|Collection|List|Set|Queue|Deque|Iterator|Stream)$/.test(simpleType)) return 'items'
-  if (/^(?:Map|SortedMap|NavigableMap)$/.test(simpleType)) return 'map'
-  if (/(?:Function|Predicate|Consumer|Operator|Supplier|Comparator)$/.test(simpleType)) return 'function'
-  if (/^[A-Z]$/.test(simpleType)) return ({ E: 'element', K: 'key', R: 'result' } as Record<string, string>)[simpleType] ?? 'value'
-  return `arg${index + 1}`
-}
-
-function findDotContext(source: string, position: number): DotContext | null {
-  const before = source.slice(0, position)
-  // Keep the complete receiver so chains such as `System.out.` can be
-  // resolved.  The resolver remains conservative for arbitrary dotted
-  // expressions, but recognizing the chain here preserves the typed prefix
-  // range (`System.out.pr|` -> `pr`).
-  const dotWord = /(?:^|[^\w$])((?:(?:this\.)?[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)?$/.exec(before)
-  if (dotWord) {
-    const typed = dotWord[2] ?? ''
-    return { receiver: dotWord[1], from: position - typed.length, assertJ: false }
-  }
-  const expression = expressionBeforeDot(source, position)
-  if (!expression) return null
-  const receiver = maskJavaCommentsAndLiterals(expression.receiver)
-  const assertJ = /^(?:\(\s*)*(?:[A-Za-z_$][\w$]*\s*\.\s*)*assertThat\s*\(/.test(receiver)
-  return { ...expression, assertJ }
-}
-
-function symbolFor(symbols: JavaSymbol[], name: string, position: number): JavaSymbol | null {
-  const candidates = symbols.filter((symbol) => symbol.name === name && symbol.scopeStart <= position && position <= symbol.scopeEnd)
-  candidates.sort((left, right) => {
-    const leftWidth = left.scopeEnd - left.scopeStart
-    const rightWidth = right.scopeEnd - right.scopeStart
-    return leftWidth - rightWidth || right.declaredAt - left.declaredAt
-  })
-  return candidates[0] ?? null
-}
-
-function completionOptions(items: MethodSpec[]): Completion[] {
-  return items.map((item) => methodCompletion(item))
-}
-
-function staticFieldOptions(fields: StaticFieldSpec[]): Completion[] {
-  return fields.map((field) => ({
-    label: field.name,
-    type: 'field' as const,
-    detail: field.type,
-    apply: field.name,
-  }))
-}
-
-function methodOptions(resolution: ReceiverResolution, assertJ = false, psLibrary: PsLibraryMetadata | null = null): Completion[] {
-  if (resolution.unavailable) return []
-  if (assertJ) {
-    return completionOptions([...ASSERTJ_METHODS, ...OBJECT_METHODS])
-  }
-  if (resolution.array) {
-    return [
-      // The popup sorts equal matches alphabetically, which would put clone() first.
-      { label: 'length', type: 'field' as const, detail: 'array length', apply: 'length', boost: 1 },
-      ...completionOptions(ARRAY_METHODS),
-    ]
-  }
-  if (resolution.thisReceiver || resolution.unknown || resolution.primitive) {
-    return completionOptions(OBJECT_METHODS)
-  }
-  if (resolution.static) {
-    const allFields = resolution.bases.flatMap((base) => STATIC_FIELDS[base] ?? [])
-    return uniqueOptions([
-      ...staticFieldOptions(allFields),
-      ...resolution.bases.flatMap((base) => base === 'Ps'
-        ? (psLibrary?.methods ?? []).map((method) => psMethodCompletion(method))
-        : completionOptions(uniqueMethodSpecs(STATIC_CATALOG[base] ?? []))),
-    ])
-  }
-
-  const all = new Map<string, MethodSpec>()
-  for (const base of resolution.bases) {
-    for (const group of TYPE_GROUPS[base] ?? [base]) {
-      for (const item of CATALOG[group] ?? []) {
-        const key = `${item.name}(${(item.parameters ?? []).join(',')})`
-        if (!all.has(key)) all.set(key, item)
-      }
-    }
-  }
-  for (const item of OBJECT_METHODS) {
-    const key = `${item.name}(${(item.parameters ?? []).join(',')})`
-    if (!all.has(key)) all.set(key, item)
-  }
-  return [...all.values()].map((item) => methodCompletion(item))
-}
-
-function uniqueMethodSpecs(items: MethodSpec[]): MethodSpec[] {
-  const seen = new Set<string>()
-  return items.filter((item) => {
-    const key = `${item.name}(${(item.parameters ?? []).join(',')})`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-}
-
-function importedPsStaticCompletions(source: string, psLibrary: PsLibraryMetadata | null): Completion[] {
-  const methods = psLibrary?.methods ?? []
-  if (methods.length === 0) return []
-  const importPrefix = `${JAVA_TYPE_IMPORTS.Ps}.`
-  const importedNames = new Set<string>()
-  for (const line of importLines(source)) {
-    if (!line.static || !line.name.startsWith(importPrefix)) continue
-    const member = line.name.slice(importPrefix.length)
-    if (member === '*') {
-      for (const method of methods) importedNames.add(method.name)
-    } else if (methods.some((method) => method.name === member)) {
-      importedNames.add(member)
-    }
-  }
-  return methods
-    .filter((method) => importedNames.has(method.name))
-    .map((method) => psMethodCompletion(method, 'function'))
-}
-
-function receiverResolution(receiver: string, position: number, symbols: JavaSymbol[], psAvailable: boolean): ReceiverResolution {
-  if (receiver === 'this') {
-    return { bases: [], static: false, unknown: false, primitive: false, array: false, thisReceiver: true }
-  }
-  if (receiver === 'System.out' || receiver === 'System.err') {
-    return { bases: ['PrintStream'], static: false, unknown: false, primitive: false, array: false, thisReceiver: false }
-  }
-  if (receiver === 'System.in') {
-    return { bases: ['InputStream'], static: false, unknown: false, primitive: false, array: false, thisReceiver: false }
-  }
-  const indexedType = indexedArrayElementType(receiver, position, symbols)
-  if (indexedType !== null) {
-    const base = baseType(indexedType)
-    return {
-      bases: indexedType.endsWith('[]') ? ['array'] : TYPE_GROUPS[base] ?? [base],
-      static: false,
-      unknown: false,
-      primitive: !indexedType.endsWith('[]') && PRIMITIVE_BASES.has(base),
-      array: indexedType.endsWith('[]'),
-      thisReceiver: false,
-    }
-  }
-  const symbolName = receiver.startsWith('this.') ? receiver.slice('this.'.length) : receiver
-  const symbol = symbolFor(symbols, symbolName, position)
-  if (symbol) {
-    return {
-      bases: symbol.bases,
-      static: false,
-      unknown: false,
-      primitive: symbol.bases.some((base) => PRIMITIVE_BASES.has(base)),
-      array: symbol.bases.includes('array'),
-      thisReceiver: false,
-    }
-  }
-  const staticBase = receiver.replace(/^this\./, '')
-  const unavailable = staticBase === 'Ps' && !psAvailable
-  const knownType = JAVA_TYPES.includes(staticBase) && !unavailable
-  if (knownType) {
-    return { bases: [staticBase], static: true, unknown: false, primitive: false, array: false, thisReceiver: false, unavailable: false }
-  }
-  if (unavailable) {
-    return { bases: [], static: false, unknown: false, primitive: false, array: false, thisReceiver: false, unavailable: true }
-  }
-  if (/^new\s+StringBuilder/.test(receiver)) {
-    return { bases: ['StringBuilder'], static: false, unknown: false, primitive: false, array: false, thisReceiver: false }
-  }
-  if (/^new\s+ArrayList/.test(receiver)) {
-    return { bases: ['ArrayList'], static: false, unknown: false, primitive: false, array: false, thisReceiver: false }
-  }
-  // Keep unresolved receivers deliberately conservative.  Offering list
-  // methods here is worse than showing only Object methods because it makes
-  // invalid code look valid and is particularly noisy for primitive values.
-  return { bases: [], static: false, unknown: true, primitive: false, array: false, thisReceiver: false }
-}
-
-function symbolCompletions(symbols: JavaSymbol[]): Completion[] {
-  const seen = new Set<string>()
-  return symbols
-    .sort((left, right) => right.declaredAt - left.declaredAt)
-    .filter((symbol) => {
-      if (seen.has(symbol.name)) return false
-      seen.add(symbol.name)
-      return true
-    })
-    .map((symbol) => ({ label: symbol.name, type: 'variable' as const, detail: symbol.bases[0] ?? 'value', apply: symbol.name }))
-}
-
-function methodCompletions(methods: JavaMethod[]): Completion[] {
-  const seen = new Set<string>()
-  return methods.filter((method) => {
-    if (seen.has(method.name)) return false
-    seen.add(method.name)
-    return true
-  }).map((method) => methodCompletion({ name: method.name, parameters: method.parameters }, 'function'))
-}
-
-function javaMemberCompletions(metadata: JavaTypeMembersMetadata, typeNames: string[], isStatic: boolean): Completion[] {
-  const requested = new Set(typeNames)
-  const types = metadata.types.filter((type) => type.available && requested.has(type.typeName))
-  const methods = types.flatMap((type) => type.methods.filter((method) => method.isStatic === isStatic))
-  const methodLabels = new Map<string, number>()
-  for (const method of methods) {
-    const names = method.parameters.map((parameter, index) => parameter.name?.trim()
-      && /^[A-Za-z_$][\w$]*$/.test(parameter.name)
-      ? parameter.name
-      : collectParameterName(method, index) ?? psParameterName(parameter.typeName, index))
-    const label = `${method.name}(${names.join(', ')})`
-    methodLabels.set(label, (methodLabels.get(label) ?? 0) + 1)
-  }
-  const completions: Completion[] = methods.map((method) => {
-    const usedNames = new Set<string>()
-    const parameters = method.parameters.map((parameter, index) => {
-      const declaredName = parameter.name?.trim()
-      const baseName = declaredName && /^[A-Za-z_$][\w$]*$/.test(declaredName)
-        ? declaredName
-        : collectParameterName(method, index) ?? psParameterName(parameter.typeName, index)
-      let name = baseName
-      let suffix = 2
-      while (usedNames.has(name)) name = `${baseName}${suffix++}`
-      usedNames.add(name)
-      return { name, typeName: parameter.typeName }
-    })
-    const argumentNames = parameters.map(({ name }) => name)
-    const simpleLabel = `${method.name}(${argumentNames.join(', ')})`
-    const label = (methodLabels.get(simpleLabel) ?? 0) > 1
-      ? `${method.name}(${parameters.map(({ name, typeName }) => `${typeName} ${name}`).join(', ')})`
-      : simpleLabel
-    const body = `${method.name}(${argumentNames.map((name) => `\${${name}}`).join(', ')})`
-    return {
-      label,
-      type: 'method',
-      detail: method.returnType || undefined,
-      apply: parameters.length ? linkedSnippet(body) : `${method.name}()`,
-    }
-  })
-  completions.push(...types.flatMap((type) => type.fields
-    .filter((field) => field.isStatic === isStatic)
-    .map((field) => ({ label: field.name, type: 'field' as const, detail: field.typeName, apply: field.name }))))
-  return uniqueOptions(completions)
-}
-
-function thisMemberCompletions(symbols: JavaSymbol[], methods: JavaMethod[]): Completion[] {
-  return uniqueOptions([
-    ...symbolCompletions(symbols.filter((symbol) => symbol.kind === 'field')),
-    ...methodCompletions(methods),
-  ])
+function boosted(options: Completion[], boost: number): Completion[] {
+  return options.map((option) => ({ ...option, boost: (option.boost ?? 0) + boost }))
 }
 
 function uniqueOptions(options: Completion[]): Completion[] {
   const seen = new Set<string>()
   return options.filter((option) => {
-    if (seen.has(option.label)) return false
-    seen.add(option.label)
-    return true
+    const shown = option.displayLabel ?? option.label
+    return !seen.has(shown) && seen.add(shown)
   })
 }
 
-function javaCompletionValidFor(
-  text: string,
-  _from: number,
-  _to: number,
-  state: CompletionContext['state'],
-): boolean {
-  return /^[\w$]*$/.test(text) && !isJavaIterVariableNameField(state) && !isJavaTestNameField(state)
+/** Accepting the option would add nothing to its label when that is typed, or only a space or an import. */
+function addsNothing(option: Completion): boolean {
+  return option.apply === undefined || option.apply === option.label || option.apply === applyWithSpace || addsOnlyImport(option)
 }
 
-export function javaCompletions(context: CompletionContext): CompletionResult | null {
-  const source = context.state.doc.toString()
-  const position = context.pos
-  if (isJavaIterVariableNameField(context.state, position) || isJavaTestNameField(context.state, position)) return null
-  const dot = findDotContext(source, position)
-  const analysis = analyzeJavaSource(source, position)
-  const { symbols, methods } = analysis
-  const psLibrary = readPsLibraryMetadata(context.state)
-  const hasPsLibrary = psLibraryAvailable(context.state)
-  if (dot) {
-    if (dot.receiver === 'this') {
-      return {
-        from: dot.from,
-        options: thisMemberCompletions(symbols, methods),
-        validFor: javaCompletionValidFor,
-      }
-    }
-    const resolution = receiverResolution(dot.receiver, position, symbols, hasPsLibrary)
-    return {
-      from: dot.from,
-      options: methodOptions(resolution, dot.assertJ, psLibrary),
-      validFor: javaCompletionValidFor,
-    }
-  }
-  // Typing the space after `new` opens the constructor list without an
-  // explicit request, so this precedes the empty-prefix check below.
-  const constructorFrom = constructorContextFrom(analysis.maskedSource, source, position)
-  if (constructorFrom !== null) {
-    return {
-      from: constructorFrom,
-      options: javaConstructorCompletions(analysis.maskedSource, constructorFrom, symbols),
-      validFor: javaCompletionValidFor,
-    }
-  }
-  const word = context.matchBefore(/[\w$]*/)
-  if (!word || (word.from === word.to && !context.explicit)) return null
+/** The words after which the popup only stands in the way of Enter: they are complete and begin no longer option. */
+function finishedWords(options: readonly Completion[]): Set<string> {
+  const labels = options.map((option) => option.label.toLowerCase())
+  return new Set(options.filter(addsNothing).map((option) => option.label).filter((word) => (
+    labels.filter((label) => label.startsWith(word.toLowerCase())).length === 1
+  )))
+}
+
+const MAX_BOOST = 99
+
+/** A result that stays while more is typed, as long as the options are also `isCurrent` for it. */
+function completionResult(
+  context: CompletionContext, from: number, options: Completion[], isCurrent: (typed: string) => boolean = () => true,
+): CompletionResult | null {
+  const finished = context.explicit ? new Set<string>() : finishedWords(options)
+  if (finished.has(context.state.sliceDoc(from, context.pos))) return null
+  const inIdentifier = /[\w$]/.test(context.state.sliceDoc(context.pos, context.pos + 1))
+  // A larger boost would outweigh how well an option matches what is typed.
+  const scale = MAX_BOOST / Math.max(MAX_BOOST, ...options.map((option) => option.boost ?? 0))
+  const rated = scale < 1 ? options.map((option) => ({ ...option, boost: (option.boost ?? 0) * scale })) : options
   return {
-    from: word.from,
-    options: uniqueOptions([
-      ...symbolCompletions(symbols),
-      ...methodCompletions(methods),
-      ...javaIterCompletions(source, position, analysis),
-      ...importedPsStaticCompletions(analysis.maskedSource, psLibrary),
-      ...JAVA_COMPLETIONS.filter((completion) => completion.label !== 'Ps' || hasPsLibrary),
-    ]),
-    validFor: javaCompletionValidFor,
+    from,
+    options: inIdentifier ? rated.map(insideWord) : rated,
+    // Rows show more than the name that is matched, which they start with.
+    getMatch: (_option, matched) => matched ?? [],
+    validFor: (text, _from, _to, state) => /^[\w$]*$/.test(text) && !finished.has(text) && isCurrent(text)
+      && !isJavaIterVariableNameField(state) && !isJavaTestNameField(state),
   }
 }
 
-/** Create a completion source that reads Java members from project/JDK metadata. */
-export function createJavaMemberCompletionSource(
-  inspect: (typeNames: string[]) => Promise<JavaTypeMembersMetadata>,
-): CompletionSource {
-  return async (context) => {
-    const source = context.state.doc.toString()
-    const position = context.pos
-    if (isJavaIterVariableNameField(context.state, position) || isJavaTestNameField(context.state, position)) return null
-    const dot = findDotContext(source, position)
-    if (!dot) return javaCompletions(context)
+function nameCompletions(
+  context: CompletionContext, place: Extract<JavaPlace, { kind: 'name' }>, model: JavaTypeModel,
+): CompletionResult | null {
+  const { source } = model
+  const typed = source.slice(place.from, context.pos)
+  const taken = new Set(model.visibleVariables(context.pos)
+    .filter((variable) => variable.declaration?.from !== place.from).map((variable) => variable.name))
+  // A name in front of `(` is a method's.
+  const isMethod = /^[\w$]*\s*\(/.test(source.slice(context.pos))
+  const names = place.type === null || isMethod ? [] : javaVariableNames(place.type, taken)
+  const overrides = place.inType ? overrideCompletions(model, place.from, context.pos) : []
+  if (names.includes(typed) && !overrides.some(({ label }) => label.startsWith(typed))) return null
+  const options = [
+    ...overrides, ...names.map((label, index) => ({ label, type: 'variable', boost: names.length - index })),
+  ]
+  return options.length > 0 ? completionResult(context, place.from, options) : null
+}
 
-    const analysis = analyzeJavaSource(source, position)
-    const simpleResolution = resolveJavaReceiverTypes(source, dot.receiver, position, analysis.symbols, dot.assertJ)
-    if (simpleResolution.kind === 'legacy') return javaCompletions(context)
+/** The names listed in the `case` labels in front of a position in a switch. */
+function listedCases(maskedSource: string, position: number): Set<string> {
+  let own = ''
+  let depth = 0
+  for (let index = position - 1; index >= 0 && depth >= 0; index -= 1) {
+    if (maskedSource[index] === '}') depth += 1
+    else if (maskedSource[index] === '{') depth -= 1
+    else if (depth === 0) own = maskedSource[index] + own
+  }
+  return new Set([...own.matchAll(/\bcase\s+([\w$\s,]+)/g)].flatMap(([, names]) => names.split(/[\s,]+/)))
+}
 
-    const result: CompletionResult = {
-      from: dot.from,
-      options: [],
-      validFor: javaCompletionValidFor,
+/** The constants of the enum that `case` labels are compared with, except those that have a label already. */
+function caseCompletions(model: JavaTypeModel, from: number, position: number): Completion[] {
+  if (!/\bcase\s+(?:[\w$]+\s*,\s*)*$/.test(model.source.slice(0, from))) return []
+  const type = model.expectedTypeAt(position)
+  if (type?.kind !== 'class') return []
+  const listed = listedCases(maskJavaCommentsAndLiterals(model.source), from)
+  const constants = model.membersOf(type, { static: true, position }).fields
+    .filter((field) => field.type?.kind === 'class' && field.type.name === type.name && !listed.has(field.name))
+  return constants.map(({ name }, index) => ({
+    label: name, type: 'constant', detail: simpleTypeName(type), boost: -Math.min(index, MAX_BOOST),
+  }))
+}
+
+/** A condition is compared or combined with something else than `true`, and `if (true)` says nothing. */
+const BEFORE_CONDITION = /(?:\bif\s*\(|[=!]=|&&|\|\||!)\s*$/
+
+/** The operand of `==` or `!=` at the end of the text: names, calls, and indices joined by dots. */
+const COMPARED = /((?:[\w$.]|\((?:[^()]|\([^()]*\))*\)|\[[^[\]]*\])+)\s*[=!]=\s*$/
+/** A value begins here that is not part of a longer expression. */
+const BEFORE_WHOLE_VALUE = /(?:[\w$\])>]\s*=|\breturn|\?)\s*$/
+
+/**
+ * Rates `null` and `new`: nothing is compared with a new object, solutions leave strings, boxes, and results that are
+ * nodes empty, and create all others. Where a whole value is asked for, both are above variables of other types.
+ */
+function objectWordBoost(model: JavaTypeModel, from: number, position: number, word: 'null' | 'new'): number {
+  const before = model.source.slice(Math.max(0, from - 200), from)
+  if (/[=!]=\s*$/.test(before)) {
+    if (word === 'new') return -60
+    const operand = COMPARED.exec(before)
+    return operand && model.typeOfExpression(operand[1], from)?.kind !== 'primitive' ? 85 : 0
+  }
+  const expected = model.expectedTypeAt(position)
+  if (!expected || expected.kind === 'primitive') return 0
+  const isLeftEmpty = unboxed(expected) !== null || (expected.kind === 'class' && (expected.name === 'java.lang.String'
+    || (/(?:\breturn|\?)\s*$/.test(before) && !expected.name.startsWith('java.util.'))))
+  const place = BEFORE_WHOLE_VALUE.test(before) ? 45 : 0
+  return word === 'new' ? place : place + (isLeftEmpty ? 16 : place && 14)
+}
+
+/** Rates the literals and `this` by the type that is asked for, above the variables of other types. */
+function valueWordBoost(
+  model: JavaTypeModel, { kind, from }: JavaPlace, position: number, word: string, fit: (type: JavaType | null) => number,
+): number {
+  if (word === 'null' || word === 'new') return kind === 'expression' ? objectWordBoost(model, from, position, word) : 0
+  // A statement begins with `this` for a field, but as a value `true` is more likely.
+  if (word === 'this') return kind === 'statement' ? 1 : fit(model.typeOfExpression('this', from)) - 5
+  if (word !== 'true' && word !== 'false') return 0
+  return !BEFORE_CONDITION.test(model.source.slice(0, from)) && fit({ kind: 'primitive', name: 'boolean' }) > 0 ? 60 : 0
+}
+
+function wordCompletions(
+  context: CompletionContext, place: Extract<JavaPlace, { topLevel?: unknown }>, model: JavaTypeModel,
+): Completion[] {
+  const position = context.pos
+  const isValue = place.kind === 'statement' || place.kind === 'expression'
+  const fit = isValue ? expectedTypeBoost(model, position) : () => 0
+  const keywords = keywordCompletions(place, isValue ? (word) => valueWordBoost(model, place, position, word, fit) : undefined)
+  if (place.kind === 'words' || (place.kind === 'member' && place.topLevel)) return keywords
+  const types = javaTypeCompletions(
+    model, maskJavaCommentsAndLiterals(model.source), position, psLibraryAvailable(context.state),
+    place.role === 'thrown' || place.role === 'caught', typeUseBoost(model, place, position, fit))
+  if (place.kind === 'type') return [...keywords, ...types]
+  const constants = caseCompletions(model, place.from, position)
+  if (constants.length > 0) return constants
+  const templates = javaTemplateCompletions(context.state, position)
+  if (place.kind === 'member') return [...keywords, ...overrideCompletions(model, place.from, position), ...types, ...templates]
+  const nearness = (method: JavaMethod): number => (
+    method.declaration ? 25 : method.declaringType === 'java.lang.Object' ? -99 : 20
+  )
+  return uniqueOptions([
+    ...variableCompletions(model, model.visibleVariables(position), position,
+      ({ declaringType, type }, index) => (declaringType === null ? 55 + Math.max(0, 15 - 3 * index) : 50) + fit(type)),
+    ...methodCompletions(model, model.methodsVisibleAt(position).filter(({ name }) => name !== 'assertThat'), position,
+      (method) => nearness(method) + fit(method.returnType, method.name), 'function'),
+    { ...ASSERT_THAT, boost: 25 },
+    ...keywords,
+    ...types,
+    ...VALUE_SNIPPETS,
+    ...(place.kind === 'statement' ? boosted(ASSERTION_SNIPPETS, 10) : []),
+    ...templates,
+  ])
+}
+
+/** The class in front of the last dot of an import. */
+function importedClass(path: string): JavaType | null {
+  const name = path.slice(0, Math.max(0, path.lastIndexOf('.')))
+  return /(?:^|\.)[A-Z][\w$]*$/.test(name) ? { kind: 'class', name, args: [] } : null
+}
+
+function importCompletions(
+  context: CompletionContext, place: Extract<JavaPlace, { kind: 'import' }>, model: JavaTypeModel, type: JavaType | null,
+): Completion[] {
+  if (!type) return javaImportCompletions(place.path, place.static, psLibraryAvailable(context.state))
+  const { fields, methods, types } = model.membersOf(type, { static: true })
+  const names = new Map<string, Completion['type']>(types.map((name) => [name.slice(name.lastIndexOf('.') + 1), 'type']))
+  if (place.static) {
+    for (const { name, accessible } of fields) if (accessible) names.set(name, 'field')
+    for (const { name, accessible } of methods) if (accessible) names.set(name, 'method')
+  }
+  const weight = memberBoosts('', 0, type.kind === 'class' ? simpleTypeName(type) : '')
+  return [...names].map(([label, kind]) => ({ label, type: kind, boost: weight(label), apply: applyWithSemicolon(label) }))
+}
+
+/** The assertion in front of the dot when the asserted value has no type yet, as a call of a method still to be written. */
+function assertionBefore(maskedSource: string, from: number): JavaReceiver | null {
+  const before = maskedSource.slice(0, from).trimEnd().slice(0, -1).trimEnd()
+  if (!before.endsWith(')')) return null
+  let depth = 0
+  let opening = before.length
+  do {
+    opening -= 1
+    if (before[opening] === ')') depth += 1
+    else if (before[opening] === '(') depth -= 1
+  } while (depth > 0 && opening > 0)
+  const start = /(?:\bAssertions\s*\.\s*)?\bassertThat\s*$/.exec(before.slice(0, opening))?.index
+  return start === undefined ? null : {
+    type: { kind: 'class', name: 'org.assertj.core.api.ObjectAssert', args: [] },
+    isStatic: false, isSuper: false, range: { from: start, to: before.length }, nameFrom: from,
+  }
+}
+
+/** What the chain in front has called already is not called again more often than anything else. */
+function memberWeight(maskedSource: string, { type, range }: JavaReceiver): MemberWeight {
+  return memberBoosts(maskedSource, range.from, type.kind === 'class' ? simpleTypeName(type) : '')
+}
+
+/**
+ * Templates for the expression in front of the dot, below its members until the key is typed in full. Then the key
+ * comes first, except where it begins a member that this file declares.
+ */
+function postfixCompletions(
+  { state, pos }: CompletionContext, typed: string, members: readonly Completion[], model: JavaTypeModel, receiver: JavaReceiver | null,
+): Completion[] {
+  const lowest = Math.min(0, ...members.map(({ boost }) => boost ?? 0))
+  const typedBoost = (): number => {
+    if (members.some(({ label }) => label === typed)) return lowest - 1
+    if (!receiver) return MAX_BOOST
+    const { fields, methods } = model.membersOf(receiver.type, { static: receiver.isStatic, position: pos })
+    const isDeclared = [...fields, ...methods].some(({ name, declaration }) => declaration && name.startsWith(typed))
+    // The whole key matches better than the beginning of a name.
+    return isDeclared ? -2 * MAX_BOOST : MAX_BOOST
+  }
+  return javaPostfixCompletions(state, pos).map((template, index) => ({
+    ...template, boost: template.label === typed ? typedBoost() : lowest - 1 - index / 10,
+  }))
+}
+
+/** Whether a supertype or a static import that is not known yet can declare a name that starts as it is typed. */
+function mayBringMore(model: JavaTypeModel, position: number, typed: string): boolean {
+  const imported = [...model.source.matchAll(/^[ \t]*import\s+static\s+[\w$.]+\.([\w$]+)\s*;/gm)].map(([, name]) => name)
+  return [typed, ...imported.filter((name) => name.startsWith(typed))].some((name) => model.mayInheritUnknown(position, name))
+}
+
+interface Answer {
+  result: CompletionResult | null
+  /** Set when a class that is not known yet may add to the result. */
+  incomplete?: boolean
+}
+
+function answer(context: CompletionContext): Answer {
+  const { state, pos: position } = context
+  if (isJavaIterVariableNameField(state, position) || isJavaTestNameField(state, position)) return { result: null }
+  const source = state.doc.toString()
+  const place = javaPlaceAt(source, position)
+  if (!place) return { result: null }
+  // The space after `new`, the `@`, and the dot of a package are requests of their own.
+  if (place.from === position && !context.explicit
+    && !['dot', 'constructor', 'annotation', 'reference'].includes(place.kind)
+    && !(place.kind === 'import' && place.path)) return { result: null }
+  const model = javaTypeModel(state)
+  const isUnknown = (type: JavaType): boolean => type.kind === 'class' && model.missingTypes().includes(type.name)
+  const complete = (options: Completion[], isCurrent?: (typed: string) => boolean): CompletionResult | null => (
+    options.length > 0 ? completionResult(context, place.from, options, isCurrent) : null
+  )
+  switch (place.kind) {
+    case 'reference': {
+      const keywords = keywordCompletions(place)
+      // An array type has nothing but its constructor to refer to.
+      if (/\]\s*::\s*$/.test(source.slice(0, place.from))) return { result: complete(keywords) }
+      const receiver = model.receiverBefore(position)
+      if (!receiver || isUnknown(receiver.type)) return { result: complete(keywords), incomplete: true }
+      const weight = memberWeight(maskJavaCommentsAndLiterals(source), receiver)
+      return { result: complete([...keywords, ...referenceCompletions(model, receiver, position, weight)]) }
     }
-    try {
-      const cache = new Map<string, JavaTypeMembersMetadata['types'][number]>()
-      const inspectCached = async (typeNames: string[]): Promise<JavaTypeMembersMetadata> => {
-        const missing = typeNames.filter((name) => !cache.has(name))
-        if (missing.length) {
-          const metadata = await inspect(missing)
-          for (const name of missing) {
-            cache.set(name, metadata.types.find((type) => type.typeName === name)
-              ?? { typeName: name, available: false, methods: [], fields: [] })
-          }
-        }
-        return { fingerprint: '', types: typeNames.map((name) => cache.get(name)!) }
-      }
-      const resolution = await resolveJavaExpressionReceiver(source, dot.receiver, position, analysis.symbols, inspectCached)
-      if (resolution.kind !== 'metadata') return result
-      const metadata = await inspectCached(resolution.typeNames)
-      const collectors = await javaCollectorCompletions(source, dot.receiver, dot.from, position,
-        metadata, resolution.typeNames, resolution.isStatic, inspectCached)
+    case 'dot': {
+      const maskedSource = maskJavaCommentsAndLiterals(source)
+      const receiver = model.receiverBefore(position) ?? assertionBefore(maskedSource, place.from)
+      // Of a class that is not known only the methods that every class has could be offered.
+      const known = receiver && !isUnknown(receiver.type) ? receiver : null
+      const typed = source.slice(place.from, position)
+      const members = known ? [
+        // A recipe brings its own argument.
+        ...(asksForCollector(known, typed) && !/^[\w$]*[ \t]*\(/.test(source.slice(position)) ? javaCollectorCompletions(model, position) : []),
+        ...memberCompletions(model, known, position, memberWeight(maskedSource, known)),
+      ] : []
+      const templates = /^[\w$]/.test(source.slice(position)) ? [] : postfixCompletions(context, typed, members, model, known)
+      // The recipes come and go with the letters of `collect`, and a template key counts once it is typed in full.
+      const phase = (text: string): string => [
+        known !== null && asksForCollector(known, text), templates.some(({ label }) => label === text) && text,
+      ].join()
+      return { result: complete([...members, ...templates], (text) => phase(text) === phase(typed)), incomplete: !known }
+    }
+    case 'import': {
+      const type = importedClass(place.path)
+      const options = importCompletions(context, place, model, type)
+      return { result: complete(options), incomplete: type !== null && isUnknown(type) }
+    }
+    case 'annotation':
+      return { result: complete(javaAnnotationCompletions(maskJavaCommentsAndLiterals(source))) }
+    case 'constructor':
+      return { result: complete(javaConstructorCompletions(model, position)) }
+    case 'name':
+      return { result: nameCompletions(context, place, model) }
+    default:
       return {
-        ...result,
-        options: [...collectors, ...javaMemberCompletions(metadata, resolution.typeNames, resolution.isStatic)],
-        validFor: (text, from, to, state) => javaCompletionValidFor(text, from, to, state)
-          && (!resolution.typeNames.includes('java.util.stream.Stream')
-            || isCollectorPrefix(text) === isCollectorPrefix(source.slice(dot.from, position))),
+        result: complete(wordCompletions(context, place, model)),
+        incomplete: (place.kind === 'statement' || place.kind === 'expression')
+          && mayBringMore(model, position, source.slice(place.from, position)),
       }
-    } catch {
-      return result
-    }
   }
 }
 
-export { JAVA_COMPLETIONS }
+/** Suggestions from what is known at the moment. */
+export function javaCompletions(context: CompletionContext): CompletionResult | null {
+  return answer(context).result
+}
+
+/** Suggestions in an editor, which wait for a class of the project that they depend on. */
+export function javaCompletionSource(context: CompletionContext): CompletionResult | null | Promise<CompletionResult | null> {
+  const first = answer(context)
+  const { view, state } = context
+  return first.incomplete && view ? completed(context, view, state.doc, first) : first.result
+}
+
+async function completed(context: CompletionContext, view: EditorView, document: Text, first: Answer): Promise<CompletionResult | null> {
+  let { result, incomplete } = first
+  // A class that is found may lead to the next one, as in `node.data.size`.
+  while (incomplete && await lookUpJavaTypes(view) && !context.aborted && view.state.doc === document) {
+    ({ result, incomplete } = answer(new CompletionContext(view.state, context.pos, context.explicit, view)))
+  }
+  return result
+}

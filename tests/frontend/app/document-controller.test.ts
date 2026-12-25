@@ -66,6 +66,8 @@ function createHarness(overrides: Partial<DocumentControllerState> = {}): {
     reloadExternalValue: ReturnType<typeof vi.fn<DocumentControllerEditor['reloadExternalValue']>>
     focus: ReturnType<typeof vi.fn<DocumentControllerEditor['focus']>>
     setIssues: ReturnType<typeof vi.fn<DocumentControllerEditor['setIssues']>>
+    isRenaming: ReturnType<typeof vi.fn<DocumentControllerEditor['isRenaming']>>
+    finishRename: ReturnType<typeof vi.fn<DocumentControllerEditor['finishRename']>>
   }
   hooks: {
     resetTestState: ReturnType<typeof vi.fn>
@@ -106,6 +108,8 @@ function createHarness(overrides: Partial<DocumentControllerState> = {}): {
     }),
     focus: vi.fn<DocumentControllerEditor['focus']>(),
     setIssues: vi.fn<DocumentControllerEditor['setIssues']>(),
+    isRenaming: vi.fn<DocumentControllerEditor['isRenaming']>(() => false),
+    finishRename: vi.fn<DocumentControllerEditor['finishRename']>(),
   }
   const hooks = {
     resetTestState: vi.fn(),
@@ -549,6 +553,22 @@ describe('DocumentController', () => {
     controller.dispose()
   })
 
+  it('leaves the issues to the editor, which moves them with the code while the user types', () => {
+    const { controller, editor, hooks } = createHarness({
+      openTabs: [{ id: 1, ...fileA }],
+      activeTabId: 1,
+      selectedPath: fileA.path,
+      selectedSource: 'class A {}',
+      savedSource: 'class A {}',
+    })
+
+    controller.onEditorChange('class A { }')
+
+    expect(editor.setIssues).not.toHaveBeenCalled()
+    expect(hooks.scheduleLiveDiagnostics).toHaveBeenCalledOnce()
+    controller.dispose()
+  })
+
   it('keeps edits unsaved while autosave is held and saves them after release', async () => {
     vi.useFakeTimers()
     const { controller, state, backend } = createHarness({
@@ -610,6 +630,53 @@ describe('DocumentController', () => {
     controller.setAutosaveHeld(false)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(backend.saveProblemFile).not.toHaveBeenCalled()
+    controller.dispose()
+  })
+
+  it('does not save a name that is still being typed', async () => {
+    vi.useFakeTimers()
+    const { controller, state, backend, editor, hooks } = createHarness({ files: [fileA] })
+    await controller.openFile(fileA)
+    controller.onEditorChange('class A { int edited; }')
+    editor.isRenaming.mockReturnValue(true)
+    hooks.scheduleLiveDiagnostics.mockClear()
+    controller.onEditorChange('class A { int ; }')
+    expect(state).toMatchObject({ selectedSource: 'class A { int ; }', dirty: true })
+    expect(hooks.scheduleLiveDiagnostics).toHaveBeenCalledOnce()
+
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(backend.saveProblemFile.mock.calls).toEqual([['/repo', fileA.path, 'class A { int edited; }']])
+    expect(state.dirty).toBe(true)
+
+    editor.isRenaming.mockReturnValue(false)
+    controller.scheduleAutosave()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(backend.saveProblemFile).toHaveBeenCalledTimes(2)
+    expect(backend.saveProblemFile).toHaveBeenLastCalledWith('/repo', fileA.path, 'class A { int ; }')
+    controller.dispose()
+  })
+
+  it.each<[string, (controller: DocumentController) => Promise<unknown>]>([
+    ['saving', (controller) => controller.saveCurrentFile()],
+    ['closing the app', (controller) => controller.prepareToClose()],
+    ['closing the tab', (controller) => controller.closeOpenTab(1)],
+    ['opening another file', (controller) => controller.openFile(fileB)],
+  ])('finishes a name that is being typed before %s, and saves once', async (_what, leave) => {
+    vi.useFakeTimers()
+    const { controller, backend, editor } = createHarness({ files: [fileA, fileB] })
+    await controller.openFile(fileA)
+    let isRenaming = true
+    editor.isRenaming.mockImplementation(() => isRenaming)
+    editor.finishRename.mockImplementation(() => {
+      if (!isRenaming) return
+      isRenaming = false
+      controller.onEditorChange('class A { int finished; }')
+    })
+    controller.onEditorChange('class A { int ; }')
+
+    await leave(controller)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(backend.saveProblemFile.mock.calls).toEqual([['/repo', fileA.path, 'class A { int finished; }']])
     controller.dispose()
   })
 

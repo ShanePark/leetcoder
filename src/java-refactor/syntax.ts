@@ -1,4 +1,4 @@
-import type { JavaSyntaxNode } from './types'
+import type { JavaRange, JavaSyntaxNode } from './types'
 
 export const TYPE_NODES = new Set([
   'AnnotatedType', 'ArrayType', 'GenericType', 'PrimitiveType', 'ScopedTypeName', 'TypeName', 'void', 'var',
@@ -6,16 +6,16 @@ export const TYPE_NODES = new Set([
 
 export const EXPRESSION_NODES = new Set([
   'ArrayAccess', 'ArrayCreationExpression', 'ArrayInitializer', 'AssignmentExpression', 'BinaryExpression',
-  'BooleanLiteral', 'CastExpression', 'CharacterLiteral', 'ClassLiteral', 'FloatingPointLiteral',
+  'BooleanLiteral', 'CastExpression', 'CharacterLiteral', 'ClassLiteral', 'FieldAccess', 'FloatingPointLiteral',
   'Identifier', 'InstanceofExpression', 'LambdaExpression', 'MethodInvocation', 'MethodReference', 'null',
   'ObjectCreationExpression', 'ParenthesizedExpression', 'StringLiteral', 'TextBlock', 'TernaryExpression',
-  'UnaryExpression', 'UpdateExpression', 'IntegerLiteral',
+  'UnaryExpression', 'UpdateExpression', 'IntegerLiteral', 'this',
 ])
 
 export const STATEMENT_NODES = new Set([
   'AssertStatement', 'Block', 'BreakStatement', 'ContinueStatement', 'DoStatement', 'EmptyStatement',
-  'ExpressionStatement', 'ForStatement', 'IfStatement', 'LabeledStatement', 'LocalVariableDeclaration',
-  'ReturnStatement', 'SwitchStatement', 'SynchronizedStatement', 'ThrowStatement', 'TryStatement',
+  'EnhancedForStatement', 'ExpressionStatement', 'ForStatement', 'IfStatement', 'LabeledStatement', 'LocalVariableDeclaration',
+  'ReturnStatement', 'SwitchStatement', 'SynchronizedStatement', 'ThrowStatement', 'TryStatement', 'TryWithResourcesStatement',
   'WhileStatement', 'YieldStatement',
 ])
 
@@ -48,6 +48,30 @@ export function nearestAncestor(node: JavaSyntaxNode | null, names: ReadonlySet<
   return null
 }
 
+/** The grammar reads `String.class` as a broken `outer.new Inner()`. */
+export function isClassLiteral(node: JavaSyntaxNode): boolean {
+  return node.name === 'ClassLiteral'
+    || (node.name === 'ObjectCreationExpression' && !node.getChild('new') && node.lastChild?.firstChild?.name === 'class')
+}
+
+/** Which part of the header of a `for` loop a node in it belongs to: 0 the initializer, 1 the condition, 2 the update. */
+export function forHeaderPart({ from, parent }: JavaSyntaxNode): number {
+  // `int i = 0;` brings its own semicolon.
+  return children(parent!).filter((part) => part.to <= from && (part.name === ';' || part.name === 'LocalVariableDeclaration')).length
+}
+
+/** Whether an error of the parser is more than a class literal or a statement without its semicolon, which leave the code around them intact. */
+export function isSyntaxError(node: JavaSyntaxNode): boolean {
+  return node.type.isError
+    && !(node.parent && isClassLiteral(node.parent))
+    && !(node.from === node.to && !node.nextSibling && STATEMENT_NODES.has(node.parent?.name ?? ''))
+}
+
+/** Where the code of a statement or member ends. While something is missing, its node also covers the space behind it. */
+export function statementEnd(source: string, statement: JavaRange): number {
+  return statement.from + source.slice(statement.from, statement.to).trimEnd().length
+}
+
 export function lineBreakOf(source: string): string {
   return source.match(/\r\n|\r|\n/)?.[0] ?? '\n'
 }
@@ -63,6 +87,10 @@ export function leadingIndent(source: string, position: number): string {
   return /^[ \t]*/.exec(prefix)?.[0] ?? ''
 }
 
+/** The comment that follows a statement on its line, with the blanks before it. */
+export function trailingComment(source: string, end: number): string {
+  return /^[ \t]*(?:\/\/[^\n]*|\/\*[^\n]*?\*\/(?=[ \t]*(?:\n|$)))/.exec(source.slice(end))?.[0] ?? ''
+}
 
 export function expressionChildren(node: JavaSyntaxNode): JavaSyntaxNode[] {
   return children(node).filter((child) => !['(', ')', '[', ']', '{', '}', ',', ';', '.'].includes(child.name))
@@ -73,10 +101,4 @@ export function methodInvocationName(source: string, node: JavaSyntaxNode): stri
   if (methodName) return source.slice(methodName.from, methodName.to)
   const match = /(?:^|\.)\s*([$A-Za-z_][$\w]*)\s*\(/.exec(source.slice(node.from, node.to))
   return match?.[1] ?? null
-}
-
-export function methodInvocationReceiverText(source: string, node: JavaSyntaxNode): string {
-  const methodName = node.getChild('MethodName')
-  if (!methodName) return ''
-  return source.slice(node.from, methodName.from).trim().replace(/\.$/, '').trim()
 }

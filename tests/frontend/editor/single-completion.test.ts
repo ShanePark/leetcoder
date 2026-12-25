@@ -1,10 +1,19 @@
-import { autocompletion, completionStatus, CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
-import { java } from '@codemirror/lang-java'
+import {
+  autocompletion,
+  completionStatus,
+  CompletionContext,
+  insertCompletionText,
+  pickedCompletion,
+  type CompletionResult,
+} from '@codemirror/autocomplete'
+import { history, undo } from '@codemirror/commands'
+import { java } from '../../../src/java-language'
 import { EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 
 import { javaCompletions } from '../../../src/completions'
-import { insertSingleCompletion, startCompletionOrInsertSingle } from '../../../src/editor/single-completion'
+import { completionHistory, insertSingleCompletion, startCompletionOrInsertSingle } from '../../../src/editor/single-completion'
+import { shownLabel } from '../completions/helpers'
 import { mutableEditorView } from './helpers'
 
 const source = `class Solution {
@@ -49,7 +58,7 @@ describe('explicit completion with a single suggestion', () => {
     startCompletionOrInsertSingle(editor.view)
 
     const result = await runExplicitQuery(editor)
-    expect(result?.options.map((option) => option.label)).toEqual(['length', 'clone()'])
+    expect(result?.options.map(shownLabel).slice(0, 2)).toEqual(['length', 'clone()'])
     expect(editor.state().doc.toString()).toContain('x == grid.) return 0;')
   })
 
@@ -76,5 +85,42 @@ describe('explicit completion with a single suggestion', () => {
     await Promise.resolve()
     expect(result).toBeNull()
     expect(editor.state().doc.toString()).toBe(` ${source}`)
+  })
+
+  it('takes the overloads of a method for one suggestion', async () => {
+    const doc = 'class Solution { int walk(int a) { return a; } int walk(int a, int b) { return wal; } }'
+    const editor = harness(doc.indexOf('wal;') + 'wal'.length, doc)
+    startCompletionOrInsertSingle(editor.view)
+    expect(await runExplicitQuery(editor)).toBeNull()
+    expect(editor.state().doc.toString()).toContain('return walk();')
+  })
+
+  it('leaves room for the arguments when only some overloads take any', async () => {
+    const doc = 'class Solution { int walk() { return 1; } int walk(int a) { return wal; } }'
+    const editor = harness(doc.indexOf('wal;') + 'wal'.length, doc)
+    startCompletionOrInsertSingle(editor.view)
+    expect(await runExplicitQuery(editor)).toBeNull()
+    const { doc: result, selection } = editor.state()
+    expect(result.sliceString(0, selection.main.head)).toMatch(/return walk\($/)
+  })
+})
+
+describe('undo after an accepted suggestion', () => {
+  it('takes back the suggestion and nothing that was typed around it', () => {
+    const editor = mutableEditorView(EditorState.create({ extensions: [history(), completionHistory] }))
+    const type = (text: string) => {
+      const { head } = editor.state().selection.main
+      editor.view.dispatch({ changes: { from: head, insert: text }, selection: { anchor: head + text.length }, userEvent: 'input.type' })
+    }
+    type('si')
+    const completion = { label: 'size' }
+    editor.view.dispatch({
+      ...insertCompletionText(editor.state(), 'size', 0, 2), annotations: pickedCompletion.of(completion),
+    })
+    type('x')
+    undo(editor.view)
+    expect(editor.state().doc.toString()).toBe('size')
+    undo(editor.view)
+    expect(editor.state().doc.toString()).toBe('si')
   })
 })

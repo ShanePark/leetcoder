@@ -1,6 +1,6 @@
 import { completionStatus } from '@codemirror/autocomplete'
 import { history } from '@codemirror/commands'
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { syntaxTree } from '@codemirror/language'
 import { EditorState, type TransactionSpec } from '@codemirror/state'
 import { describe, expect, it, vi } from 'vitest'
@@ -171,7 +171,7 @@ describe('AI test candidate document', () => {
   })
 
   it('rejects an unclosed body that swallows the members after it', () => {
-    expect(checkAiTestCandidate(TEMPLATE, bodyOf(TEMPLATE), '\nif (a) {\n')).not.toBeNull()
+    expect(checkAiTestCandidate(TEMPLATE, bodyOf(TEMPLATE), '\nif (a) {\n')).toBe('outside-test-body')
   })
 
   it('rejects syntax errors inside the body', () => {
@@ -412,12 +412,13 @@ describe('applying AI tests', () => {
       expect(result.ok).toBe(true)
       const filled = editor.getValue()
       expect(filled).toContain([
+        'import io.github.shanepark.Ps;',
         'import io.github.shanepark.leetcode.ListNode;',
         'import io.github.shanepark.leetcode.TreeNode;',
-        'import io.github.shanepark.Ps;',
+        'import org.junit.jupiter.api.Test;',
+        '',
         'import java.util.ArrayList;',
         'import java.util.List;',
-        'import org.junit.jupiter.api.Test;',
       ].join('\n'))
       expect(filled).toContain('    public void test() {\n        ListNode head = ListNode.of(1, 2, 3);\n')
       expect(filled).not.toContain('assertThat()\n')

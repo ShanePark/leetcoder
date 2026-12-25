@@ -1,22 +1,21 @@
 import { closeBrackets, insertBracket } from '@codemirror/autocomplete'
 import { moveLineDown, moveLineUp } from '@codemirror/commands'
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { indentUnit } from '@codemirror/language'
 import { EditorSelection, EditorState, type Transaction, type TransactionSpec } from '@codemirror/state'
-import { runScopeHandlers, type EditorView } from '@codemirror/view'
+import type { EditorView } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
 import {
   completeJavaStatement,
   handleJavaIdentifierCallInput,
-  javaIdentifierCallKeymap,
   isCompleteStatementAltShortcut,
   isLineEndAltShortcut,
   planJavaStatementCompletion,
-  prepareSelectedJavaIdentifierCall,
   moveToJavaLineEnd,
 } from '../../../src/editor'
 import { runEditorCommand, javaState } from './helpers'
 import { reformatJavaDocument } from '../../../src/editor/editing/commands'
+import { javaIndentation } from '../../../src/editor/java-indent'
 
 describe('reformat incomplete Java blocks', () => {
   const formatState = (source: string): EditorState => EditorState.create({
@@ -54,6 +53,7 @@ describe('reformat incomplete Java blocks', () => {
       `            ${statement}`,
       '        }',
       '    }',
+      '',
       '    int next() {',
       '        return 1;',
       '    }',
@@ -101,10 +101,11 @@ describe('reformat incomplete Java blocks', () => {
     const source = [
       'class S {',
       '    int[] values = {',
-      '        1, 2',
+      '            1, 2',
       '    };',
+      '',
       '    void test(',
-      '        int value) {',
+      '            int value) {',
       '        switch (value) {',
       '            case 1:',
       '                run(() -> {',
@@ -127,72 +128,6 @@ describe('reformat incomplete Java blocks', () => {
 })
 
 describe('Java method-call parentheses', () => {
-  it('handles the physical opening-parenthesis keymap before closeBrackets', () => {
-    const source = 'assertThat(firstStableIndex)'
-    const from = source.indexOf('firstStableIndex')
-    const to = from + 'firstStableIndex'.length
-    let state = EditorState.create({
-      doc: source,
-      selection: { anchor: from, head: to },
-      extensions: [java(), closeBrackets(), javaIdentifierCallKeymap],
-    })
-    const view = {
-      get state() {
-        return state
-      },
-      dispatch: (spec: TransactionSpec) => {
-        state = state.update(spec).state
-      },
-    } as unknown as EditorView
-
-    const handled = runScopeHandlers(view, {
-      key: '(',
-      keyCode: 57,
-      shiftKey: true,
-      altKey: false,
-      metaKey: false,
-      ctrlKey: false,
-    } as KeyboardEvent, 'editor')
-
-    expect(handled).toBe(true)
-    expect(state.doc.toString()).toBe('assertThat(firstStableIndex())')
-    expect(state.selection.main.empty).toBe(true)
-    expect(state.selection.main.head).toBe(to + 1)
-  })
-
-  it('handles Shift+9 when the browser reports the digit instead of `(`', () => {
-    const source = 'assertThat(firstStableIndex)'
-    const from = source.indexOf('firstStableIndex')
-    const to = from + 'firstStableIndex'.length
-    let state = EditorState.create({
-      doc: source,
-      selection: { anchor: from, head: to },
-      extensions: [java(), closeBrackets(), javaIdentifierCallKeymap],
-    })
-    const view = {
-      get state() {
-        return state
-      },
-      dispatch: (spec: TransactionSpec) => {
-        state = state.update(spec).state
-      },
-    } as unknown as EditorView
-
-    const handled = runScopeHandlers(view, {
-      key: '9',
-      keyCode: 57,
-      shiftKey: true,
-      altKey: false,
-      metaKey: false,
-      ctrlKey: false,
-    } as KeyboardEvent, 'editor')
-
-    expect(handled).toBe(true)
-    expect(state.doc.toString()).toBe('assertThat(firstStableIndex())')
-    expect(state.selection.main.empty).toBe(true)
-    expect(state.selection.main.head).toBe(to + 1)
-  })
-
   it('uses the current cursor when completion leaves a stale native input range', () => {
     const source = 'assertThat(firstStableIndex)'
     const from = source.indexOf('firstStableIndex')
@@ -220,90 +155,27 @@ describe('Java method-call parentheses', () => {
     expect(state.selection.main.head).toBe(to + 1)
   })
 
-  it('handles the real opening-parenthesis input callback for a selected identifier', () => {
-    const source = 'assertThat(firstStableIndex)'
-    const from = source.indexOf('firstStableIndex')
-    const to = from + 'firstStableIndex'.length
-    let state = EditorState.create({
-      doc: source,
-      selection: { anchor: from, head: to },
-    })
-    const view = {
-      get state() {
-        return state
-      },
-      dispatch: (spec: TransactionSpec) => {
-        state = state.update(spec).state
-      },
-    } as unknown as EditorView
-
-    expect(handleJavaIdentifierCallInput(view, from, to, '(')).toBe(true)
-    expect(state.doc.toString()).toBe('assertThat(firstStableIndex())')
-    expect(state.selection.main.empty).toBe(true)
-    expect(state.selection.main.head).toBe(to + 1)
-  })
-
-  it('collapses a selected identifier before closeBrackets inserts the call pair', () => {
-    const source = 'assertThat(firstStableIndex)'
-    const from = source.indexOf('firstStableIndex')
-    const to = from + 'firstStableIndex'.length
-    let state = EditorState.create({
-      doc: source,
-      selection: { anchor: from, head: to },
-      extensions: [java(), closeBrackets()],
-    })
-    const view = {
-      get state() {
-        return state
-      },
-      dispatch: (spec: TransactionSpec) => {
-        state = state.update(spec).state
-      },
-    } as unknown as EditorView
-
-    expect(prepareSelectedJavaIdentifierCall(view)).toBe(true)
-    expect(state.selection.main.empty).toBe(true)
-    expect(state.selection.main.head).toBe(to)
-    const bracket = insertBracket(state, '(')
-    expect(bracket).not.toBeNull()
-    state = bracket!.state
-
-    expect(state.doc.toString()).toBe('assertThat(firstStableIndex())')
-    expect(state.selection.main.head).toBe(to + 1)
-  })
-
-  it('leaves an explicit non-identifier selection available for normal wrapping', () => {
+  it.each([
+    ['assertThat(«value»)', 'assertThat((value))'],
+    ['int x = «value»;', 'int x = (value);'],
+    ['int x = «left + right»;', 'int x = (left + right);'],
+  ])('leaves the selection in %s to be wrapped', (marked, expected) => {
+    const from = marked.indexOf('«')
+    const to = marked.indexOf('»') - 1
     const state = EditorState.create({
-      doc: 'left + right',
-      selection: { anchor: 0, head: 'left + right'.length },
+      doc: marked.replace(/[«»]/g, ''),
+      selection: { anchor: from, head: to },
       extensions: [java(), closeBrackets()],
     })
-    const view = { state, dispatch: () => {} } as unknown as EditorView
-    expect(prepareSelectedJavaIdentifierCall(view)).toBe(false)
-    expect(insertBracket(state, '(')?.state.doc.toString()).toBe('(left + right)')
-  })
-
-  it('does not intercept a non-identifier input selection', () => {
-    const source = 'assertThat(left + right)'
-    const from = source.indexOf('left')
-    const to = source.indexOf('right') + 'right'.length
-    let state = EditorState.create({
-      doc: source,
-      selection: { anchor: from, head: to },
-    })
     const view = {
-      get state() {
-        return state
-      },
-      dispatch: (spec: TransactionSpec) => {
-        state = state.update(spec).state
-      },
+      state,
+      dispatch: () => { throw new Error('The selection must not be edited') },
     } as unknown as EditorView
 
     expect(handleJavaIdentifierCallInput(view, from, to, '(')).toBe(false)
-    expect(state.doc.toString()).toBe(source)
-    expect(state.selection.main.from).toBe(from)
-    expect(state.selection.main.to).toBe(to)
+    const wrapped = insertBracket(state, '(')!.state
+    expect(wrapped.doc.toString()).toBe(expected)
+    expect(wrapped.sliceDoc(wrapped.selection.main.from, wrapped.selection.main.to)).toBe(state.sliceDoc(from, to))
   })
 })
 
@@ -368,7 +240,10 @@ describe('Complete Current Statement', () => {
       )
       expect(state.doc.toString()).toBe(`${normalized.slice(0, normalizedEnd)};${normalized.slice(normalizedEnd)}`)
       expect(state.selection.main.head).toBe(normalizedEnd + 1)
-      expect(runEditorCommand(state, completeJavaStatement).doc.toString()).toBe(state.doc.toString())
+      const next = runEditorCommand(state, completeJavaStatement)
+      expect(next.doc.lineAt(next.selection.main.head).text.trim()).toBe('')
+      expect(next.sliceDoc(0, normalizedEnd + 1)).toBe(state.sliceDoc(0, normalizedEnd + 1))
+      expect(next.doc.lines).toBe(state.doc.lines + 1)
     }
   })
 
@@ -460,15 +335,17 @@ describe('Complete Current Statement', () => {
     expect(state.selection.main.head).toBe(position + 1)
   })
 
-  it('does not duplicate an existing semicolon', () => {
+  it('opens a line below a statement that has its semicolon', () => {
     const complete = 'class S {\n    void f() {\n        call();\n    }\n}'
     const completePosition = complete.indexOf('call') + 4
-    const completed = runEditorCommand(
-      javaState(complete).update({ selection: { anchor: completePosition } }).state,
-      completeJavaStatement,
-    )
-    expect(completed.doc.toString()).toBe(complete)
-    expect(completed.selection.main.head).toBe(complete.indexOf('call();') + 'call();'.length)
+    const completed = runEditorCommand(EditorState.create({
+      doc: complete,
+      selection: { anchor: completePosition },
+      extensions: [java(), indentUnit.of('    ')],
+    }), completeJavaStatement)
+    const opened = complete.replace('call();', 'call();\n        ')
+    expect(completed.doc.toString()).toBe(opened)
+    expect(completed.selection.main.head).toBe(opened.indexOf('\n    }'))
 
     expect(planJavaStatementCompletion('// return value', 8)).toBeNull()
   })
@@ -576,21 +453,37 @@ describe('Complete Current Statement', () => {
   it.each([
     'if (ready) { call(); }',
     'if (ready) call();',
-    'if (ready) if (other)',
     'if (ready)\n            call();',
     'if (ready)\n            // keep\n            call();',
     'if (ready)\n        // keep\n\n            call();',
     'if (ready)\n\t\t\tcall();',
     'if (ready)\n        {\n            call();\n        }',
     'if (ready)\n    {\n            call();\n    }',
-    'if (ready)\n        // keep\n    else call();',
-    'if (ready)\n        else call();',
-    'for (int i = 0; i < 3; i++)',
-    'while (ready)',
-  ])('preserves existing bodies and other control headers: %s', (statement) => {
+  ])('keeps an existing body and opens a line below or inside it: %s', (statement) => {
     const source = `class S {\n    void f() {\n        ${statement}\n    }\n}`
     const position = source.indexOf(statement) + statement.split('\n')[0].length
-    expect(planJavaStatementCompletion(source, position)).toBeNull()
+    const plan = planJavaStatementCompletion(source, position)
+    expect(plan).toMatchObject({ semicolon: '', closing: '' })
+    expect(plan?.block).toBeUndefined()
+    const braces = statement.includes('\n') ? statement.indexOf('{') + 1 : 0
+    expect(plan?.newLine).toBe(source.indexOf(statement) + (braces || statement.length))
+  })
+
+  it.each([
+    ['if (ready) if (other)', 'if (ready) if (other) {\n            \n        }'],
+    ['if (ready)\n        // keep\n    else call();', 'if (ready) {\n            \n        }\n        // keep\n    else call();'],
+    ['if (ready)\n        else call();', 'if (ready) {\n            \n        }\n        else call();'],
+    ['for (int i = 0; i < 3; i++)', 'for (int i = 0; i < 3; i++) {\n            \n        }'],
+    ['while (ready)', 'while (ready) {\n            \n        }'],
+  ])('opens the missing body of %s', (statement, expected) => {
+    const source = `class S {\n    void f() {\n        ${statement}\n    }\n}`
+    const position = source.indexOf(statement) + statement.split('\n')[0].length
+    const state = runEditorCommand(EditorState.create({
+      doc: source,
+      selection: { anchor: position },
+      extensions: [java(), indentUnit.of('    ')],
+    }), completeJavaStatement)
+    expect(state.doc.toString()).toBe(source.replace(statement, expected))
   })
 
   it('accepts array initializers that end with a closing brace', () => {
@@ -843,7 +736,7 @@ describe('Move to line end', () => {
     const state = EditorState.create({
       doc: source,
       selection: { anchor: blank },
-      extensions: [java(), indentUnit.of('    '), EditorState.tabSize.of(4)],
+      extensions: [java(), javaIndentation, indentUnit.of('    '), EditorState.tabSize.of(4)],
     })
     const moved = runEditorCommand(state, moveToJavaLineEnd)
     expect(moved.doc.toString()).toBe('class S {\n    void f() {\n        \n    }\n}')

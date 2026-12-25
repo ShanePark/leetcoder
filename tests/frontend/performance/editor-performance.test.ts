@@ -92,13 +92,19 @@ describe('editor performance regressions', () => {
       'class S { char c = \'\\\'\'; // line comment\r\n String text = "emoji 😀"; }',
       'class S { String text = """\n  escaped \\\"""\n  😀\n"""; }',
       'class S { /* unclosed 😀\n String fake; ',
-      'class S { String fake = "unclosed 😀\n int value; ',
     ]
     for (const source of sources) {
       const actual = maskJavaCommentsAndLiterals(source)
       expect(actual).toBe(legacyMaskJavaCommentsAndLiterals(source))
       expect(actual.length).toBe(source.length)
     }
+  })
+
+  it('ends an unclosed literal at the line break, as Java does', () => {
+    const source = 'class S { String fake = "unclosed 😀\n int value; '
+    const masked = maskJavaCommentsAndLiterals(source)
+    expect(masked).toBe(`class S { String fake = \u0001${' '.repeat('unclosed 😀'.length)}\n int value; `)
+    expect(masked.length).toBe(source.length)
   })
 
   it('keeps a catalog import when a longer hand-written type contains its name', () => {

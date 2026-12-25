@@ -67,7 +67,7 @@ describe('Inline a local read into the next statement', () => {
   })
 
   it('inlines into a plain local assignment', () => {
-    expect(apply(wrap('int cost = a[k]; x = cost;'))).toContain('x = (a[k]);')
+    expect(apply(wrap('int cost = a[k]; x = cost;'))).toContain('x = a[k];')
   })
 
   it('keeps nested array element types exact', () => {
@@ -75,9 +75,9 @@ describe('Inline a local read into the next statement', () => {
     expect(output).toContain('return r + (g[r][0] + 1);')
   })
 
-  it('keeps the cast when a C-style array hides the element type', () => {
+  it('adds no cast for an element of a C-style array', () => {
     expect(apply('class Solution { int f(int costs[], int r) { int cost = costs[r]; return r + cost; } }'))
-      .toContain('return r + ((int) costs[r]);')
+      .toContain('return r + costs[r];')
   })
 
   it('reads a local receiver named like a standard class as an ordinary local', () => {
@@ -87,39 +87,44 @@ describe('Inline a local read into the next statement', () => {
 
   it('inlines arithmetic over loop variables without an array read', () => {
     expect(apply(wrap('for (int j = 1; j < n; j++) { int cost = j * j; dp[j] = Math.min(dp[0] + cost, dp[j]); }')))
-      .toContain('dp[j] = Math.min(dp[0] + (j * j), dp[j]);')
+      .toContain('dp[j] = Math.min(dp[0] + j * j, dp[j]);')
   })
 
-  it('keeps a widening cast for an element of a narrower type', () => {
+  it('drops a widening cast that the other operand makes redundant', () => {
     expect(apply('class Solution { long f(int[] a, long r) { long cost = a[0]; return r + cost; } }'))
-      .toContain('return r + ((long) a[0]);')
+      .toContain('return r + a[0];')
   })
 
   it.each([
-    ['two uses', wrap('int cost = a[k]; dp[0] = cost + cost;')],
-    ['a use in a later statement', wrap('int cost = a[k]; x = 1; dp[0] = cost;')],
+    ['two uses', 'int cost = a[k]; dp[0] = cost + cost;', 'dp[0] = a[k] + a[k];'],
+    ['a use in a later statement', 'int cost = a[k]; x = 1; dp[0] = cost;', 'x = 1; dp[0] = a[k];'],
+    ['a use after an unrelated update', 'int cost = a[0]; a[k++] = cost;', 'a[k++] = a[0];'],
+    ['a use after a call that changes nothing', 'int cost = a[0]; x = foo() + cost;', 'x = foo() + a[0];'],
+    ['a nested assignment', 'int cost = a[0]; x = dp[0] = cost;', 'x = dp[0] = a[0];'],
+    ['a compound assignment', 'int cost = a[0]; x += cost;', 'x += a[0];'],
+    ['the index of the assignment target', 'int cost = 0 + k; dp[cost + a[0]] = 1;', 'dp[0 + k + a[0]] = 1;'],
+    ['a ternary use', 'int cost = a[0]; dp[0] = flag ? cost : 1;', 'dp[0] = flag ? a[0] : 1;'],
+    ['a short-circuit use', 'int cost = a[0]; flag = flag && cost > 0;', 'flag = flag && a[0] > 0;'],
+    ['a nested statement use', 'int cost = a[0]; if (flag) dp[0] = cost;', 'if (flag) dp[0] = a[0];'],
+    ['division', 'int cost = a[0] / k; dp[0] = cost;', 'dp[0] = a[0] / k;'],
+    ['remainder', 'int cost = a[0] % k; dp[0] = cost;', 'dp[0] = a[0] % k;'],
+    ['a pure call after an array read', 'int cost = foo(); dp[0] = a[0] + cost;', 'dp[0] = a[0] + foo();'],
+    ['an update that runs once in the same order', 'int cost = k++; dp[0] = cost;', 'dp[0] = k++;'],
+    ['a field read', 'int cost = data[0]; dp[0] = cost;', 'dp[0] = data[0];'],
+    ['a String local', 'String cost = names[0]; use(1 + cost);', 'use(1 + names[0]);'],
+    ['the first of several declarators', 'int cost = a[0], other = 1; dp[0] = cost;', 'int other = 1; dp[0] = a[0];'],
+    ['an argument of a method of this file named like a standard one', 'int cost = a[0]; dp[0] = Math.min(cost, 1);', 'dp[0] = Math.min(a[0], 1);', 'static class Math { static int min(int p, int q) { return p; } }'],
+    ['an argument of a method of an unknown class', 'int cost = a[0]; dp[0] = helper.min(cost, 1);', 'dp[0] = helper.min(a[0], 1);', 'Helper helper;'],
+    ['a dependency computed by a call', 'int m = foo(); int cost = a[m]; dp[0] = cost;', 'int m = foo(); dp[0] = a[m];'],
+  ])('inlines %s', (_label, body, expected, members = '') => {
+    const fields = `int[] data = new int[1]; String[] names; int foo() { return 1; } ${members}`
+    expect(apply(wrap(body, fields))).toBe(wrap(expected, fields))
+  })
+
+  it.each([
     ['a write in a statement between', wrap('int cost = a[k]; a[k] = 2; dp[0] = cost;')],
-    ['an update to the left of the use', wrap('int cost = a[0]; a[k++] = cost;')],
-    ['a call to the left of the use', wrap('int cost = a[0]; x = foo() + cost;', 'int foo() { return 1; }')],
-    ['a nested assignment', wrap('int cost = a[0]; x = dp[0] = cost;')],
-    ['a compound assignment', wrap('int cost = a[0]; x += cost;')],
-    ['the assignment target', wrap('int cost = 0 + k; dp[cost + a[0]] = 1;')],
-    ['a ternary use', wrap('int cost = a[0]; dp[0] = flag ? cost : 1;')],
-    ['a short-circuit use', wrap('int cost = a[0]; flag = flag && cost > 0;')],
     ['a lambda use', wrap('int cost = a[0]; Runnable r; r = () -> use(cost);')],
     ['an anonymous class use', wrap('int cost = a[0]; run(new Object() { int g() { return cost; } });')],
-    ['a nested statement use', wrap('int cost = a[0]; if (flag) dp[0] = cost;')],
-    ['division in the initializer', wrap('int cost = a[0] / k; dp[0] = cost;')],
-    ['remainder in the initializer', wrap('int cost = a[0] % k; dp[0] = cost;')],
-    ['a call moved after an array read', wrap('int cost = foo(); dp[0] = a[0] + cost;', 'int foo() { return 1; }')],
-    ['an update in the initializer', wrap('int cost = k++; dp[0] = cost;')],
-    ['a field read in the initializer', wrap('int cost = data[0]; dp[0] = cost;', 'int[] data = new int[1];')],
-    ['a String local', wrap('String cost = names[0]; use(1 + cost);', 'String[] names;')],
-    ['several declarators', wrap('int cost = a[0], other = 1; dp[0] = cost;')],
-    ['a user Math receiver', wrap('int cost = a[0]; dp[0] = Math.min(cost, 1);', 'static class Math { static int min(int p, int q) { return p; } }')],
-    ['a field Math receiver', wrap('int cost = a[0]; dp[0] = Math.min(cost, 1);', 'Helper Math;')],
-    ['an imported Math receiver', `import foo.Math; ${wrap('int cost = a[0]; dp[0] = Math.min(cost, 1);')}`],
-    ['a dependency computed by a call', wrap('int m = foo(); int cost = a[m]; dp[0] = cost;', 'int foo() { return 1; }')],
   ])('rejects %s', (_label, input) => {
     expect(planJavaFieldInlining(input, input.indexOf('cost ='))).toHaveProperty('reason')
   })

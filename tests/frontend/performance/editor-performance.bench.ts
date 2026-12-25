@@ -1,11 +1,14 @@
+import { CompletionContext } from '@codemirror/autocomplete'
+import { EditorState } from '@codemirror/state'
 import { bench, describe } from 'vitest'
 
+import { javaCompletions } from '../../../src/completions'
 import {
-  analyzeJavaSource,
   maskJavaCommentsAndLiterals,
-  resolveJavaDefinition,
 } from '../../../src/completions/source'
-import { formatJavaSource, normalizeJavaWhitespace } from '../../../src/java-format'
+import { javaDefinitionAt } from '../../../src/editor/definition-navigation'
+import { javaFormatEdits } from '../../../src/java-format'
+import { java, javaLanguage } from '../../../src/java-language'
 import { planJavaStatementCompletion } from '../../../src/editor/statement-completion'
 
 function performanceSource(methodCount = 260): string {
@@ -47,25 +50,24 @@ describe('editor performance probes', () => {
   for (const fixture of fixtures) {
     const callName = `helper${Math.floor(fixture.methodCount / 2)}(input)`
     const callPosition = fixture.source.indexOf(callName) + 3
+    const memberPosition = fixture.source.lastIndexOf('values.size') + 'values.'.length
 
     bench(`mask comments and literals (${fixture.name})`, () => {
       maskJavaCommentsAndLiterals(fixture.source)
     }, { iterations: fixture.methodCount === 12 ? 50 : 10 })
 
-    bench(`analyze completion source (${fixture.name})`, () => {
-      analyzeJavaSource(fixture.source, fixture.source.length)
+    bench(`complete a member (${fixture.name})`, () => {
+      // A new state, because the type model of a document version is kept.
+      javaCompletions(new CompletionContext(EditorState.create({ doc: fixture.source }), memberPosition, true))
     }, { iterations: fixture.methodCount === 12 ? 20 : 5 })
 
     bench(`resolve same-file method definition (${fixture.name})`, () => {
-      resolveJavaDefinition(fixture.source, callPosition)
+      // A new state, because the type model of a document version is kept.
+      javaDefinitionAt(EditorState.create({ doc: fixture.source, extensions: [java()] }), callPosition)
     }, { iterations: fixture.methodCount === 12 ? 20 : 5 })
 
     bench(`format Java source (${fixture.name})`, () => {
-      formatJavaSource(fixture.source)
-    }, { iterations: fixture.methodCount === 12 ? 10 : 2 })
-
-    bench(`normalize Java whitespace (${fixture.name})`, () => {
-      normalizeJavaWhitespace(fixture.source)
+      javaFormatEdits(fixture.source, javaLanguage.parser.parse(fixture.source))
     }, { iterations: fixture.methodCount === 12 ? 10 : 2 })
   }
 

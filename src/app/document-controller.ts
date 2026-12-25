@@ -39,6 +39,10 @@ export interface DocumentControllerEditor {
   reloadExternalValue: (source: string) => void
   focus: () => void
   setIssues: (issues: readonly EditorIssue[], options?: { reveal?: boolean }) => void
+  /** Whether a name is being typed in place, so that the text is not finished. */
+  isRenaming: () => boolean
+  /** End a running rename, which can change the text. */
+  finishRename: () => void
 }
 
 export type DocumentControllerMessageTone = 'info' | 'success' | 'error'
@@ -369,23 +373,28 @@ export class DocumentController {
     if (!this.isAlive() || this.suppressEditorChange || !this.state.selectedPath || !this.state.repoPath) {
       return
     }
-    this.context.editor.setIssues([])
     this.state.selectedSource = source
     this.state.dirty = source !== this.state.savedSource
     this.state.saveError = null
     this.clearSavedFlash()
-    if (!this.gitDiscardInProgress) {
-      const snapshot: AutosaveSnapshot = {
-        repoPath: this.state.repoPath,
-        filePath: this.state.selectedPath,
-        source,
-      }
-      this.snapshotGenerations.set(snapshot, this.context.getRepositoryGeneration())
-      this.autosave.schedule(snapshot)
-    }
+    this.scheduleAutosave()
     this.context.renderFileHeading()
     this.context.updateFileTabState()
     this.context.scheduleLiveDiagnostics()
+  }
+
+  /** Autosave the newest source, once no name in it is being typed any more. */
+  scheduleAutosave(): void {
+    const { repoPath, selectedPath: filePath, selectedSource: source } = this.state
+    if (!this.isAlive() || this.suppressEditorChange || this.gitDiscardInProgress || !repoPath || !filePath
+      || this.context.editor.isRenaming()
+      // A restored name can leave the text that is saved already.
+      || !(this.state.dirty || this.autosave.hasPendingChanges)) {
+      return
+    }
+    const snapshot: AutosaveSnapshot = { repoPath, filePath, source }
+    this.snapshotGenerations.set(snapshot, this.context.getRepositoryGeneration())
+    this.autosave.schedule(snapshot)
   }
 
   /** Save immediately, returning false when the backend rejected the write. */
@@ -398,6 +407,7 @@ export class DocumentController {
 
   /** Drain the debounced write before navigation or another file operation. */
   async flushPendingSave(): Promise<boolean> {
+    this.context.editor.finishRename()
     try {
       await this.autosave.flush()
       return !this.autosave.hasPendingChanges
@@ -413,6 +423,7 @@ export class DocumentController {
       return this.closePreparation
     }
     const preparation = (async (): Promise<void> => {
+      this.context.editor.finishRename()
       try {
         await this.autosave.flush()
       } catch (error) {

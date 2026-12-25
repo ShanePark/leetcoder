@@ -1,4 +1,4 @@
-import { java } from '@codemirror/lang-java'
+import { java } from '../../../src/java-language'
 import { EditorState, type TransactionSpec } from '@codemirror/state'
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
 import { describe, expect, it, vi } from 'vitest'

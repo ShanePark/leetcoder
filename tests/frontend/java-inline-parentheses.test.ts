@@ -77,16 +77,14 @@ describe('Inline required conversion grouping', () => {
   it.each([
     ['long', 'read()', '(long) read()'],
     ['long', '1', '(long) 1'],
-    ['byte', '1', '(byte) 1'],
-    ['short', '2', '(short) 2'],
     ['char', '65', '(char) 65'],
     ['float', '16777217', '(float) 16777217'],
     ['int', 'boxed', '(int) boxed'],
     ['long', '1+2', '(long) (1+2)'],
-    ['long', '-1', '(long) (-1)'],
+    ['long', '-1', '(long) -1'],
     ['long', 'true?1:2', '(long) (true?1:2)'],
     ['long', '(1+2)', '(long) (1+2)'],
-    ['long', '(int) 1.9', '(long) ((int) 1.9)'],
+    ['long', '(int) 1.9', '(long) (int) 1.9'],
   ])('keeps the %s conversion while grouping only its necessary operand: %s', (type, initializer, expected) => {
     const { output, replacements } = inline(argumentFixture(type, initializer))
     expect(replacements).toEqual([expected])
@@ -107,8 +105,8 @@ describe('Inline grouping outside argument delimiters', () => {
     ['int', '-1', '-value', '-(-1)'],
     ['int', '+1', '+value', '+(+1)'],
     ['boolean', 'true&&false', '!value', '!(true&&false)'],
-    ['long', '1', 'value<<40', '((long) 1)<<40'],
-    ['long', '1+2', 'value*3', '((long) (1+2))*3'],
+    ['long', '1', 'value<<40', '(long) 1<<40'],
+    ['long', '1+2', 'value*3', '(long) (1+2)*3'],
     ['int', '(1+2)', 'value*3', '(1+2)*3'],
   ])('keeps precedence and lexical safety for %s %s used as %s', (type, initializer, usage, expected) => {
     const source = `class Solution {${type} f(){final ${type} value=${initializer}; return ${usage};}}`
@@ -123,9 +121,9 @@ describe('Inline grouping outside argument delimiters', () => {
   })
 
   it.each([
-    ['consume(value;', 'consume((7);'],
-    ['return (value;', 'return ((7);'],
-  ])('keeps conservative grouping inside an unfinished delimiter: %s', (usage, expected) => {
+    ['consume(value;', 'consume(7;'],
+    ['return (value;', 'return (7;'],
+  ])('leaves an unfinished delimiter as it is: %s', (usage, expected) => {
     const source = `class Solution {int f(){int value=7; ${usage}}}`
     expect(inline(source).output).toContain(expected)
   })

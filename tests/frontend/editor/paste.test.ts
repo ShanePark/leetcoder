@@ -1,17 +1,20 @@
 import { history, undo } from '@codemirror/commands'
-import { java } from '@codemirror/lang-java'
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
+import { java } from '../../../src/java-language'
+import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorSelection, EditorState, Transaction, type TransactionSpec } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { describe, expect, it, vi } from 'vitest'
 import {
   escapeJavaStringContent,
   escapeJavaStringPaste,
-  formatJavaClipboardPaste,
-  handleJavaStringPaste,
+  handleJavaPaste,
   pasteJavaClipboard,
+  planJavaPaste,
 } from '../../../src/editor/paste'
+import { copySelectedText } from '../../../src/editor/editing'
+import { isJavaRenameActive, javaRenameExtension, renameJavaSymbol } from '../../../src/editor/rename'
 import { javaState } from './helpers'
+import { inMethod, markedSource, markedState } from './marked'
 
 function stateAt(source: string, anchor: number, head = anchor, allowMultipleSelections = false): EditorState {
   const state = javaState(source, allowMultipleSelections)
@@ -19,7 +22,7 @@ function stateAt(source: string, anchor: number, head = anchor, allowMultipleSel
 }
 
 function applyClipboardPaste(state: EditorState, text: string): EditorState {
-  return state.update(state.replaceSelection(formatJavaClipboardPaste(text, state))).state
+  return state.update(planJavaPaste(state, text)).state
 }
 
 function editorHarness(initial: EditorState): {
@@ -62,7 +65,7 @@ describe('Java string paste escaping', () => {
     expect(output.doc.toString()).toBe(
       String.raw`assertThat(evaluate("(name)is(age)yearsold", Ps.strList("[[\"name\",\"bob\"],[\"age\",\"two\"]]"))).isEqualTo("");`,
     )
-    expect(syntaxTree(output).toString()).toContain('StringLiteral')
+    expect(ensureSyntaxTree(output, output.doc.length, 5000)?.toString()).toContain('StringLiteral')
   })
 
   it('escapes quotes and doubles backslashes, including literal backslash-u text', () => {
@@ -217,7 +220,7 @@ describe('Java string paste escaping', () => {
       ]),
     }).state
     expect(escapeJavaStringPaste('"', mixed)).toBeNull()
-    expect(formatJavaClipboardPaste('"', mixed)).toBe('"')
+    expect(applyClipboardPaste(mixed, '"').doc.toString()).toBe('String "first = """; String second = "";')
   })
 
   it('leaves unterminated strings unchanged and parses long valid literals before deciding', () => {
@@ -239,7 +242,7 @@ describe('Java string paste escaping', () => {
     const position = source.indexOf('text') + 'text'.length
     const state = stateAt(source, position)
 
-    expect(formatJavaClipboardPaste('one\n\ntwo\n\n', state)).toBe('one\n * \n * two')
+    expect(applyClipboardPaste(state, 'one\n\ntwo\n\n').doc.toString()).toBe(source.replace('text', 'textone\n * \n * two'))
   })
 })
 
@@ -250,7 +253,7 @@ describe('Java string paste paths', () => {
     const editor = editorHarness(state)
     const event = nativePasteEvent({ plainText: 'a "quote"' })
 
-    expect(handleJavaStringPaste(event, editor.view)).toBe(true)
+    expect(handleJavaPaste(event, editor.view)).toBe(true)
     expect(event.preventDefault).toHaveBeenCalledOnce()
     expect(editor.state().doc.toString()).toBe(String.raw`String value = "a \"quote\"";`)
     expect(editor.transactions[0].annotation(Transaction.userEvent)).toBe('input.paste')
@@ -263,7 +266,7 @@ describe('Java string paste paths', () => {
     const editor = editorHarness(state)
     const event = nativePasteEvent({ uriList: 'https://example.test/a?x="b"' })
 
-    expect(handleJavaStringPaste(event, editor.view)).toBe(true)
+    expect(handleJavaPaste(event, editor.view)).toBe(true)
     expect(editor.state().doc.toString()).toBe(String.raw`String value = "https://example.test/a?x=\"b\"";`)
   })
 
@@ -271,15 +274,15 @@ describe('Java string paste paths', () => {
     const source = 'String value = "";'
     const inside = stateAt(source, source.indexOf('"') + 1)
     const unchanged = nativePasteEvent({ plainText: 'plain text' })
-    expect(handleJavaStringPaste(unchanged, editorHarness(inside).view)).toBe(false)
+    expect(handleJavaPaste(unchanged, editorHarness(inside).view)).toBe(false)
     expect(unchanged.preventDefault).not.toHaveBeenCalled()
 
     const outside = nativePasteEvent({ plainText: '"' })
-    expect(handleJavaStringPaste(outside, editorHarness(stateAt(source, source.indexOf('value'))).view)).toBe(false)
+    expect(handleJavaPaste(outside, editorHarness(stateAt(source, source.indexOf('value'))).view)).toBe(false)
     expect(outside.preventDefault).not.toHaveBeenCalled()
 
     const missingClipboard = { clipboardData: null, preventDefault: vi.fn() } as unknown as ClipboardEvent
-    expect(handleJavaStringPaste(missingClipboard, editorHarness(inside).view)).toBe(false)
+    expect(handleJavaPaste(missingClipboard, editorHarness(inside).view)).toBe(false)
 
     const readOnly = EditorState.create({
       doc: source,
@@ -287,7 +290,7 @@ describe('Java string paste paths', () => {
       selection: { anchor: source.indexOf('"') + 1 },
     })
     const readOnlyEvent = nativePasteEvent({ plainText: '"' })
-    expect(handleJavaStringPaste(readOnlyEvent, editorHarness(readOnly).view)).toBe(false)
+    expect(handleJavaPaste(readOnlyEvent, editorHarness(readOnly).view)).toBe(false)
     expect(readOnlyEvent.preventDefault).not.toHaveBeenCalled()
   })
 
@@ -310,5 +313,154 @@ describe('Java string paste paths', () => {
     expect(editor.transactions[0].annotation(Transaction.userEvent)).toBe('input.paste')
     expect(undo(editor.view)).toBe(true)
     expect(editor.state().doc.toString()).toBe(source)
+  })
+})
+
+describe('Java code paste', () => {
+  const paste = (marked: string, text: string): string => {
+    const state = markedState(marked)
+    return markedSource(state.update(planJavaPaste(state, text)).state)
+  }
+
+  it.each([
+    ['int x = 1;\nif (x > 0) {\n    foo();\n}'],
+    ['            int x = 1;\n            if (x > 0) {\n                foo();\n            }'],
+    ['int x = 1;\n            if (x > 0) {\n                foo();\n            }'],
+    ['\tint x = 1;\r\n\tif (x > 0) {\r\n\t\tfoo();\r\n\t}'],
+  ])('puts the block %j at the indentation of its new place', (text) => {
+    expect(paste(inMethod('while (n > 0) {\n    |\n}'), text))
+      .toBe(inMethod('while (n > 0) {\n    int x = 1;\n    if (x > 0) {\n        foo();\n    }|\n}'))
+  })
+
+  it('indents a method pasted into a class and empties its blank lines', () => {
+    expect(paste('class A {\n|\n}\n', 'int f() {\n    \n    return 1;\n}'))
+      .toBe('class A {\n    int f() {\n\n        return 1;\n    }|\n}\n')
+  })
+
+  it('is not misled by lines commented out at their start', () => {
+    expect(paste('class A {\n    |\n}\n', 'void f() {\n//        a();\n            b();\n        }'))
+      .toBe('class A {\n    void f() {\n//        a();\n        b();\n    }|\n}\n')
+  })
+
+  it('keeps the indentation of the code after a pasted line end', () => {
+    expect(paste(inMethod('|bar();'), 'foo();\n')).toBe(inMethod('foo();\n|bar();'))
+  })
+
+  it('keeps the relative indentation and the lines of a text block', () => {
+    const text = 'foo(a,\n      b);\nString s = """\n  text\n """;'
+    expect(paste('class A {\n    void m() {\n        |\n    }\n}\n', text))
+      .toBe('class A {\n    void m() {\n        foo(a,\n              b);\n        String s = """\n  text\n """;|\n    }\n}\n')
+  })
+
+  it.each([['  '], ['\t'], ['   ']])('indents each line of code that is indented with %j', (unit) => {
+    const block = (indent: string): string => [
+      '/**', ' * Counts.', ' */', 'int f(int n) {', '~if (n > 0)', '~~return 1;', '~switch (n) {', '~~case 1:',
+      '~~~foo(n)', '~~~~~.bar();', '~~default:', '~}', '', '~return 2; // two', '}',
+    ].map((line) => line.replaceAll('~', indent)).join('\n')
+    const placed = block('    ').split('\n').map((line) => line && `    ${line}`).join('\n')
+    expect(paste('class A {\n    |\n}\n', block(unit))).toBe(`class A {\n${placed}|\n}\n`)
+    expect(paste('class A {\n|\n}\n', `${block(unit)}\n`)).toBe(`class A {\n${placed}\n|\n}\n`)
+  })
+
+  it('indents the lines below a first one pasted into a line', () => {
+    expect(paste(inMethod('if (n > 0) |'), '{\n  foo();\n  if (n > 1) {\n    bar();\n  }\n}'))
+      .toBe(inMethod('if (n > 0) {\n    foo();\n    if (n > 1) {\n        bar();\n    }\n}|'))
+  })
+
+  it('keeps the lines of a text block when it indents the code around it', () => {
+    expect(paste(inMethod('|'), 'if (n > 0) {\n  foo("""\n  a\n    b""");\n  bar();\n}'))
+      .toBe(inMethod('if (n > 0) {\n    foo("""\n#  a\n#    b""");\n    bar();\n}|').replace(/^ *#/gm, ''))
+  })
+
+  it('keeps how the lines of a statement are aligned when the statements stand right', () => {
+    const text = 'if (n > 0 &&\n    n < 9) {\n    foo(a,\n        b);\n}'
+    expect(paste(inMethod('|'), text)).toBe(inMethod(`${text}|`))
+  })
+
+  it.each([
+    ['if (n > ) {\n  foo();\n}'],
+    ['foo();\n}\nbar() {\n  foo();'],
+    ['if (n > 0) {\n  foo();\n}\nfor (int a : b) {'],
+  ])('moves the incomplete code %j as it is', (text) => {
+    expect(paste(inMethod('|'), text)).toBe(inMethod(`${text}|`))
+  })
+
+  it.each([
+    ['/* one| */', ' two', '/* one two| */'],
+    ['/* | */', 'one\n    two\n      three', '/* one\ntwo\n  three| */'],
+    ['/*\n   | */', '  one\n  two\n', '/*\n   one\n   two\n   | */'],
+    ['/*\n * |\n */', 'one\n\ntwo', '/*\n * one\n *\n * two|\n */'],
+    ['foo(); /* | */', 'one\ntwo', 'foo(); /* one\n       two| */'],
+  ])('keeps a paste into the comment %j at its column', (before, text, after) => {
+    expect(paste(inMethod(before), text)).toBe(inMethod(after))
+  })
+
+  it('leaves a paste inside a line as it is', () => {
+    expect(paste(inMethod('foo(|);'), 'a[0]')).toBe(inMethod('foo(a[0]|);'))
+  })
+
+  it.each([
+    ['foo("|");', 'a"\nb', 'foo("a\\"\\n" +\n        "b|");'],
+    ["char c = '|';", "'", "char c = '\\'|';"],
+    ['// |', 'one\n  two\n', '// one\n// two|'],
+    ['// |', 'one\n// two', '// one\n// two|'],
+  ])('keeps the text of %j a literal or comment', (before, text, after) => {
+    expect(paste(inMethod(before), text)).toBe(inMethod(after))
+  })
+})
+
+describe('paste of what the editor copied', () => {
+  async function copyAndPaste(marked: string, place: number[]): Promise<string> {
+    const editor = editorHarness(markedState(marked))
+    let clipboard = ''
+    copySelectedText(editor.state(), { writeText: async (text) => { clipboard = text } })
+    editor.view.dispatch({ selection: EditorSelection.create(place.map((at) => EditorSelection.cursor(at))) })
+    pasteJavaClipboard(editor.view, { readText: async () => clipboard })
+    await Promise.resolve()
+    return markedSource(editor.state())
+  }
+
+  it('puts a line copied without a selection above the cursor line', async () => {
+    const source = inMethod('foo();\nif (n > 0) {\n    bar();\n}')
+    const marked = source.replace('foo', 'f|oo')
+    expect(await copyAndPaste(marked, [source.indexOf('ar();')]))
+      .toBe(inMethod('foo();\nif (n > 0) {\n    foo();\n    b|ar();\n}'))
+  })
+
+  it('gives each cursor its own copied selection', async () => {
+    const marked = inMethod('foo(«a»);\nbar(«b»);\nbaz(, );')
+    const source = marked.replace(/[«»]/g, '')
+    const at = source.indexOf('baz(') + 4
+    expect(await copyAndPaste(marked, [at, at + 2])).toBe(inMethod('foo(a);\nbar(b);\nbaz(a|, b|);'))
+  })
+
+  it('pastes other clipboard text at the cursor', () => {
+    const state = markedState(inMethod('foo(|);'))
+    copySelectedText(state, { writeText: async () => {} })
+    expect(markedSource(state.update(planJavaPaste(state, 'x')).state)).toBe(inMethod('foo(x|);'))
+  })
+})
+
+describe('pasting a name while renaming', () => {
+  const source = 'class A {\n    int f(int value) { return value; }\n}'
+
+  function pasted(text: string): EditorState {
+    const { view, state } = editorHarness(EditorState.create({
+      doc: source,
+      selection: { anchor: source.lastIndexOf('value') },
+      extensions: [java(), history(), javaRenameExtension],
+    }))
+    renameJavaSymbol(view)
+    view.dispatch(planJavaPaste(view.state, text))
+    expect(isJavaRenameActive(state())).toBe(true)
+    return state()
+  }
+
+  it.each(['total', '  total', 'total\n', '\n    total\n\n'])('takes %j', (text) => {
+    expect(pasted(text).doc.toString()).toBe(source.replaceAll('value', 'total'))
+  })
+
+  it.each(['two words', 'two\nlines'])('refuses %j', (text) => {
+    expect(pasted(text).doc.toString()).toBe(source)
   })
 })

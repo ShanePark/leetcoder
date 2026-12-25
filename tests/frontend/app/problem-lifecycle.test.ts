@@ -263,6 +263,7 @@ describe('problem lookup input', () => {
       refreshFiles,
       repositoryGeneration: () => 1,
       getGitFiles: () => [],
+      keepCursor: () => () => undefined,
       setAppBusy: (busy) => { state.busy = busy },
       render: vi.fn(),
       setMessage: vi.fn(),
