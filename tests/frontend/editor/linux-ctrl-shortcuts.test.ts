@@ -1,8 +1,12 @@
 import type { EditorState, Transaction, TransactionSpec } from '@codemirror/state'
 import { runScopeHandlers } from '@codemirror/view'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { JavaEditor } from '../../../src/editor'
-import { setNavigatorPlatform } from '../app/lifecycle-harness'
+
+// CodeMirror decides once, when it is loaded, whether `Mod-` means Cmd or Ctrl.
+vi.hoisted(() => {
+  vi.stubGlobal('navigator', { platform: 'Linux x86_64', userAgent: 'Vitest' })
+})
 
 // Exercise the assembled keymap without a browser layout engine.
 vi.mock('@codemirror/view', async (importOriginal) => {
@@ -20,10 +24,6 @@ vi.mock('@codemirror/view', async (importOriginal) => {
 })
 
 describe('Ctrl shortcuts in the editor on Linux', () => {
-  let restoreNavigator: () => void
-  beforeEach(() => { restoreNavigator = setNavigatorPlatform('Linux x86_64') })
-  afterEach(() => restoreNavigator())
-
   const callbacks = () => ({ onShowSettings: vi.fn(), onShowShortcuts: vi.fn(), onSave: vi.fn() })
   const create = (options = {}) => new JavaEditor({ ownerDocument: { body: {} } } as HTMLElement, options)
   const ctrl = (editor: JavaEditor, key: string, keyCode: number, shiftKey = false): boolean => (
